@@ -85,3 +85,7 @@ __pycache__/
 # Documentation site (zensical build)
 /site/
 .graphifyignore
+/graphify-out
+/.claude
+CLAUDE.md
+AGENTS.md
