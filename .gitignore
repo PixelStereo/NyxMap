@@ -84,3 +84,4 @@ __pycache__/
 
 # Documentation site (zensical build)
 /site/
+.graphifyignore
