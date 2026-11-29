@@ -13,7 +13,6 @@ class QLabel;
 class QLineEdit;
 class QComboBox;
 class QToolButton;
-class QSlider;
 
 // Media Bin: two roots, Video and Audio, and below each what a layer can load.
 //   Video: Videos (image sequences and network streams among them), Images, Generators (Text, Timecode, Countdown,
@@ -84,8 +83,6 @@ private:
     QComboBox *m_kind = nullptr;  // What of it: All, Files, Generators, Inputs, ISF
     QComboBox *m_usage = nullptr; // All, Used (by a layer), Unused
     QToolButton *m_rebuild = nullptr;
-    QSlider *m_thumbSize = nullptr; // the footer: the size of the pictures in the list (three steps, kept)
-    void setThumbSize(int step);
     bool m_isfOpened = false; // ISF > Generators expanded once filled
     QHash<QString, QString> m_info;  // path -> description (resolution, duration…)
     QHash<QString, QIcon> m_thumbs;  // path -> its picture, read off the UI thread
