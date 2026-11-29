@@ -382,7 +382,6 @@ set(UI_SOURCES
   src/ui/FixtureOverlay.cpp
   src/ui/FixturePanel.cpp
   src/ui/FixtureInspector.cpp
-  src/ui/DmxOutputsPanel.cpp
   src/ui/MaskPanel.cpp
   src/ui/OutputWindow.cpp
   src/ui/RhiDraw.cpp

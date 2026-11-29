@@ -846,9 +846,10 @@ public:
     // --- Pixel mapping (Fixtures.h): fixtures placed on the composition, their pixels sampled at every frame (after
     // the composition's opacity and blackout) and streamed as DMX by the outputs (Art-Net, sACN: pxs/DmxOut.h)
     FixturePatch fixturePatch() const;
-    void setFixturePatch(FixturePatch p); // normalized; the outputs follow it from the next frame
+    void setFixturePatch(FixturePatch p); // normalized; the fixtures are sampled from the next frame
     QByteArray dmxUniverse(quint64 output, int universe) const; // the latest values (512 bytes; empty: not sent)
     DmxOutputState dmxOutputState(quint64 output) const;
+    std::vector<DmxOutput> dmxOutputs() const; // the DMX outputs, kept by the devices (UI thread)
     // What each pixel of each enabled fixture gives out (fixtureOutput), as last sent: what the views show
     std::map<quint64, std::vector<std::array<float, 3>>> fixtureLooks() const;
 
@@ -1465,6 +1466,7 @@ private:
     // Pixel mapping (Fixtures.h, PixelMapping.cpp)
     void stepPixelMapping(); // render thread, lock held, after the composition is drawn
     FixturePatch m_fixtures;                 // (m_mutex)
+    std::vector<DmxOutput> m_dmxOutputs;     // (m_mutex) the DMX outputs the devices keep, copied when they change
     quint64 m_fixturesVersion = 1;           // (m_mutex) changes with it
     void followLineFixtures(); // the strips on a Line generator's line: their paths where it is now (lock held)
     quint64 m_fixturesFollowed = 0;          // render thread: the version the points and the sender follow

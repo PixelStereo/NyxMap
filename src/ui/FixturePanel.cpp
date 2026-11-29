@@ -52,11 +52,23 @@ QToolButton *barButton(const QString &text, const QString &tip)
     return b;
 }
 
-// The next address free on an output, after every fixture already patched to it (Art-Net counts universes from 0)
+// The output a first fixture is sent on: the devices keep the outputs, and a project without one gets a default (made at once)
+quint64 firstDmxOutput(Engine *engine)
+{
+    const std::vector<DmxOutput> outputs = engine->dmxOutputs();
+    if (!outputs.empty()) return outputs.front().id;
+    DmxOutput o;
+    o.id = 1;
+    o.name = QStringLiteral("Art-Net 1");
+    o.sourceName = QStringLiteral("NyxMap");
+    engine->devices().setDmxOutputs({o});
+    return o.id;
+}
+
+// The next address free on an output, after every fixture already patched to it (the application's universes count from 1)
 std::pair<int, int> nextFree(const FixturePatch &p, quint64 output, int channels)
 {
-    const DmxOutput *out = p.findOutput(output);
-    int universe = out && out->protocol == pxs::dmx::Protocol::Sacn ? 1 : 0, address = 1;
+    int universe = 1, address = 1;
     bool any = false;
     for (const Fixture &f : p.fixtures) {
         const std::optional<FixtureType> t = p.resolvedType(f);
@@ -541,6 +553,7 @@ void FixturePanel::refresh()
         return;
     }
     const FixturePatch p = m_engine->fixturePatch();
+    const std::vector<DmxOutput> outputs = m_engine->dmxOutputs();
     const quint64 selected = selectedFixture();
     m_updating = true;
 
@@ -697,7 +710,7 @@ void FixturePanel::refresh()
             channels += s.last - s.first + 1;
             universes.insert({f.output, s.universe});
         }
-        const DmxOutput *out = p.findOutput(f.output);
+        const DmxOutput *out = findOutput(outputs, f.output);
         dmx->setForeground(clash ? QColor(255, 110, 95) : out ? QColor(200, 200, 205) : QColor(120, 120, 125));
         dmx->setToolTip(clash ? QStringLiteral("Its channels overlap another fixture's on this output")
                         : out ? out->name
@@ -716,18 +729,13 @@ quint64 FixturePanel::addFixture(const QString &typeId)
     const QSize comp = m_engine->compositionSize();
     quint64 made = 0;
     const quint64 into = selectedGroup(); // a fixture made while a group is selected joins it, and obeys its values
+    const quint64 output = firstDmxOutput(m_engine);
     cmd::editFixtures(m_undo, m_engine, QStringLiteral("New Fixture"), [&](FixturePatch &p) {
         const FixtureType *t = p.findType(typeId);
         if (!t) return;
-        if (p.outputs.empty()) { // a first fixture: an output to send it
-            DmxOutput o;
-            o.name = QStringLiteral("Art-Net 1");
-            p.outputs.push_back(o);
-            p.normalize();
-        }
         Fixture f;
         f.type = typeId;
-        f.output = p.outputs.front().id;
+        f.output = output;
         std::tie(f.universe, f.address) = nextFree(p, f.output, t->channelCount());
         f.name = QStringLiteral("%1 %2").arg(t->name).arg(p.fixtures.size() + 1);
         // Square cells, a third of the composition wide at most
@@ -768,21 +776,16 @@ int FixturePanel::addLineFixtures(quint64 layer, const QString &typeId, int pixe
     if (paths.empty()) return 0;
     int count = 0;
     quint64 last = 0;
+    const quint64 output = firstDmxOutput(m_engine);
     cmd::editFixtures(m_undo, m_engine, QStringLiteral("Fixtures on Lines"), [&](FixturePatch &p) {
         const FixtureType *t = p.findType(typeId);
         if (!t || !takesFixtureGrid(*t)) return;
-        if (p.outputs.empty()) {
-            DmxOutput o;
-            o.name = QStringLiteral("Art-Net 1");
-            p.outputs.push_back(o);
-            p.normalize();
-        }
         quint64 next = 0;
         for (const Fixture &x : p.fixtures) next = std::max(next, x.id);
         for (int i = 0; i < int(paths.size()); ++i) {
             Fixture f;
             f.type = typeId;
-            f.output = p.outputs.front().id;
+            f.output = output;
             f.cols = std::clamp(pixels, 1, 4096);
             f.rows = 1;
             f.path = paths[size_t(i)];

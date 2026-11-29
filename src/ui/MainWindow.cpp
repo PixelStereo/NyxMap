@@ -39,7 +39,6 @@
 #include "SettingsPanel.h"
 #include "FixturePanel.h"
 #include "FixtureInspector.h"
-#include "DmxOutputsPanel.h"
 #include "TimecodePanel.h"
 #include <pxs/DevicesPanel.h>
 #include <pxs/DeviceManagerWindow.h>
@@ -330,13 +329,10 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     // The Device Manager: its pages in a window of its own (Window > Device Manager)
     auto *deviceTabs = new QTabWidget;
     deviceTabs->setObjectName(QStringLiteral("showDevices"));
-    deviceTabs->addTab(new pxs::devices::DevicesPanel(&m_engine->devices(),
-        QStringLiteral("Choose a device address in an interaction's target menu. Configure its DMX source universes under DMX Outputs.")),
-        QStringLiteral("Devices"));
-
-    auto *dmxOutputs = new DmxOutputsPanel(m_engine, m_undo);
-    deviceTabs->addTab(scrolled(dmxOutputs), QStringLiteral("DMX Outputs"));
-    connect(dmxOutputs, &DmxOutputsPanel::projectEdited, this, &MainWindow::markDirty);
+    auto *devicesPanel = new pxs::devices::DevicesPanel(&m_engine->devices(),
+        QStringLiteral("Choose a device address in an interaction's target menu. The DMX outputs are the ports of the Ports tab."));
+    devicesPanel->setUndoStack(m_undo);
+    deviceTabs->addTab(devicesPanel, QStringLiteral("Devices"));
     auto *timecode = new TimecodePanel(m_engine);
     deviceTabs->addTab(scrolled(timecode), QStringLiteral("Timecode"));
     connect(timecode, &TimecodePanel::projectEdited, this, &MainWindow::markDirty);

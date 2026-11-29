@@ -905,21 +905,21 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(e.layerCount() == before && e.layerId(V) == workingId && e.layerJson(V) == working);
             CHECK(e.projectPath() == workingPath);
         };
-        malformed("bad-layer.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[null]})");
-        malformed("bad-fx.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"source":{"type":"none"},"fx":[null]}]})");
-        malformed("bad-source.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"source":{"type":"unrecognized"}}]})");
-        malformed("bad-size.nyxmap", R"({"app":"NyxMap","format_version":1,"composition":{"width":-5},"layers":[]})");
-        malformed("bad-sequence.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":[false]})");
-        malformed("bad-params.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"params":[1,2]}]})");
-        malformed("bad-anims.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"anims":[null]}]})");
-        malformed("bad-snapshot-tree.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":[false]})");
-        malformed("bad-snapshot-id.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":["oops"]})");
-        malformed("bad-snapshot-children.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":[{"group":"Act","id":"3","children":[null]}]})");
+        malformed("bad-layer.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[null]})");
+        malformed("bad-fx.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[{"source":{"type":"none"},"fx":[null]}]})");
+        malformed("bad-source.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[{"source":{"type":"unrecognized"}}]})");
+        malformed("bad-size.nyxmap", R"({"app":"NyxMap","format_version":2,"composition":{"width":-5},"layers":[]})");
+        malformed("bad-sequence.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[],"sequences":[false]})");
+        malformed("bad-params.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[{"params":[1,2]}]})");
+        malformed("bad-anims.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[{"anims":[null]}]})");
+        malformed("bad-snapshot-tree.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[],"snapshot_tree":[false]})");
+        malformed("bad-snapshot-id.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[],"snapshot_tree":["oops"]})");
+        malformed("bad-snapshot-children.nyxmap", R"({"app":"NyxMap","format_version":2,"layers":[],"snapshot_tree":[{"group":"Act","id":"3","children":[null]}]})");
 
         // saveProject() serializes snapshot leaves as strings, while groups
         // are objects; both (also when nested) must load successfully.
         const QString treeProject = write("mixed-snapshot-tree.nyxmap",
-            R"({"app":"NyxMap","format_version":1,"layers":[{"name":"Live","source":{"type":"none"}}],"snapshots":[{"id":"12","name":"Look 1","fade":0,"layers":[]},{"id":"13","name":"Look 2","fade":0,"layers":[]}],"snapshot_tree":["12",{"group":"Act","id":"44","open":true,"children":["13"]}]})");
+            R"({"app":"NyxMap","format_version":2,"layers":[{"name":"Live","source":{"type":"none"}}],"snapshots":[{"id":"12","name":"Look 1","fade":0,"layers":[]},{"id":"13","name":"Look 2","fade":0,"layers":[]}],"snapshot_tree":["12",{"group":"Act","id":"44","open":true,"children":["13"]}]})");
         QString treeLoadError;
         CHECK(e.loadProject(treeProject, nullptr, &treeLoadError));
         CHECK(e.snapshotCount() == 2 && e.snapshotTree().size() == 2);
@@ -2379,6 +2379,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                     // PXS owns the device identity map and the DMX output schema.
                     auto devices = project.value("devices").toObject();
                     devices.remove("ids");
+                    devices.remove("dmx_outputs");
                     project["devices"] = devices;
                     auto pixelMapping = project.value("pixel_mapping").toObject();
                     pixelMapping.remove("dmx_outputs");
@@ -6102,18 +6103,16 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
     if (area("timecode")) {
     // The device defaults belong to a new project. Reopening one honors removals.
     {
-        FixturePatch patch = e.fixturePatch();
-        CHECK(patch.outputs.size() == 1 && patch.outputs.front().protocol == pxs::dmx::Protocol::ArtNet &&
-              patch.outputs.front().enabled);
+        const auto outputs = e.dmxOutputs();
+        CHECK(outputs.size() == 1 && outputs.front().protocol == pxs::dmx::Protocol::ArtNet && outputs.front().enabled);
         const auto devices = e.devices().all();
         CHECK(devices.size() == 1 && devices.front()->kind == pxs::devices::Kind::Midi);
         if (!devices.empty()) e.devices().remove(devices.front()->id);
-        patch.outputs.clear();
-        e.setFixturePatch(patch);
+        e.devices().setDmxOutputs({});
         const QString project = tmp + "/device-defaults.nyxmap";
         CHECK(e.saveProject(project, {}, &err));
         CHECK(e.loadProject(project, nullptr, &err));
-        CHECK(e.fixturePatch().outputs.empty() && e.devices().all().empty());
+        CHECK(e.dmxOutputs().empty() && e.devices().all().empty());
         e.newProject();
     }
     // Timecode: numbers and drop frame, LTC frames through audio (each rate, two sample rates, inverted, quieter), MTC

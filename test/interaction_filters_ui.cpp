@@ -151,11 +151,10 @@ int main(int argc, char **argv)
     check(filters().size() == 2, "the removal undoes");
     check(panel.findChild<pxs::filterview::FilterEditor *>("filters") != nullptr, "the filters in pxs's editor");
 
-    FixturePatch patch = engine.fixturePatch();
     DmxOutput dmx;
+    dmx.id = 1;
     dmx.name = "Stage lights";
-    patch.outputs.push_back(dmx);
-    engine.setFixturePatch(patch);
+    engine.devices().setDmxOutputs({dmx});
     engine.addMidiOutput("Stage MIDI");
     auto *targetPicker = panel.findChild<QToolButton *>("interactionTargetParameter");
     check(targetPicker && targetPicker->menu(), "the target picker offers a menu");

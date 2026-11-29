@@ -11,16 +11,12 @@ FixturePatch Engine::fixturePatch() const
 void Engine::setFixturePatch(FixturePatch p)
 {
     p.normalize();
-    std::vector<DmxOutput> outputs;
     {
         Lock lk(&m_mutex);
         m_fixtures = std::move(p);
         ++m_fixturesVersion;
         m_fixtureParamsDirty = true;
-        outputs = m_fixtures.outputs;
     }
-    // The devices are patched on these outputs: their endpoints follow them
-    m_devices->setDmxOutputs(outputs);
     emit fixturesChanged();
 }
 
@@ -153,6 +149,8 @@ QByteArray Engine::dmxUniverse(quint64 output, int universe) const
 
 DmxOutputState Engine::dmxOutputState(quint64 output) const { return m_dmx.state(output); }
 
+std::vector<DmxOutput> Engine::dmxOutputs() const { return m_devices->dmxOutputs(); }
+
 std::map<quint64, std::vector<std::array<float, 3>>> Engine::fixtureLooks() const
 {
     std::lock_guard<std::mutex> lk(m_dmxMutex);
@@ -188,7 +186,7 @@ void Engine::stepPixelMapping()
         m_fixturesFollowed = m_fixturesVersion;
         m_fixturePointsComp = m_compSize;
         m_fixturePoints = fixtureSamplePoints(m_fixtures, m_compSize);
-        m_dmx.follow(m_fixtures.outputs);
+        m_dmx.follow(m_dmxOutputs);
     }
     // The colours of an earlier frame, once the GPU is done with them: they make this frame's universes. Moved or
     // retyped fixtures since: their pixels counted again, the colours of another patch are let go
@@ -201,7 +199,7 @@ void Engine::stepPixelMapping()
         got = true;
     }
     if (got && count == m_fixturePoints.size()) {
-        m_fixtureDmx = buildDmxFrame(m_fixtures, colors);
+        m_fixtureDmx = buildDmxFrame(m_fixtures, m_dmxOutputs, colors);
         auto looks = fixtureOutput(m_fixtures, colors);
         std::lock_guard<std::mutex> lk(m_dmxMutex);
         m_fixtureLooks = std::move(looks);
@@ -214,10 +212,10 @@ void Engine::stepPixelMapping()
     if (got || m_fixturePoints.empty() || !m_actionDmx.empty() || !m_interactionDmx.empty() || deviceLevels || m_hadInteractionDmx) {
         m_hadInteractionDmx = !m_interactionDmx.empty() || deviceLevels;
         auto frame = m_fixtureDmx;
-        DmxFrame owned = buildDmxOwnership(m_fixtures); // the channels that are ours: sACN gives the others away
+        DmxFrame owned = buildDmxOwnership(m_fixtures, m_dmxOutputs); // the channels that are ours: sACN gives the others away
         for (const auto *overrides : {&m_actionDmx, &m_interactionDmx}) {
             for (const auto &[key, values] : *overrides) {
-                const auto *output = m_fixtures.findOutput(key.first);
+                const auto *output = findOutput(m_dmxOutputs, key.first);
                 if (!output || !output->enabled) continue;
                 auto &universe = frame[key];
                 if (universe.isEmpty()) universe = QByteArray(512, char(0));
@@ -244,7 +242,7 @@ void Engine::stepPixelMapping()
                         : value * pxs::core::device::nativeMaximum(device.kind, *address);
                     for (const auto &patch : device.patches) {
                         const quint64 outputId = pxs::devices::Devices::outputOf(patch.endpoint);
-                        const DmxOutput *out = m_fixtures.findOutput(outputId);
+                        const DmxOutput *out = findOutput(m_dmxOutputs, outputId);
                         if (!out || !out->enabled || patch.endpoint < pxs::devices::Devices::kDmxEndpointBase) continue;
                         const DmxKey wire{outputId, out->wireUniverse(patch.universe)};
                         const auto [channel, width] = pxs::core::device::dmxChannels(device, patch, *address);
@@ -273,7 +271,7 @@ void Engine::stepPixelMapping()
             // An output that sends partial frames gets each universe up to its last channel that is ours
             DmxFrame toSend = frame;
             for (auto &[key, data] : toSend) {
-                const DmxOutput *out = m_fixtures.findOutput(key.first);
+                const DmxOutput *out = findOutput(m_dmxOutputs, key.first);
                 if (!out || out->transmission != pxs::dmx::Transmission::Partial) continue;
                 const auto mine = owned.find(key);
                 int last = -1;

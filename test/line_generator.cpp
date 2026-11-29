@@ -178,7 +178,7 @@ int main(int argc, char **argv)
         DmxOutput o;
         o.id = 1;
         o.enabled = false; // nothing sent on the network
-        p.outputs.push_back(o);
+        e.devices().setDmxOutputs({o});
         Fixture f;
         f.id = 1;
         f.type = "rgb";

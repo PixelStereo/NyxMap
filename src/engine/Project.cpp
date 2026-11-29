@@ -14,7 +14,7 @@
 #include <QSignalBlocker>
 #include <cmath>
 
-static constexpr int kProjectFormat = 1; // the project file's format: the version that writes it reads only this one
+static constexpr int kProjectFormat = 2; // the project file's format: the version that writes it reads only this one
 
 QString Engine::projectPath() const
 {
@@ -64,9 +64,8 @@ void Engine::newProject()
     output.id = 1;
     output.name = QStringLiteral("Art-Net 1");
     output.sourceName = QStringLiteral("NyxMap");
-    FixturePatch patch;
-    patch.outputs.push_back(output);
-    setFixturePatch(patch);
+    m_devices->setDmxOutputs({output}); // the devices keep the DMX outputs
+    setFixturePatch(FixturePatch());
     ensureViewport(); // a new project shows its composition through one viewport
     ensureSequence();
     emit layersChanged();
@@ -801,7 +800,7 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         root["startup_sequence"] = m_sequencer->startupSequence();
         root["startup_step"] = m_sequencer->startupStep();
         root["startup_go"] = m_sequencer->startupGo();
-        if (!m_fixtures.types.empty() || !m_fixtures.fixtures.empty() || !m_fixtures.outputs.empty())
+        if (!m_fixtures.types.empty() || !m_fixtures.fixtures.empty())
             root["pixel_mapping"] = m_fixtures.toJson();
     }
     std::set<quint64> deviceRefs;
@@ -809,7 +808,7 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         collectDeviceReferences(root.value(QLatin1String(key)), deviceRefs);
     m_devices->setReferencedDevices(std::move(deviceRefs));
     const QJsonObject devices = m_devices->toJson();
-    if (!devices.value("devices").toArray().isEmpty() || !devices.value("ids").toObject().isEmpty())
+    if (!devices.value("devices").toArray().isEmpty() || !devices.value("ids").toObject().isEmpty() || !devices.value("dmx_outputs").toArray().isEmpty())
         root["devices"] = devices;
     root["ui"] = uiState;
     return root;
@@ -865,7 +864,7 @@ static QString projectPreflightError(const QJsonObject &root)
     const QJsonValue mapping = root.value("pixel_mapping");
     if (!mapping.isUndefined()) {
         if (!mapping.isObject()) return invalid(QStringLiteral("$/pixel_mapping"), QStringLiteral("object"));
-        for (const QString &key : {QStringLiteral("fixture_types"), QStringLiteral("fixtures"), QStringLiteral("dmx_outputs")}) {
+        for (const QString &key : {QStringLiteral("fixture_types"), QStringLiteral("fixtures")}) {
             const QJsonValue v = mapping.toObject().value(key);
             if (v.isUndefined()) continue;
             if (!v.isArray()) return invalid(QStringLiteral("$/pixel_mapping/") + key, QStringLiteral("array"));

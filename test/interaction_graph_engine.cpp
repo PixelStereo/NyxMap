@@ -137,8 +137,7 @@ int main(int argc, char **argv)
     DmxOutput dmx;
     dmx.id = 42;
     dmx.name = "Test DMX";
-    patch.outputs.push_back(dmx);
-    engine.setFixturePatch(patch);
+    engine.devices().setDmxOutputs({dmx});
     const auto midi = engine.addMidiOutput("Test MIDI");
     std::atomic<int> cc{-1};
     engine.timecodeRouter().setTestSink([&](quint64 id, const std::vector<uint8_t> &bytes) {

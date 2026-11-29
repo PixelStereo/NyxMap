@@ -732,8 +732,8 @@ int main(int argc, char **argv)
                       mainTabs->count() == 4 && mainTabs->tabText(3) == "Settings" && inspectorStack && inspectorStack->count() == 2,
                   "Inspector, Viewports, Composition and Settings tabs");
             check(deviceWindow && deviceWindow->isWindow() && deviceWindow->findChild<QTabWidget *>("showDevices") &&
-                      deviceWindow->findChild<QTabWidget *>("showDevices")->count() == 3,
-                  "the Device Manager window holds the devices, the DMX outputs and the timecode");
+                      deviceWindow->findChild<QTabWidget *>("showDevices")->count() == 2,
+                  "the Device Manager window holds the devices (the DMX outputs are on its Ports page) and the timecode");
             // The views of a viewport have the Layer / Mask tool: a mask drawn in one lands on that viewport, as one undo step
             {
                 auto *previews = window.findChild<PreviewWorkspace *>();

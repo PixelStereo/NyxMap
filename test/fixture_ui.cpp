@@ -4,7 +4,8 @@
 #include "Commands.h"
 #include "Engine.h"
 #include "FixtureOverlay.h"
-#include "DmxOutputsPanel.h"
+#include <pxs/Devices.h>
+#include <pxs/DevicesPanel.h>
 #include "FixtureInspector.h"
 #include "FixturePanel.h"
 #include "Widgets.h"
@@ -30,6 +31,13 @@
 #include <QUndoStack>
 #include <cmath>
 #include <cstdio>
+
+// The wire universe a fixture's application universe is sent on, by its output (Art-Net numbers from 0)
+static int wireUniverseOf(Engine &engine, const Fixture &f)
+{
+    const DmxOutput *out = findOutput(engine.dmxOutputs(), f.output);
+    return out ? out->wireUniverse(f.universe) : f.universe;
+}
 
 static void wait(int ms) // events handled meanwhile (the panel's refresh timer)
 {
@@ -61,7 +69,8 @@ int main(int argc, char **argv)
     QUndoStack undo;
     FixturePanel panel(&engine, &undo);
     FixtureInspector inspector(&engine, &undo);
-    DmxOutputsPanel outputs(&engine, &undo);
+    pxs::devices::DevicesPanel outputs(&engine.devices()); // the DMX outputs, on the Ports page of a DMX output
+    outputs.setUndoStack(&undo);
     MappingView view(&engine);
     view.setUndoStack(&undo);
     QObject::connect(&panel, &FixturePanel::fixtureSelected, &view, &MappingView::setFixture);
@@ -81,18 +90,23 @@ int main(int argc, char **argv)
     const quint64 first = panel.addFixture("rgb");
     panel.addFixture("rgb");
     FixturePatch p = engine.fixturePatch();
-    check(p.fixtures.size() == 2 && p.outputs.size() == 1, "two fixtures, one output made for them");
+    check(p.fixtures.size() == 2 && engine.dmxOutputs().size() == 1, "two fixtures, one output made for them");
     if (p.fixtures.size() != 2) return 1;
-    check(p.fixtures[0].universe == 0 && p.fixtures[0].address == 1 && p.fixtures[1].address == 4 &&
-              p.fixtures[1].output == p.outputs[0].id,
-          "each new fixture at the next free address, from Art-Net's universe 0");
+    check(p.fixtures[0].universe == 1 && p.fixtures[0].address == 1 && p.fixtures[1].address == 4 &&
+              p.fixtures[1].output == engine.dmxOutputs()[0].id,
+          "each new fixture at the next free address, from the application's universe 1");
     undo.undo();
     check(engine.fixturePatch().fixtures.size() == 1, "adding a fixture is undone");
     undo.redo();
-    cmd::editFixtures(nullptr, &engine, {}, [](FixturePatch &q) { q.outputs[0].enabled = false; }); // nothing on the network
+    {
+        auto outs = engine.dmxOutputs();
+        outs[0].enabled = false; // nothing on the network
+        engine.devices().setDmxOutputs(outs);
+    }
+    outputs.select(pxs::devices::Devices::dmxEndpointOf(engine.dmxOutputs()[0].id));
     wait(100);
     auto *outputTable = outputs.findChild<QTableWidget *>("dmxOutputsTable");
-    check(outputTable && outputTable->rowCount() == 1, "the outputs, in their own panel");
+    check(outputTable && outputTable->rowCount() == 1, "the outputs, on the Ports page");
     {
         // The selected output's settings: those of its protocol and mode only
         auto *mode = outputs.findChild<QComboBox *>("dmxOutputMode");
@@ -107,26 +121,28 @@ int main(int argc, char **argv)
             mode->setCurrentIndex(1);
             emit mode->activated(1);
             wait(100);
-            check(engine.fixturePatch().outputs[0].delivery == pxs::dmx::Delivery::Unicast && addresses->isVisibleTo(&outputs), "unicast: the IP addresses");
+            check(engine.dmxOutputs()[0].delivery == pxs::dmx::Delivery::Unicast && addresses->isVisibleTo(&outputs), "unicast: the IP addresses");
             addresses->setText("2.0.0.10, 2.0.0.11");
             emit addresses->editingFinished();
-            check(engine.fixturePatch().outputs[0].destinations == QStringList({"2.0.0.10", "2.0.0.11"}), "several IP addresses");
-            cmd::editFixtures(&undo, &engine, {}, [](FixturePatch &q) { q.outputs[0].protocol = pxs::dmx::Protocol::Sacn; });
+            check(engine.dmxOutputs()[0].destinations == QStringList({"2.0.0.10", "2.0.0.11"}), "several IP addresses");
+            {
+                auto outs = engine.dmxOutputs();
+                outs[0].protocol = pxs::dmx::Protocol::Sacn; // a setting of the protocol: not an edit of the panel
+                engine.devices().setDmxOutputs(outs);
+            }
             wait(100);
             check(mode->itemText(0) == "Multicast" && priority->isVisibleTo(&outputs), "sACN: multicast or unicast, a priority");
             priority->setValue(150);
-            check(engine.fixturePatch().outputs[0].priority == 150, "the priority set");
-            for (int k = 0; k < 4; ++k) undo.undo(); // back to Art-Net broadcast
+            check(engine.dmxOutputs()[0].priority == 150, "the priority set");
+            for (int k = 0; k < 3; ++k) undo.undo(); // the panel's edits (mode, addresses, priority)
             wait(100);
-            check(engine.fixturePatch().outputs[0].delivery == pxs::dmx::Delivery::Group &&
-                      engine.fixturePatch().outputs[0].protocol == pxs::dmx::Protocol::ArtNet,
-                  "the output's edits are undone");
+            check(engine.dmxOutputs()[0].delivery == pxs::dmx::Delivery::Group, "the output's edits are undone");
         }
     }
     auto *table = panel.findChild<QTableWidget *>("fixturesTable");
     check(table && table->rowCount() == 2 && table->columnCount() == 6, "the list: on, lock, solo, name, DMX, intensity");
     if (!table || table->rowCount() != 2) return 1;
-    check(table->item(0, 4) && table->item(0, 4)->text() == "0 · 1-3", "the list shows the DMX address");
+    check(table->item(0, 4) && table->item(0, 4)->text() == "1 · 1-3", "the list shows the DMX address");
 
     // --- The inspector: the place, the grid of pixels, the address
     panel.selectFixture(first);
@@ -139,7 +155,7 @@ int main(int argc, char **argv)
     check(p.resolvedType(p.fixtures[0])->pixelCount() == 4 && std::abs(p.fixtures[0].size.width() - 4 * width) < 1e-9,
           "an RGB fixture given 4 pixels across, each keeping its size");
     wait(100);
-    check(table->item(0, 4)->text() == "0 · 1-12", "its address spans its pixels");
+    check(table->item(0, 4)->text() == "1 · 1-12", "its address spans its pixels");
     emit panel.fixtureSelected(p.fixtures[1].id);
     inspector.setFixture(p.fixtures[1].id);
     inspector.findChild<QSpinBox *>("fixtureAddress")->setValue(4); // still free? no: the first now ends at 12
@@ -332,8 +348,8 @@ int main(int argc, char **argv)
         const Fixture &f = *fp.findFixture(id);
         FixturePatch alone = fp; // the other fixture starts on the channel added (a conflict): left out here
         alone.fixtures = {f};
-        const DmxFrame frame = buildDmxFrame(alone, std::vector<std::array<float, 3>>(4096, {0.f, 0.f, 0.f}));
-        const auto universe = frame.find({f.output, f.universe});
+        const DmxFrame frame = buildDmxFrame(alone, engine.dmxOutputs(), std::vector<std::array<float, 3>>(4096, {0.f, 0.f, 0.f}));
+        const auto universe = frame.find({f.output, wireUniverseOf(engine, f)});
         check(universe != frame.end() && quint8(universe->second[f.address - 1 + before]) == 200, "sent as set, colours black");
         check(Fixture::fromJson(f.toJson()).channels == f.channels, "kept in the project");
         bool stored = false;
@@ -360,8 +376,8 @@ int main(int argc, char **argv)
             FixturePatch one = engine.fixturePatch();
             one.fixtures = {*one.findFixture(id)};
             const Fixture &g = one.fixtures[0];
-            const DmxFrame sent = buildDmxFrame(one, std::vector<std::array<float, 3>>(4096, {1.f, 1.f, 1.f}));
-            const auto u = sent.find({g.output, g.universe});
+            const DmxFrame sent = buildDmxFrame(one, engine.dmxOutputs(), std::vector<std::array<float, 3>>(4096, {1.f, 1.f, 1.f}));
+            const auto u = sent.find({g.output, wireUniverseOf(engine, g)});
             check(u != sent.end() && quint8(u->second[g.address - 1]) == 77, "its value is sent, the colours white");
             undo.undo();
             wait(50);

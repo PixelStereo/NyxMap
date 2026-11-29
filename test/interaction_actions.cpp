@@ -262,7 +262,6 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     check(receiver.bind(QHostAddress::LocalHost, 0), "bind the OSC device receiver");
     pxs::devices::Endpoint endpoint;
     endpoint.kind = pxs::devices::Kind::Osc;
-    endpoint.direction = pxs::devices::Direction::Out;
     endpoint.name = "Device receiver";
     endpoint.host = "127.0.0.1";
     endpoint.port = receiver.localPort();
@@ -270,7 +269,7 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     pxs::devices::Device device;
     device.kind = pxs::devices::Kind::Osc;
     device.name = "Device receiver";
-    device.patches = {pxs::devices::Patch{endpointId, 1, 1}};
+    device.patches = {pxs::devices::Patch{endpointId, pxs::devices::Direction::Out, 1, 1, 1}};
     device.addresses = {{"/gain", -20, 20}};
     const quint64 deviceId = e.devices().add(device);
     Interaction mapping = Interaction::made(InteractionSource::Keyboard);
