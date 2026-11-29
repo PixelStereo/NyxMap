@@ -1,5 +1,7 @@
 #include <pxs/DeviceTargetMenu.h>
 #include "InteractionPanel.h"
+
+#include <pxs/TargetChooser.h>
 #include <cstdio>
 #include "TimelinePanel.h"
 #include "AudioSpectrum.h"
@@ -1755,24 +1757,23 @@ void InteractionPanel::rebuildSettings()
     }, extraTarget != 0);
     if (!extraTarget) attachPreset({target}, {QStringLiteral("target")});
     if (root.xyInputs.empty()) {
-        auto *tabs = new QTabWidget;
-        tabs->setObjectName(QStringLiteral("interactionTargetTabs"));
-        for (size_t i = 0; i < targets.size(); ++i)
-            tabs->addTab(new QWidget, QStringLiteral("Target %1").arg(i + 1));
-        tabs->setCurrentIndex(active);
-        auto *page = new QFormLayout(tabs->currentWidget());
+        // The targets: one tab each. A right-click on a tab, or the "+" beside them, adds one; a right-click removes one
+        // (the chooser is the one of pxs-qt, shared with the timelines)
+        auto *chooser = new pxs::filterview::TargetChooser;
+        chooser->setObjectName(QStringLiteral("interactionTargetTabs"));
+        QStringList labels;
+        for (size_t i = 0; i < targets.size(); ++i) labels << QStringLiteral("Target %1").arg(i + 1);
+        chooser->setEntries(labels, int(active));
+        chooser->setRemovableFrom(1);
+        form->addRow(note(QStringLiteral("Right-click a tab to add or remove a target, or use the + beside them.")));
+        form->addRow(chooser);
+        auto *holder = new QWidget;
+        auto *page = new QFormLayout(holder);
         page->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->addRow(note(QStringLiteral("Right-click a tab to add a target.")));
-        form->addRow(tabs);
+        form->addRow(holder);
         form = page;
-        auto *tabBar = tabs->tabBar();
-        tabBar->setToolTip(QStringLiteral("Right-click a target tab to add or remove a target"));
-        tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(tabBar, &QWidget::customContextMenuRequested, this, [this, tabBar, id, targets, saveTargets](const QPoint &pos) {
-            const int index = tabBar->tabAt(pos);
-            if (index < 0) return;
-            QMenu menu;
-            menu.addAction(QStringLiteral("Add Target"), this, [this, id, saveTargets] {
+        chooser->setAddMenu([this, id, saveTargets](QMenu *menu) {
+            menu->addAction(QStringLiteral("Add Target"), this, [this, id, saveTargets] {
                 auto routes = m_engine->interactionGraph();
                 quint64 next = 1, source = 0;
                 for (const auto &node : routes.nodes) {
@@ -1794,20 +1795,21 @@ void InteractionPanel::rebuildSettings()
                 saveTargets(std::move(routes), QStringLiteral("Add Interaction Target"));
                 rebuildSettings();
             });
-            if (index > 0) menu.addAction(QStringLiteral("Remove Target"), this, [this, node = targets[size_t(index)], saveTargets] {
-                auto routes = m_engine->interactionGraph();
-                routes.nodes.erase(std::remove_if(routes.nodes.begin(), routes.nodes.end(),
-                                                  [node](const auto &n) { return n.id == node; }), routes.nodes.end());
-                routes.edges.erase(std::remove_if(routes.edges.begin(), routes.edges.end(),
-                                                  [node](const auto &e) { return e.to == node; }), routes.edges.end());
-                if (m_targetTab == node) m_targetTab = 0;
-                saveTargets(std::move(routes), QStringLiteral("Remove Interaction Target"));
-                rebuildSettings();
-            });
-            menu.exec(tabBar->mapToGlobal(pos));
         });
-        connect(tabs, &QTabWidget::currentChanged, this, [this, targets](int index) {
-            if (index < 0) return;
+        connect(chooser, &pxs::filterview::TargetChooser::removeRequested, this, [this, targets, saveTargets](int index) {
+            if (index < 1 || index >= int(targets.size())) return;
+            const quint64 node = targets[size_t(index)];
+            auto routes = m_engine->interactionGraph();
+            routes.nodes.erase(std::remove_if(routes.nodes.begin(), routes.nodes.end(),
+                                              [node](const auto &n) { return n.id == node; }), routes.nodes.end());
+            routes.edges.erase(std::remove_if(routes.edges.begin(), routes.edges.end(),
+                                              [node](const auto &e) { return e.to == node; }), routes.edges.end());
+            if (m_targetTab == node) m_targetTab = 0;
+            saveTargets(std::move(routes), QStringLiteral("Remove Interaction Target"));
+            rebuildSettings();
+        });
+        connect(chooser, &pxs::filterview::TargetChooser::selected, this, [this, targets](int index) {
+            if (index < 0 || index >= int(targets.size())) return;
             m_targetTab = targets[size_t(index)];
             QTimer::singleShot(0, this, [this] { rebuildSettings(); });
         });

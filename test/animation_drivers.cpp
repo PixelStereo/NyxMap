@@ -179,12 +179,14 @@ int main(int argc, char **argv)
         check(gotoAnimation && gotoInteraction, "context menu finds both drivers");
         for (auto *menu : amp->findChildren<QMenu *>())
             menu->close();
-        auto *add = editor.findChild<QPushButton *>("addAnimationDataFilter");
+        auto *add = editor.findChild<QPushButton *>("addFilter"); // the shared filter editor's add button
         check(add, "filter editor directly follows animation lane");
         add->click();
         QMenu *filterMenu = add->findChild<QMenu *>();
-        check(filterMenu && filterMenu->actions().size() == kInteractionFilterCount, "all interaction filters offered");
-        for (auto *action : filterMenu->actions())
+        // The menu is grouped (a submenu per group): every filter is an action somewhere in it
+        const auto actions = filterMenu ? filterMenu->findChildren<QAction *>() : QList<QAction *>{};
+        check(filterMenu && actions.size() >= kInteractionFilterCount, "all interaction filters offered");
+        for (auto *action : actions)
             if (action->text() == interactionFilterName(InteractionFilter::Math)) {
                 action->trigger();
                 break;

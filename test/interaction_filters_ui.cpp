@@ -180,20 +180,25 @@ int main(int argc, char **argv)
               "DMX and MIDI menus show the outputs configured in Composition");
     }
 
-    auto *tabs = panel.findChild<QTabWidget *>("interactionTargetTabs");
+    // The targets are a tab bar (the shared chooser): one tab per target, a right-click on a tab adds one
+    auto *chooser = panel.findChild<QWidget *>("interactionTargetTabs");
+    auto *tabs = chooser ? chooser->findChild<QTabBar *>("targetTabs") : nullptr;
     check(tabs && tabs->count() == 1 && tabs->tabText(0) == "Target 1", "Target 1 exists by default");
     check(panel.findChild<pxs::filterview::FilterEditor *>("sharedFilters"), "shared filters have their own editor");
     if (tabs) {
         QTimer::singleShot(0, &panel, [&] {
             if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
                 for (auto *action : menu->actions())
-                    if (action->text() == "Add Target") { action->trigger(); break; }
+                    if (action->menu())
+                        for (auto *inner : action->menu()->actions())
+                            if (inner->text() == "Add Target") { inner->trigger(); break; }
                 menu->close();
             }
         });
-        tabs->tabBar()->customContextMenuRequested(tabs->tabBar()->tabRect(0).center());
+        tabs->customContextMenuRequested(tabs->tabRect(0).center());
         settle();
-        tabs = panel.findChild<QTabWidget *>("interactionTargetTabs");
+        chooser = panel.findChild<QWidget *>("interactionTargetTabs");
+        tabs = chooser ? chooser->findChild<QTabBar *>("targetTabs") : nullptr;
         check(tabs && tabs->count() == 2 && tabs->currentIndex() == 1, "right-click adds and opens Target 2");
         undo.undo();
         settle();
