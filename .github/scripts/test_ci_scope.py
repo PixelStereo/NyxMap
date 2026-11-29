@@ -23,10 +23,6 @@ class ScopeTest(unittest.TestCase):
     def test_workflow_changes_do_not_repackage_unless_they_touch_the_packaging(self):
         self.assertFalse(classify([".github/workflows/build.yml"])["package"])
         self.assertTrue(classify(["scripts/macos_notices.py"])["package"])
-    def test_nightly_keeps_safety_without_repackaging_three_platforms(self):
-        scope = classify([], "schedule")
-        self.assertFalse(scope["build"])
-        self.assertTrue(all(v for k,v in scope.items() if k not in ("build", "package")))
     def test_regular_pr_keeps_builds_and_main_keeps_distribution(self):
         files = ["src/engine/Render.cpp", "test/remote_server.cpp"]
         self.assertTrue(classify(files)["build"])

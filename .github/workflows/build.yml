@@ -11,8 +11,6 @@ on:
         description: Run all platforms and safety checks
         type: boolean
         default: true
-  schedule:
-    - cron: '17 2 * * *'
 
 env:
   # One Qt on macOS and Windows (.github/actions/qt; build.ps1 reads it here): the QRhi renderer has no compatibility

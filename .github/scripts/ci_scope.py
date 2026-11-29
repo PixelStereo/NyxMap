@@ -1,20 +1,19 @@
-"""Conservative change routing: skips are explicit, nightly safety checks remain complete."""
+"""Route validation based on changed files and explicit full runs."""
 import json
 import os
 import subprocess
 
 
 def classify(paths, event="pull_request", ref_type="branch", full=False):
-    scheduled = event == "schedule"
     release = ref_type == "tag"
-    force = full or release or scheduled
+    force = full or release
     infrastructure = any(p.startswith((".github/", "cmake/")) or p in ("CMakeLists.txt", "VERSION") for p in paths)
     code = infrastructure or any(p.startswith(("src/", "test/", "third_party/", "isf/", "assets/", "scripts/", "packaging/", "licenses/")) or p in (".gitmodules", "THIRD-PARTY-NOTICES.md") for p in paths)
     engine = infrastructure or any(p.startswith(("src/engine/", "test/engine", "test/video", "test/cue_", "test/emergency", "test/recall_")) for p in paths)
     ui = infrastructure or engine or any(p.startswith(("src/ui/", "src/main", "test/")) for p in paths)
     fuzz = infrastructure or any(p.startswith(("src/engine/Hap", "src/engine/Snappy", "src/engine/OscCodec", "test/fuzz_")) for p in paths)
     result = {
-        "build": (code or force) and not scheduled,
+        "build": code or force,
         "ui": ui or force,
         "memory": ui or engine or force,
         "tsan": engine or force,
