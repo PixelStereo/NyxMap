@@ -148,8 +148,9 @@ int main(int argc, char **argv)
     patch.types.push_back(pair);
     DmxOutput output;
     output.id = 1;
+    output.protocol = pxs::dmx::Protocol::Sacn; // its network universe is the application's (universe 5 below)
     output.enabled = false; // nothing on the network here
-    patch.outputs.push_back(output);
+    e.devices().setDmxOutputs({output}); // the devices keep the outputs
     Fixture fixture;
     fixture.type = "pair";
     fixture.output = 1;
