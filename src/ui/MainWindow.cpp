@@ -42,6 +42,7 @@
 #include "DmxOutputsPanel.h"
 #include "TimecodePanel.h"
 #include <pxs/DevicesPanel.h>
+#include <pxs/DeviceManagerWindow.h>
 #include "Widgets.h"
 
 #include <QAction>
@@ -326,9 +327,12 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(fixtureNext, &QToolButton::clicked, this, [this] { stepFixturePicker(1); });
     connect(m_engine, &Engine::fixturesChanged, this, [this] { refreshFixturePicker(); });
     connect(m_fixtureInspector, &FixtureInspector::projectEdited, this, &MainWindow::markDirty);
-    auto *deviceTabs = new pxs::devices::DeviceManager(&m_engine->devices(),
-        QStringLiteral("Choose a device address in an interaction's target menu. Configure its DMX source universes under DMX Outputs."));
+    // The Device Manager: its pages in a window of its own (Window > Device Manager)
+    auto *deviceTabs = new QTabWidget;
     deviceTabs->setObjectName(QStringLiteral("showDevices"));
+    deviceTabs->addTab(new pxs::devices::DevicesPanel(&m_engine->devices(),
+        QStringLiteral("Choose a device address in an interaction's target menu. Configure its DMX source universes under DMX Outputs.")),
+        QStringLiteral("Devices"));
 
     auto *dmxOutputs = new DmxOutputsPanel(m_engine, m_undo);
     deviceTabs->addTab(scrolled(dmxOutputs), QStringLiteral("DMX Outputs"));
@@ -336,8 +340,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     auto *timecode = new TimecodePanel(m_engine);
     deviceTabs->addTab(scrolled(timecode), QStringLiteral("Timecode"));
     connect(timecode, &TimecodePanel::projectEdited, this, &MainWindow::markDirty);
-
-    m_tabs->addTab(deviceTabs, QStringLiteral("Devices"));
+    m_deviceWindow = new pxs::devices::DeviceManagerWindow(this, deviceTabs);
     connect(m_engine, &Engine::deviceConfigurationChanged, this, &MainWindow::markDirty);
     m_settings = new SettingsPanel(m_engine);
     m_settingsTab = scrolled(m_settings);
@@ -1472,6 +1475,12 @@ void MainWindow::buildMenus()
     m_blackoutAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
     m_blackoutAction->setShortcutContext(Qt::ApplicationShortcut);
     connect(m_blackoutAction, &QAction::toggled, this, &MainWindow::setBlackout);
+
+    // Window: the Device Manager floats in its own window (Ctrl+D; Cmd+D on macOS)
+    QMenu *windowMenu = menuBar()->addMenu(QStringLiteral("&Window"));
+    QAction *deviceManager = windowMenu->addAction(QStringLiteral("Device Manager"));
+    deviceManager->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    connect(deviceManager, &QAction::triggered, this, [this] { m_deviceWindow->openWindow(); });
 
     // Help is the last menu, after Output (it is made first: its About actions keep their macOS roles)
     menuBar()->removeAction(help->menuAction());

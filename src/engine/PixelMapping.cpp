@@ -11,12 +11,16 @@ FixturePatch Engine::fixturePatch() const
 void Engine::setFixturePatch(FixturePatch p)
 {
     p.normalize();
+    std::vector<DmxOutput> outputs;
     {
         Lock lk(&m_mutex);
         m_fixtures = std::move(p);
         ++m_fixturesVersion;
         m_fixtureParamsDirty = true;
+        outputs = m_fixtures.outputs;
     }
+    // The devices are patched on these outputs: their endpoints follow them
+    m_devices->setDmxOutputs(outputs);
     emit fixturesChanged();
 }
 
@@ -226,7 +230,9 @@ void Engine::stepPixelMapping()
             }
         }
         if (deviceLevels) {
-            std::map<int, QByteArray> levels, masks;
+            // A device is written in each of its patches: on the output it is patched on, in the application's universe. The
+            // output's own numbering (Art-Net from 0, sACN from 1) gives the network universe the frame is keyed by.
+            DmxFrame levels, masks;
             for (const auto *values : {&m_timelineDeviceDmx, &m_deviceDmxActions, &m_deviceDmx}) {
                 for (const auto &[key, value] : *values) {
                     const auto found = m_dmxDevices.find(key.first);
@@ -234,22 +240,27 @@ void Engine::stepPixelMapping()
                     const auto &device = found->second;
                     const auto *address = device.address(key.second.toStdString());
                     if (!address) continue;
-                    const auto [channel, width] = pxs::core::device::dmxChannels(device, *address);
-                    if (!channel) continue;
-                    auto &universe = levels.try_emplace(device.universe, 512, char(0)).first->second;
-                    auto &mask = masks.try_emplace(device.universe, 512, char(0)).first->second;
-                    const double level = values == &m_timelineDeviceDmx ? value
+                    const double unit = values == &m_timelineDeviceDmx ? value
                         : value * pxs::core::device::nativeMaximum(device.kind, *address);
-                    if (pxs::core::device::writeDmx(device, *address, level,
-                            reinterpret_cast<std::uint8_t *>(universe.data()), std::size_t(universe.size())))
-                        for (int i = channel - 1; i < channel - 1 + width; ++i) mask[i] = 1;
+                    for (const auto &patch : device.patches) {
+                        const quint64 outputId = pxs::devices::Devices::outputOf(patch.endpoint);
+                        const DmxOutput *out = m_fixtures.findOutput(outputId);
+                        if (!out || !out->enabled || patch.endpoint < pxs::devices::Devices::kDmxEndpointBase) continue;
+                        const DmxKey wire{outputId, out->wireUniverse(patch.universe)};
+                        const auto [channel, width] = pxs::core::device::dmxChannels(device, patch, *address);
+                        if (!channel) continue;
+                        auto &universe = levels.try_emplace(wire, 512, char(0)).first->second;
+                        auto &mask = masks.try_emplace(wire, 512, char(0)).first->second;
+                        if (pxs::core::device::writeDmx(device, patch, *address, unit,
+                                reinterpret_cast<std::uint8_t *>(universe.data()), std::size_t(universe.size())))
+                            for (int i = channel - 1; i < channel - 1 + width; ++i) mask[i] = 1;
+                    }
                 }
             }
-            const auto routedMasks = pxs::dmx::route(masks, m_fixtures.outputs);
-            for (const auto &[key, values] : pxs::dmx::route(levels, m_fixtures.outputs)) {
+            for (const auto &[key, values] : levels) {
                 auto &universe = frame.try_emplace(key, 512, char(0)).first->second;
                 auto &mine = owned.try_emplace(key, 512, char(0)).first->second;
-                const auto &mask = routedMasks.at(key);
+                const auto &mask = masks.at(key);
                 for (qsizetype channel = 0; channel < mask.size(); ++channel) {
                     if (!mask.at(channel)) continue;
                     universe[channel] = values.at(channel);

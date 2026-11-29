@@ -677,8 +677,8 @@ static void networkTests(Engine &e)
         pxs::devices::Device device;
         device.kind = pxs::devices::Kind::Dmx;
         device.name = "Registered fixture";
-        device.universe = o.firstSourceUniverse + 3 - o.firstUniverse;
-        device.start = 4;
+        // Patched on the output, on the network universe 3 (Art-Net counts its universes from 0, so 4 in the application's numbering)
+        device.patches = {pxs::devices::Patch{pxs::devices::Devices::dmxEndpointOf(o.id), art ? 4 : 3, 4}};
         pxs::devices::Address level;
         level.path = "/level";
         level.fine = true;

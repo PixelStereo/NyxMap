@@ -345,10 +345,14 @@ int main(int argc, char **argv)
     {
         Engine routing;
         const QString name = QStringLiteral("Offline OSCQuery fixture");
-        QJsonObject remembered{{"kind", "oscquery"}, {"name", name},
-                               {"host", "127.0.0.1"}, {"port", 12345}};
+        // An OSCQuery server found before, and its device (on endpoint 7), as the application saved them
+        const QJsonObject endpoint{{"id", 7}, {"direction", "out"}, {"kind", "oscquery"}, {"name", name},
+                                   {"host", "127.0.0.1"}, {"port", 12345}};
+        const QJsonObject device{{"id", 42}, {"kind", "oscquery"}, {"name", name},
+                                 {"patches", QJsonArray{QJsonObject{{"endpoint", 7}, {"universe", 1}, {"start", 1}}}}};
         routing.devices().fromJson(QJsonObject{{"ids", QJsonObject{{"oscquery:" + name, 42}}},
-                                               {"remembered_oscquery", QJsonArray{remembered}}});
+                                               {"remembered_endpoints", QJsonArray{endpoint}},
+                                               {"remembered_devices", QJsonArray{device}}});
         check(routing.devices().find(42) && routing.devices().all().empty(),
               "an absent OSCQuery device without mappings stays hidden");
 

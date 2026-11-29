@@ -150,6 +150,7 @@ void Engine::clearProject()
         m_nextInteractionId = 1;
         m_nextPatchId = 1;
         m_fixtures = FixturePatch();
+        m_devices->setDmxOutputs({});
         m_fixtureDmx.clear();
         m_actionDmx.clear();
         m_deviceDmx.clear();
