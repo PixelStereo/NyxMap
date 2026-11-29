@@ -20,4 +20,11 @@ void AudioCapture::close()
 namespace tcaudio {
 Device::Device() = default;
 Device::~Device() = default;
+bool Device::openPlayback(const QString &, Playback, QString *err)
+{
+    if (err) *err = QStringLiteral("No sound system in this build");
+    return false;
+}
+QString Device::name() const { return {}; }
+int Device::channels() const { return 0; }
 } // namespace tcaudio

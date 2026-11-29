@@ -159,7 +159,6 @@ jobs:
           # Network setup has its own budget, separate from package execution.
           for ubuntu_version in 26.04; do
             timeout 420 docker build --progress=plain -t "nyxmap-clean-runtime:$ubuntu_version" \
-              --secret id=ubuntu-ca,src=/etc/ssl/certs/ca-certificates.crt \
               --build-arg "UBUNTU_VERSION=$ubuntu_version" \
               -f packaging/linux/smoke.Dockerfile packaging/linux
           done
@@ -254,7 +253,6 @@ jobs:
           # latest remains the test host. Release libraries target the oldest supported glibc: Ubuntu 26.04's (the
           # first Ubuntu whose Qt is recent enough for the QRhi renderer); newer distro libraries cannot run there.
           docker build --progress=plain -t nyxmap-build:26.04 \
-            --secret id=ubuntu-ca,src=/etc/ssl/certs/ca-certificates.crt \
             --build-arg "BUILDER_UID=$(id -u)" --build-arg "BUILDER_GID=$(id -g)" \
             -f packaging/linux/build.Dockerfile packaging/linux
           mkdir -p "$RUNNER_TEMP/linux-baseline"
@@ -836,6 +834,7 @@ jobs:
           New-ItemProperty -Path $wer -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
           New-ItemProperty -Path $wer -Name DumpCount -Value 10 -PropertyType DWord -Force | Out-Null
       - name: Engine tests
+        id: engine-tests
         shell: pwsh
         env:
           LP_NUM_THREADS: '1' # the software GPU on one core: the sound's threads keep their time
@@ -875,7 +874,7 @@ jobs:
           path: ${{ runner.temp }}/nyxmap-crash-dumps/
           if-no-files-found: ignore
       - name: Upload symbols for failed Windows tests
-        if: failure() && runner.os == 'Windows'
+        if: failure() && steps.engine-tests.outcome == 'failure' && runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: nyxmap-windows-test-symbols

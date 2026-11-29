@@ -1,8 +1,9 @@
 # Release ABI baseline: Ubuntu 26.04 (its Qt 6.10 is the first Ubuntu Qt recent enough for the QRhi renderer).
 FROM ubuntu:26.04
-RUN --mount=type=secret,id=ubuntu-ca,required=true,mode=0444 \
-    printf 'Acquire::Retries "2";\nAcquire::https::Timeout "30";\nAcquire::https::No-Cache "true";\nAcquire::https::CaInfo "/run/secrets/ubuntu-ca";\n' > /etc/apt/apt.conf.d/80nyxmap-ci-build \
-    && sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources \
+# APT verifies Ubuntu's signed indexes from the regional archive.
+RUN sed -i 's|^URIs:.*|URIs: http://us-east-1.ec2.archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources \
+    && printf 'Acquire::Retries "0";\nAcquire::http::Timeout "15";\n' \
+        > /etc/apt/apt.conf.d/80nyxmap-ci-build \
     && sed 's/^Types:.*/Types: deb-src/' /etc/apt/sources.list.d/ubuntu.sources > /etc/apt/sources.list.d/nyxmap-source.sources \
     && { attempt=1; until apt-get -o APT::Update::Error-Mode=any update \
       && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

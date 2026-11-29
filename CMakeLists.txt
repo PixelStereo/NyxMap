@@ -744,7 +744,7 @@ if(NYXMAP_TESTS)
   # Test the dependency-free generated backend even on hosts with libfaust installed.
   add_executable(nyxmap_audio_generators_portable_test test/audio_generators.cpp src/engine/AudioGenerator.cpp src/engine/FaustInterpreter.cpp src/engine/AudioEffects.cpp src/engine/AudioStream.cpp src/engine/AudioCapture.cpp test/portable_audio_capture.cpp)
   target_include_directories(nyxmap_audio_generators_portable_test PRIVATE src/engine third_party/faust/architecture)
-  target_link_libraries(nyxmap_audio_generators_portable_test PRIVATE Qt6::Core ffmpeg)
+  target_link_libraries(nyxmap_audio_generators_portable_test PRIVATE Qt6::Core ffmpeg pxs::timecode)
   add_test(NAME audio_generators_portable COMMAND nyxmap_audio_generators_portable_test)
   add_executable(nyxmap_audio_hits_test test/audio_hits.cpp)
   target_include_directories(nyxmap_audio_hits_test PRIVATE src/engine third_party/pxs-qt/src/interaction)
