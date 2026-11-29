@@ -59,6 +59,14 @@ static void markMissing(Layer &l, SourceType type, const QString &path, const QS
 void Engine::newProject()
 {
     clearProject();
+    m_devices->add(pxs::devices::Kind::Midi);
+    DmxOutput output = DmxOutput::defaults(pxs::dmx::Protocol::ArtNet);
+    output.id = 1;
+    output.name = QStringLiteral("Art-Net 1");
+    output.sourceName = QStringLiteral("NyxMap");
+    FixturePatch patch;
+    patch.outputs.push_back(output);
+    setFixturePatch(patch);
     ensureViewport(); // a new project shows its composition through one viewport
     ensureSequence();
     emit layersChanged();
@@ -1076,7 +1084,7 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
         Lock lk(&m_mutex);
         std::set<QString> taken; // a destination takes one timecode output: the first one keeps it
         for (TimecodeOutput &t : m_tcOutputs)
-            t.routes.removeIf([&](const QString &r) { return !routeTargetExists(r) || !taken.insert(r).second; });
+            tcroute::claim(t.routes, taken, [this](const QString &route) { return routeTargetExists(route); });
     }
     {
         Lock lk(&m_mutex);

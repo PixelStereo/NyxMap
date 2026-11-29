@@ -8,7 +8,7 @@
 // says where it goes and so in which protocol. The offset applies to both.
 // Thread safe: the inputs and the outputs' thread read and write, the render thread reads.
 
-#include "Timecode.h"
+#include <pxs/Timecode.h>
 #include "Timeline.h"
 
 #include <QElapsedTimer>

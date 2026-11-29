@@ -2569,13 +2569,10 @@ bool Engine::setTimecodeOutput(const TimecodeOutput &o)
         TimecodeOutput n = o;
         n.name = n.name.trimmed();
         if (n.name.isEmpty()) n.name = it->name;
-        n.routes.removeDuplicates();
-        n.routes.removeIf([&](const QString &r) {
-            if (!routeTargetExists(r)) return true; // a destination that is not there (yet): left out
-            for (const TimecodeOutput &t : m_tcOutputs) // a destination takes one timecode output
-                if (t.id != n.id && t.routes.contains(r)) return true;
-            return false;
-        });
+        std::set<QString> taken;
+        for (const TimecodeOutput &t : m_tcOutputs)
+            if (t.id != n.id) taken.insert(t.routes.begin(), t.routes.end());
+        tcroute::claim(n.routes, taken, [this](const QString &route) { return routeTargetExists(route); });
         if (n == *it) return true;
         *it = n;
     }
@@ -2752,34 +2749,17 @@ QStringList Engine::audioInputDevices() { return AudioOutput::captureDeviceNames
 void Engine::updateTimecodeRouting()
 {
     std::vector<TimecodeRouter::Stream> streams;
-    std::vector<MidiOutput> midi;
-    std::vector<AudioChannelOutput> audio;
-    {
-        Lock lk(&m_mutex);
-        midi = m_midiOutputs;
-        audio = m_audioOutputs;
-        m_atc.clear();
-        for (const auto &l : m_layers) {
-            if (!l->tcClock || !l->timecode || !l->timecode->output) continue;
-            for (const TimecodeOutput &t : m_tcOutputs) {
-                if (t.id != l->timecode->output) continue;
-                TimecodeRouter::Stream s;
-                s.output = t.id;
-                s.clock = l->tcClock;
-                for (const QString &r : t.routes) {
-                    const quint64 id = tcroute::id(r);
-                    switch (tcroute::kind(r)) {
-                    case tcroute::Kind::Midi: s.midi.push_back(id); break;
-                    case tcroute::Kind::Audio: s.audio.push_back(id); break;
-                    case tcroute::Kind::Viewport: m_atc[id] = l->tcClock; break; // read by Engine::frame
-                    case tcroute::Kind::None: break;
-                    }
-                }
-                streams.push_back(std::move(s));
-            }
+    Lock lk(&m_mutex);
+    for (const auto &l : m_layers) {
+        if (!l->tcClock || !l->timecode || !l->timecode->output) continue;
+        for (const TimecodeOutput &output : m_tcOutputs) {
+            if (output.id != l->timecode->output) continue;
+            const auto clock = l->tcClock;
+            streams.push_back({output.id, [clock] { return clock->reading(); },
+                               [clock] { return clock->now(); }, output.routes});
         }
     }
-    m_tcRouter->configure(std::move(streams), std::move(midi), std::move(audio));
+    m_atc = m_tcRouter->configure(std::move(streams), m_midiOutputs, m_audioOutputs);
 }
 
 std::shared_ptr<TimecodeClock> Engine::layerTimecodeClock(int i) const

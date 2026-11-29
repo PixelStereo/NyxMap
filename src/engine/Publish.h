@@ -10,7 +10,7 @@
 //
 // This file depends on no graphics header (the Syphon / Spout implementations have their own).
 
-#include "Timecode.h"
+#include <pxs/Timecode.h>
 
 #include <QJsonObject>
 #include <QString>

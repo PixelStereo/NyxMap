@@ -40,6 +40,7 @@
 #include "FixturePanel.h"
 #include "FixtureInspector.h"
 #include "DmxOutputsPanel.h"
+#include "TimecodePanel.h"
 #include <pxs/DevicesPanel.h>
 #include "Widgets.h"
 
@@ -325,17 +326,18 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(fixtureNext, &QToolButton::clicked, this, [this] { stepFixturePicker(1); });
     connect(m_engine, &Engine::fixturesChanged, this, [this] { refreshFixturePicker(); });
     connect(m_fixtureInspector, &FixtureInspector::projectEdited, this, &MainWindow::markDirty);
+    auto *deviceTabs = new pxs::devices::DeviceManager(&m_engine->devices(),
+        QStringLiteral("Choose a device address in an interaction's target menu. Configure its DMX source universes under DMX Outputs."));
+    deviceTabs->setObjectName(QStringLiteral("showDevices"));
+
     auto *dmxOutputs = new DmxOutputsPanel(m_engine, m_undo);
-    m_composition->addSection(dmxOutputs);
+    deviceTabs->addTab(scrolled(dmxOutputs), QStringLiteral("DMX Outputs"));
     connect(dmxOutputs, &DmxOutputsPanel::projectEdited, this, &MainWindow::markDirty);
-    auto *devices = new pxs::devices::DevicesPanel(&m_engine->devices(),
-        QStringLiteral("Choose an address from Devices in an interaction's target menu. DMX devices use the source universes configured under Composition."));
-    devices->setObjectName(QStringLiteral("showDevices"));
-    devices->setCompactList();
-    m_tabs->addTab(devices, QStringLiteral("Devices"));
-    connect(m_tabs, &QTabWidget::currentChanged, devices, [this, devices](int index) {
-        if (m_tabs->widget(index) == devices) m_engine->devices().startDiscovery();
-    });
+    auto *timecode = new TimecodePanel(m_engine);
+    deviceTabs->addTab(scrolled(timecode), QStringLiteral("Timecode"));
+    connect(timecode, &TimecodePanel::projectEdited, this, &MainWindow::markDirty);
+
+    m_tabs->addTab(deviceTabs, QStringLiteral("Devices"));
     connect(m_engine, &Engine::deviceConfigurationChanged, this, &MainWindow::markDirty);
     m_settings = new SettingsPanel(m_engine);
     m_settingsTab = scrolled(m_settings);

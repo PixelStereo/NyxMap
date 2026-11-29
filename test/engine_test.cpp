@@ -6092,6 +6092,22 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
     CHECK(!e.grabOutput().isNull());
 
     if (area("timecode")) {
+    // The device defaults belong to a new project. Reopening one honors removals.
+    {
+        FixturePatch patch = e.fixturePatch();
+        CHECK(patch.outputs.size() == 1 && patch.outputs.front().protocol == pxs::dmx::Protocol::ArtNet &&
+              patch.outputs.front().enabled);
+        const auto devices = e.devices().all();
+        CHECK(devices.size() == 1 && devices.front()->kind == pxs::devices::Kind::Midi);
+        if (!devices.empty()) e.devices().remove(devices.front()->id);
+        patch.outputs.clear();
+        e.setFixturePatch(patch);
+        const QString project = tmp + "/device-defaults.nyxmap";
+        CHECK(e.saveProject(project, {}, &err));
+        CHECK(e.loadProject(project, nullptr, &err));
+        CHECK(e.fixturePatch().outputs.empty() && e.devices().all().empty());
+        e.newProject();
+    }
     // Timecode: numbers and drop frame, LTC frames through audio (each rate, two sample rates, inverted, quieter), MTC
     {
         const Timecode a{0, 1, 0, 2, TcRate::Fps2997Df};

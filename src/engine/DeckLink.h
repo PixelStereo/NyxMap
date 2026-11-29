@@ -8,7 +8,7 @@
 // driver over and over (the interface did every two seconds) made and dropped its IOKit connections each time, and a
 // crash in macOS's libdispatch came with it. rescan() looks again (a card plugged in, an UltraStudio connected).
 
-#include "Timecode.h"
+#include <pxs/Timecode.h>
 
 #include <QSize>
 #include <QString>

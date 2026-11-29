@@ -12,6 +12,7 @@
 #include <QSettings>
 #include <QUuid>
 #include "RhiDevice.h"
+#include "TimecodeIo.h"
 #include "RhiRenderer.h"
 #include <pxs/Midi.h>
 #include "ProcessMemory.h"
@@ -86,7 +87,7 @@ std::unique_ptr<SequencerHost> Engine::makeSequencerHost(Engine &e) { return std
 
 Engine::Engine(QObject *parent)
     : QObject(parent), m_audio(std::make_unique<AudioOutput>()), m_sequencerHost(makeSequencerHost(*this)), m_sequencer(new Sequencer(*m_sequencerHost, m_mutex, this)),
-      m_tcRouter(std::make_unique<TimecodeRouter>())
+      m_tcRouter(std::make_unique<TimecodeRouter>([] { return std::make_unique<tcaudio::Device>(); }, tcaudio::kRate))
 {
     // Set the shared MIDI client name once, before any ports are opened.
     static const bool midiNamed = [] {

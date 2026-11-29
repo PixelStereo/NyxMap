@@ -946,7 +946,7 @@ void Engine::frame(double dt)
                     asked.push_back({publishSlot + int(published.size()), l->id, 1 << 20});
                     published.push_back(l->id);
                     const auto tc = m_atc.find(l->id);
-                    atc.push_back(tc != m_atc.end() ? tc->second->now() : std::nullopt);
+                    atc.push_back(tc != m_atc.end() ? tc->second() : std::nullopt);
                 }
             }
         m_rhi->setPreviewRequests(std::move(asked));

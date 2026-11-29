@@ -3,6 +3,7 @@
 // thread and tells the clock what comes in. (What a clock sends: TimecodeOutputs.h.)
 
 #include "TimecodeClock.h"
+#include <pxs/TimecodeOutputs.h>
 
 #include <functional>
 
@@ -24,17 +25,16 @@ namespace tcaudio {
 
 constexpr int kRate = 48000;
 
-class Device
+class Device : public TimecodeRouter::AudioDevice
 {
 public:
     using Capture = std::function<void(const float *mono, int frames)>;
-    using Playback = std::function<void(float *interleaved, int frames, int channels)>; // silence when it returns
     Device();
-    ~Device(); // stopped: its callback has returned
+    ~Device() override; // stopped: its callback has returned
     bool openCapture(const QString &name, Capture cb, QString *err);   // empty name: the default input
-    bool openPlayback(const QString &name, Playback cb, QString *err); // with the device's own channels
-    QString name() const;
-    int channels() const;
+    bool openPlayback(const QString &name, Playback cb, QString *err) override; // with the device's own channels
+    QString name() const override;
+    int channels() const override;
 
 private:
     struct Impl;

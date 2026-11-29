@@ -32,7 +32,8 @@
 #include <pxs/TimelineHost.h>
 #include "Fixtures.h"
 #include "PixelSampler.h"
-#include "TimecodeOutputs.h"
+#include <pxs/TimecodeOutputs.h>
+#include "TimecodeClock.h"
 #include "Interactions.h"
 #include "InteractionGraph.h"
 
@@ -1441,7 +1442,7 @@ private:
     std::vector<MidiOutput> m_midiOutputs;
     std::vector<AudioChannelOutput> m_audioOutputs;
     quint64 m_nextPatchId = 1;                 // ids of all three
-    std::map<quint64, std::shared_ptr<TimecodeClock>> m_atc; // ATC: the clock each viewport's pictures carry
+    TimecodeRouter::AtcPatch m_atc; // Read by viewport ID to stamp a published frame with its timecode.
     std::unique_ptr<TimecodeRouter> m_tcRouter;
     void updateTimecodeRouting();              // the router told what each clock sends where (main thread)
     enum class PatchKind { Timecode, Midi, Audio };
