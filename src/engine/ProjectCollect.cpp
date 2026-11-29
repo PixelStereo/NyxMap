@@ -105,7 +105,9 @@ Engine::CollectPlan Engine::planCollect(const QString &parent, const QString &na
     const QDir projectDir(plan.folder);
     const QString media = plan.folder + QStringLiteral("/MEDIA");
 
-    const QJsonObject root = projectToJson(plan.folder, uiState);
+    QJsonObject root = projectToJson(plan.folder, uiState);
+    // Device routes contain protocol addresses such as MIDI /cc/1.
+    const QJsonValue devices = root.take(QStringLiteral("devices"));
     const QString oldPath = projectPath();
     const QDir oldDir = oldPath.isEmpty() ? QDir() : QFileInfo(oldPath).absoluteDir();
 
@@ -253,6 +255,7 @@ Engine::CollectPlan Engine::planCollect(const QString &parent, const QString &na
     for (auto it = alias.cbegin(); it != alias.cend(); ++it) // its old spelling points to the copy too
         if (to.contains(key(it.value()))) to.insert(it.key(), to.value(key(it.value())));
     QJsonObject relocated = relocate(root, to, projectDir).toObject();
+    if (!devices.isUndefined()) relocated.insert(QStringLiteral("devices"), devices);
     plan.project = relocated;
     return plan;
 }

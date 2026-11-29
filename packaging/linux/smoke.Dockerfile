@@ -4,7 +4,7 @@ FROM ubuntu:${UBUNTU_VERSION}
 # Use the same regional archive and security mirror as the GitHub runner.
 # APT verifies Ubuntu's signed package indexes.
 RUN sed -i 's|^URIs:.*|URIs: http://us-east-1.ec2.archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources \
-    && printf 'Acquire::Retries "0";\nAcquire::http::Timeout "15";\n' \
+    && printf 'Acquire::Retries "2";\nAcquire::http::Timeout "15";\n' \
         > /etc/apt/apt.conf.d/80nyxmap-ci-build \
     && { attempt=1; until apt-get -o APT::Update::Error-Mode=any update \
       && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

@@ -16,7 +16,7 @@ sudo sed -i "s|^URIs:.*|URIs: $ubuntu_mirror|" /etc/apt/sources.list.d/ubuntu.so
 # Sort after the runner's zz-retries file. Let APT move to the next mirror
 # promptly and stop before installation if the package indexes cannot refresh.
 sudo tee /etc/apt/apt.conf.d/zzzz-nyxmap-ci-network >/dev/null <<'APT'
-Acquire::Retries "0";
+Acquire::Retries "2";
 Acquire::http::Timeout "15";
 Acquire::https::Timeout "15";
 APT::Update::Error-Mode "any";

@@ -2,7 +2,7 @@
 FROM ubuntu:26.04
 # APT verifies Ubuntu's signed indexes from the regional archive.
 RUN sed -i 's|^URIs:.*|URIs: http://us-east-1.ec2.archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources \
-    && printf 'Acquire::Retries "0";\nAcquire::http::Timeout "15";\n' \
+    && printf 'Acquire::Retries "2";\nAcquire::http::Timeout "15";\n' \
         > /etc/apt/apt.conf.d/80nyxmap-ci-build \
     && sed 's/^Types:.*/Types: deb-src/' /etc/apt/sources.list.d/ubuntu.sources > /etc/apt/sources.list.d/nyxmap-source.sources \
     && { attempt=1; until apt-get -o APT::Update::Error-Mode=any update \
