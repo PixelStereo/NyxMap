@@ -22,7 +22,7 @@
         "width": 3520
     },
     "current_sequence": 0,
-    "format_version": 2,
+    "format_version": 1,
     "interaction_graph": {
         "edges": [],
         "nodes": [],

@@ -29,7 +29,7 @@ def main():
     full = {"corners": [[0, 0], [1, 0], [1, 1], [0, 1]], "cols": 4, "rows": 4, "offsets": [[0, 0]] * 16}
     layer = lambda name, source: {"name": name, "enable": True, "opacity": 1.0, "blend_mode": "normal",
                                   "source": source, "fx": [], "spatial": full}
-    project = {"app": "NyxMap", "format_version": 2, "composition": {"width": 320, "height": 180}, "layers": [
+    project = {"app": "NyxMap", "format_version": 1, "composition": {"width": 320, "height": 180}, "layers": [
         layer("Pattern", {"type": "isf", "path": gen, "width": 320, "height": 180}),
         layer("Bars", {"type": "image", "path": os.path.join(media, 'bars.png')}),
         layer("Video", {"type": "video", "path": os.path.join(media, 'h264.mp4'), "loop": True, "speed": 1,

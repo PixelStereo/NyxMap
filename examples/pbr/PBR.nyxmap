@@ -39,7 +39,7 @@
         }
     ],
     "current_sequence": 0,
-    "format_version": 2,
+    "format_version": 1,
     "interactions": [
         {
             "id": "1",

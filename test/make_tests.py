@@ -11,7 +11,7 @@ def layer(name, source, effects=(), mapping=None, blend='normal', opacity=1.0):
     return l
 
 def proj(name, layers, w=640, h=360):
-    p = {"app": "NyxMap", "format_version": 2, "composition": {"width": w, "height": h}, "layers": layers}
+    p = {"app": "NyxMap", "format_version": 1, "composition": {"width": w, "height": h}, "layers": layers}
     path = os.path.join(root, 'projects', name + '.nyxmap')
     json.dump(p, open(path, 'w'), indent=1)
     return path
@@ -53,7 +53,7 @@ proj('mapping', [
 ])
 # UI demo (test/ui_test.sh)
 video_quad = {"corners": [[0.0,0.45],[0.45,0.5],[0.42,1.0],[0.0,0.98]], "cols": 4, "rows": 4, "offsets": [[0,0]]*16}
-demo = {"app": "NyxMap", "format_version": 2, "composition": {"width": 640, "height": 360}, "layers": [
+demo = {"app": "NyxMap", "format_version": 1, "composition": {"width": 640, "height": 360}, "layers": [
     layer('Plasma', {"type": "isf", "path": plasma, "width": 512, "height": 512}, mapping=quad, blend='add', opacity=0.9),
     layer('Test Pattern', {"type": "isf", "path": pattern, "width": 1280, "height": 720}, mapping=warp),
     layer('Video h264', video('h264.mp4'), [

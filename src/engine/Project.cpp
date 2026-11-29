@@ -14,7 +14,7 @@
 #include <QSignalBlocker>
 #include <cmath>
 
-static constexpr int kProjectFormat = 2; // the project file's format: the version that writes it reads only this one
+static constexpr int kProjectFormat = 1; // the project file's format: the version that writes it reads only this one
 
 QString Engine::projectPath() const
 {
