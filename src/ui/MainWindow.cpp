@@ -39,7 +39,6 @@
 #include "SettingsPanel.h"
 #include "FixturePanel.h"
 #include "FixtureInspector.h"
-#include "TimecodePanel.h"
 #include <pxs/DevicesPanel.h>
 #include <pxs/DeviceManagerWindow.h>
 #include "Widgets.h"
@@ -333,9 +332,6 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         QStringLiteral("Choose a device address in an interaction's target menu. The DMX outputs are the ports of the Ports tab."));
     devicesPanel->setUndoStack(m_undo);
     deviceTabs->addTab(devicesPanel, QStringLiteral("Devices"));
-    auto *timecode = new TimecodePanel(m_engine);
-    deviceTabs->addTab(scrolled(timecode), QStringLiteral("Timecode"));
-    connect(timecode, &TimecodePanel::projectEdited, this, &MainWindow::markDirty);
     m_deviceWindow = new pxs::devices::DeviceManagerWindow(this, deviceTabs);
     connect(m_engine, &Engine::deviceConfigurationChanged, this, &MainWindow::markDirty);
     m_settings = new SettingsPanel(m_engine);

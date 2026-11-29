@@ -131,9 +131,7 @@ void Engine::clearProject()
         for (auto &[id, t] : m_transitions) retireTransition(std::move(t));
         m_transitions.clear();
         m_audio->setVolume(1.0f);
-        m_tcOutputs.clear();
-        m_midiOutputs.clear();
-        m_audioOutputs.clear();
+        m_tcViewports.clear();
         m_atc.clear();
         m_interactionGraph = {};
         ++m_graphRevision;
@@ -147,7 +145,6 @@ void Engine::clearProject()
         m_actionFades.clear();
         m_interactionParamsDirty = true;
         m_nextInteractionId = 1;
-        m_nextPatchId = 1;
         m_fixtures = FixturePatch();
         m_devices->setDmxOutputs({});
         m_fixtureDmx.clear();
@@ -776,14 +773,10 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         root["preset_tree"] = snapshotTreeToJson(m_presetTree);
         root["timeline_tree"] = snapshotTreeToJson(m_timelineTree);
         root["timelines"] = animationsToJson();
-        QJsonArray tcOutputs, midiOutputs;
-        for (const TimecodeOutput &t : m_tcOutputs) tcOutputs.append(t.toJson());
-        for (const MidiOutput &m : m_midiOutputs) midiOutputs.append(m.toJson());
-        root["timecode_outputs"] = tcOutputs;
-        root["midi_outputs"] = midiOutputs;
-        QJsonArray audioOutputs;
-        for (const AudioChannelOutput &a : m_audioOutputs) audioOutputs.append(a.toJson());
-        root["audio_channel_outputs"] = audioOutputs;
+        // The timecode outputs, MIDI ports and LTC channels are the devices' (saved with them); the viewport routes are here
+        QJsonObject viewports;
+        for (const auto &[timecode, routes] : m_tcViewports) viewports[QString::number(timecode)] = QJsonArray::fromStringList(routes);
+        root["timecode_viewports"] = viewports;
         QJsonArray interactions;
         for (const Interaction &it : m_interactions) interactions.append(it.toJson());
         root["interactions"] = interactions;
@@ -850,8 +843,7 @@ static QString projectPreflightError(const QJsonObject &root)
     for (const QString &key : {QStringLiteral("layers"), QStringLiteral("media"),
                                QStringLiteral("snapshots"),
                                QStringLiteral("presets"), QStringLiteral("timelines"),
-                               QStringLiteral("timecode_outputs"), QStringLiteral("midi_outputs"),
-                               QStringLiteral("audio_channel_outputs"), QStringLiteral("interactions"),
+                               QStringLiteral("interactions"),
                                QStringLiteral("sequences")}) {
         const QString error = optionalArray(root, key, rootPath);
         if (!error.isEmpty()) return error;
@@ -1016,23 +1008,14 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
         rs.frameRate = comp.value("fps").toDouble(-1); // -1: the machine's default
         setRenderSettings(rs);
     }
-    { // the patch before the layers: their timecode outputs are there to be taken
+    { // the viewport routes of the timecodes (their devices are read above); checked once the layers are there
         Lock lk(&m_mutex);
-        std::set<quint64> ids; // one id space for the three
-        auto fresh = [&ids](quint64 id) { return id && ids.insert(id).second; };
-        for (const QJsonValue &v : root.value("midi_outputs").toArray()) {
-            const MidiOutput m = MidiOutput::fromJson(v.toObject());
-            if (fresh(m.id)) m_midiOutputs.push_back(m);
+        const QJsonObject viewports = root.value("timecode_viewports").toObject();
+        for (auto it = viewports.begin(); it != viewports.end(); ++it) {
+            QStringList routes;
+            for (const QJsonValue &v : it.value().toArray()) routes << v.toString();
+            if (quint64 timecode = it.key().toULongLong()) m_tcViewports[timecode] = routes;
         }
-        for (const QJsonValue &v : root.value("audio_channel_outputs").toArray()) {
-            const AudioChannelOutput a = AudioChannelOutput::fromJson(v.toObject());
-            if (fresh(a.id)) m_audioOutputs.push_back(a);
-        }
-        for (const QJsonValue &v : root.value("timecode_outputs").toArray()) {
-            const TimecodeOutput t = TimecodeOutput::fromJson(v.toObject());
-            if (fresh(t.id)) m_tcOutputs.push_back(t); // its routes checked once the viewports are there
-        }
-        if (!ids.empty()) m_nextPatchId = *ids.rbegin() + 1;
     }
     const QString dir = QFileInfo(path).absolutePath();
     QStringList warnings;
@@ -1080,12 +1063,7 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
     }
     ensureViewport();
     fixLayerReferences(&warnings);
-    {
-        Lock lk(&m_mutex);
-        std::set<QString> taken; // a destination takes one timecode output: the first one keeps it
-        for (TimecodeOutput &t : m_tcOutputs)
-            tcroute::claim(t.routes, taken, [this](const QString &route) { return routeTargetExists(route); });
-    }
+    claimTimecodeRoutes();
     {
         Lock lk(&m_mutex);
     }

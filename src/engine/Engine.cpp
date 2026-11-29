@@ -101,6 +101,7 @@ Engine::Engine(QObject *parent)
     const auto oscName = QStringLiteral("NyxMap (%1)").arg(QHostInfo::localHostName().section('.', 0, 0));
     m_devices = std::make_unique<pxs::devices::Devices>(oscName, 0, this);
     connect(m_devices.get(), &pxs::devices::Devices::changed, this, &Engine::updateDeviceConfiguration);
+    connect(m_devices.get(), &pxs::devices::Devices::changed, this, [this] { timecodeDevicesChanged(); });
     // The DMX outputs are the devices' (saved with them): the render thread follows a copy, taken under the lock
     connect(m_devices.get(), &pxs::devices::Devices::outputsChanged, this, [this] {
         Lock lk(&m_mutex);

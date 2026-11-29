@@ -1,7 +1,7 @@
 #pragma once
 // The pixel mapping's fixtures (Fixtures.h) as a list, like the layers: enable, lock, solo, name, intensity (a factor on
 // what it sends) and its DMX address, address conflicts in red. Its other settings are in the Fixture inspector
-// (FixtureInspector.h); the outputs in the Composition tab (DmxOutputsPanel.h). "+" adds a fixture of a type (GDTF
+// (FixtureInspector.h); the DMX outputs are the devices' (the Device Manager, Ports). "+" adds a fixture of a type (GDTF
 // files imported there too: Gdtf.h). Every edit is undoable.
 
 #include "Fixtures.h"

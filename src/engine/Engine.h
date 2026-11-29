@@ -1439,10 +1439,8 @@ private:
     void updateMidiInputs();          // main thread
     void requestMidiInputUpdate();    // any thread; coalesced named Qt invocation
     Q_INVOKABLE void applyMidiInputUpdate();
-    std::vector<TimecodeOutput> m_tcOutputs;  // under m_mutex
-    std::vector<MidiOutput> m_midiOutputs;
-    std::vector<AudioChannelOutput> m_audioOutputs;
-    quint64 m_nextPatchId = 1;                 // ids of all three
+    // The viewport routes (ATC) of each timecode device: the devices keep the others (TimecodeRoutes.cpp)
+    std::map<quint64, QStringList> m_tcViewports;
     TimecodeRouter::AtcPatch m_atc; // Read by viewport ID to stamp a published frame with its timecode.
     std::unique_ptr<TimecodeRouter> m_tcRouter;
     void updateTimecodeRouting();              // the router told what each clock sends where (main thread)
@@ -1450,6 +1448,10 @@ private:
     QString uniquePatchName(const QString &base, PatchKind kind) const; // lock held
     bool routeTargetExists(const QString &route) const;                 // lock held
     bool hasTimecodeOutput(quint64 id) const;
+    QStringList timecodeRoutesOf(quint64 timecode) const; // its OUT patches, then its viewports
+    void claimTimecodeRoutes();                           // a destination takes one timecode output (the first keeps it)
+    void timecodeDevicesChanged();                        // the devices changed: the router is told only if a route or a port did
+    QString m_timecodeSignature;                          // what the router was last told (the devices' timecode state)
 
     QString m_projectPath;
     IsfLibrary m_library;
