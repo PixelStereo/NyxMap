@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <map>
 
+namespace pxs::devices { class DeviceManagerWindow; }
 class Engine;
 class MappingView;
 class LayerInspector;
@@ -180,6 +181,7 @@ private:
     QDockWidget *m_consoleDock = nullptr; // the Console, below
     CompositionPanel *m_composition = nullptr;
     SettingsPanel *m_settings = nullptr;
+    pxs::devices::DeviceManagerWindow *m_deviceWindow = nullptr;
     FixturePanel *m_fixtures = nullptr;
     FixtureInspector *m_fixtureInspector = nullptr;
     QWidget *m_fixtureTab = nullptr; // the fixture's page of the Inspector

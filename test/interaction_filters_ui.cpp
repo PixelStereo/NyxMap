@@ -151,11 +151,10 @@ int main(int argc, char **argv)
     check(filters().size() == 2, "the removal undoes");
     check(panel.findChild<pxs::filterview::FilterEditor *>("filters") != nullptr, "the filters in pxs's editor");
 
-    FixturePatch patch = engine.fixturePatch();
     DmxOutput dmx;
+    dmx.id = 1;
     dmx.name = "Stage lights";
-    patch.outputs.push_back(dmx);
-    engine.setFixturePatch(patch);
+    engine.devices().setDmxOutputs({dmx});
     engine.addMidiOutput("Stage MIDI");
     auto *targetPicker = panel.findChild<QToolButton *>("interactionTargetParameter");
     check(targetPicker && targetPicker->menu(), "the target picker offers a menu");
@@ -181,20 +180,23 @@ int main(int argc, char **argv)
               "DMX and MIDI menus show the outputs configured in Composition");
     }
 
-    auto *tabs = panel.findChild<QTabWidget *>("interactionTargetTabs");
+    // The targets are a tab bar (the shared chooser): one tab per target, a right-click on a tab adds one
+    auto *tabs = panel.findChild<QTabBar *>("targetTabs"); // the tab bar of the target chooser
     check(tabs && tabs->count() == 1 && tabs->tabText(0) == "Target 1", "Target 1 exists by default");
     check(panel.findChild<pxs::filterview::FilterEditor *>("sharedFilters"), "shared filters have their own editor");
     if (tabs) {
         QTimer::singleShot(0, &panel, [&] {
             if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
                 for (auto *action : menu->actions())
-                    if (action->text() == "Add Target") { action->trigger(); break; }
+                    if (action->menu())
+                        for (auto *inner : action->menu()->actions())
+                            if (inner->text() == "Add Target") { inner->trigger(); break; }
                 menu->close();
             }
         });
-        tabs->tabBar()->customContextMenuRequested(tabs->tabBar()->tabRect(0).center());
+        tabs->customContextMenuRequested(tabs->tabRect(0).center());
         settle();
-        tabs = panel.findChild<QTabWidget *>("interactionTargetTabs");
+        tabs = panel.findChild<QTabBar *>("targetTabs");
         check(tabs && tabs->count() == 2 && tabs->currentIndex() == 1, "right-click adds and opens Target 2");
         undo.undo();
         settle();
@@ -345,10 +347,14 @@ int main(int argc, char **argv)
     {
         Engine routing;
         const QString name = QStringLiteral("Offline OSCQuery fixture");
-        QJsonObject remembered{{"kind", "oscquery"}, {"name", name},
-                               {"host", "127.0.0.1"}, {"port", 12345}};
+        // An OSCQuery server found before, and its device (on endpoint 7), as the application saved them
+        const QJsonObject endpoint{{"id", 7}, {"direction", "out"}, {"kind", "oscquery"}, {"name", name},
+                                   {"host", "127.0.0.1"}, {"port", 12345}};
+        const QJsonObject device{{"id", 42}, {"kind", "oscquery"}, {"name", name},
+                                 {"patches", QJsonArray{QJsonObject{{"endpoint", 7}, {"universe", 1}, {"start", 1}}}}};
         routing.devices().fromJson(QJsonObject{{"ids", QJsonObject{{"oscquery:" + name, 42}}},
-                                               {"remembered_oscquery", QJsonArray{remembered}}});
+                                               {"remembered_endpoints", QJsonArray{endpoint}},
+                                               {"remembered_devices", QJsonArray{device}}});
         check(routing.devices().find(42) && routing.devices().all().empty(),
               "an absent OSCQuery device without mappings stays hidden");
 

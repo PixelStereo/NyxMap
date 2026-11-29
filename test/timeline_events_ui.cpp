@@ -121,7 +121,8 @@ int main(int argc, char **argv)
         auto *item = action(parent, label);
         return item ? item->menu() : nullptr;
     };
-    auto *destination = action(submenu(submenu(submenu(menu, "Devices"), "Fixture"), "light"), "dimmer");
+    // Not patched on any output: the device is offline, and its menu says so
+    auto *destination = action(submenu(submenu(submenu(menu, "Devices"), "Fixture (offline)"), "light"), "dimmer");
     check(destination != nullptr, "the timeline picker groups device parameters by address");
     if (destination) {
         destination->trigger();

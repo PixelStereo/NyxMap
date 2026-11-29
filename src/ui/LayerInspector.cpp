@@ -1070,6 +1070,33 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
                                     .arg(s.vpSize.height()));
         info->setWordWrap(true);
         v->addWidget(info);
+        // The timecode it sends (ATC, in its NDI and DeckLink pictures): one timecode device at most
+        auto *atc = new QComboBox;
+        atc->addItem(QStringLiteral("None"), QVariant::fromValue<quint64>(0));
+        quint64 current = 0;
+        const QString route = tcroute::viewport(s.id);
+        for (const TimecodeOutput &t : m_engine->timecodeOutputs()) {
+            atc->addItem(t.name, QVariant::fromValue(t.id));
+            if (t.routes.contains(route)) current = t.id;
+        }
+        atc->setCurrentIndex(std::max(0, atc->findData(QVariant::fromValue(current))));
+        atc->setToolTip(QStringLiteral("The timecode this viewport stamps into its NDI and DeckLink pictures (ATC)"));
+        auto *row = new QHBoxLayout;
+        row->addWidget(new QLabel(QStringLiteral("Timecode (ATC)")));
+        row->addWidget(atc, 1);
+        v->addLayout(row);
+        const quint64 viewport = s.id;
+        connect(atc, qOverload<int>(&QComboBox::activated), this, [this, atc, viewport](int) {
+            const quint64 chosen = atc->currentData().toULongLong();
+            const QString route = tcroute::viewport(viewport);
+            for (TimecodeOutput t : m_engine->timecodeOutputs()) {
+                const bool has = t.routes.contains(route), wanted = t.id == chosen;
+                if (has == wanted) continue;
+                if (wanted) t.routes << route;
+                else t.routes.removeAll(route);
+                m_engine->setTimecodeOutput(t);
+            }
+        });
         return g;
     }
     if (s.isGroup) {

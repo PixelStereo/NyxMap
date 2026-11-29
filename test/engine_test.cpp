@@ -2379,6 +2379,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                     // PXS owns the device identity map and the DMX output schema.
                     auto devices = project.value("devices").toObject();
                     devices.remove("ids");
+                    devices.remove("dmx_outputs");
                     project["devices"] = devices;
                     auto pixelMapping = project.value("pixel_mapping").toObject();
                     pixelMapping.remove("dmx_outputs");
@@ -6102,18 +6103,16 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
     if (area("timecode")) {
     // The device defaults belong to a new project. Reopening one honors removals.
     {
-        FixturePatch patch = e.fixturePatch();
-        CHECK(patch.outputs.size() == 1 && patch.outputs.front().protocol == pxs::dmx::Protocol::ArtNet &&
-              patch.outputs.front().enabled);
+        const auto outputs = e.dmxOutputs();
+        CHECK(outputs.size() == 1 && outputs.front().protocol == pxs::dmx::Protocol::ArtNet && outputs.front().enabled);
         const auto devices = e.devices().all();
         CHECK(devices.size() == 1 && devices.front()->kind == pxs::devices::Kind::Midi);
         if (!devices.empty()) e.devices().remove(devices.front()->id);
-        patch.outputs.clear();
-        e.setFixturePatch(patch);
+        e.devices().setDmxOutputs({});
         const QString project = tmp + "/device-defaults.nyxmap";
         CHECK(e.saveProject(project, {}, &err));
         CHECK(e.loadProject(project, nullptr, &err));
-        CHECK(e.fixturePatch().outputs.empty() && e.devices().all().empty());
+        CHECK(e.dmxOutputs().empty() && e.devices().all().empty());
         e.newProject();
     }
     // Timecode: numbers and drop frame, LTC frames through audio (each rate, two sample rates, inverted, quieter), MTC
@@ -6431,10 +6430,17 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(e.timecodeOutputs().empty() && e.midiOutputs().empty());
         const quint64 o1 = e.addTimecodeOutput(), o2 = e.addTimecodeOutput();
         const quint64 m1 = e.addMidiOutput(), m2 = e.addMidiOutput("Desk");
+        // The MIDI ports are the devices' endpoints, listed by name: found by id
+        auto midiOf = [&](quint64 id) {
+            for (const MidiOutput &m : e.midiOutputs())
+                if (m.id == id) return m;
+            return MidiOutput();
+        };
         CHECK(e.timecodeOutputs().size() == 2 && e.timecodeOutputs()[1].name == "Timecode 2");
-        CHECK(e.midiOutputs()[0].name == "MIDI 1" && e.midiOutputs()[1].name == "Desk");
-        CHECK(e.addMidiOutput("Desk") && e.midiOutputs()[2].name == "Desk 2"); // names stay apart
-        e.removeMidiOutput(e.midiOutputs()[2].id);
+        CHECK(midiOf(m1).name == "MIDI 1" && midiOf(m2).name == "Desk");
+        const quint64 m3 = e.addMidiOutput("Desk");
+        CHECK(m3 && midiOf(m3).name == "Desk 2"); // names stay apart
+        e.removeMidiOutput(m3);
         TimecodeOutput t = e.timecodeOutputs()[0];
         t.name = "Show";
         t.routes = {tcroute::midi(m1), tcroute::midi(m2), tcroute::midi(m1), "midi:999", "audio:x"};
@@ -6443,24 +6449,23 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(t.name == "Show" && t.routes == QStringList({tcroute::midi(m1), tcroute::midi(m2)})); // known ones, once
         CHECK(tcroute::protocol(tcroute::kind(t.routes[0])) == "MTC" && tcroute::kind("audio:x") == tcroute::Kind::None);
         CHECK(tcroute::protocol(tcroute::kind(tcroute::audio(3))) == "LTC" && tcroute::protocol(tcroute::kind("viewport:7")) == "ATC");
-        // An audio channel (LTC), and a destination takes one timecode output
+        // An LTC device (an audio endpoint): its channels are the timecodes' routes (channel 1, and 3 of the same device); a
+        // destination takes one timecode output
         const quint64 a1 = e.addAudioChannelOutput();
-        CHECK(e.audioChannelOutputs()[0].name == "LTC 1" && e.audioChannelOutputStatus(a1) != "Sending LTC");
+        CHECK(a1 && e.audioChannelOutputStatus(a1) != "Sending LTC" && e.audioChannelOutputs().empty()); // not patched: no channel yet
+        t.routes << tcroute::audio(a1) << tcroute::audio(a1 + 2);
+        CHECK(e.setTimecodeOutput(t) && e.timecodeOutputs()[0].routes.contains(tcroute::audio(a1 + 2)));
+        CHECK(e.audioChannelOutputs().size() == 2 && e.audioChannelOutputs()[1].channel == 2);
         AudioChannelOutput ao = e.audioChannelOutputs()[0];
-        ao.channel = 99;
-        CHECK(e.setAudioChannelOutput(ao) && e.audioChannelOutputs()[0].channel == 63);
-        ao.channel = 2;
         ao.device = "No Such Device";
-        CHECK(e.setAudioChannelOutput(ao));
-        t.routes << tcroute::audio(a1);
-        CHECK(e.setTimecodeOutput(t) && e.timecodeOutputs()[0].routes.contains(tcroute::audio(a1)));
+        CHECK(e.setAudioChannelOutput(ao) && e.audioChannelOutputs()[0].device == "No Such Device");
         TimecodeOutput t2 = e.timecodeOutputs()[1];
         t2.routes = {tcroute::audio(a1), tcroute::midi(m2)};
         CHECK(e.setTimecodeOutput(t2) && e.timecodeOutputs()[1].routes.isEmpty()); // both are Show's
-        CHECK(e.routeName(tcroute::audio(a1)) == "LTC 1" && e.routeName(tcroute::midi(m2)) == "Desk");
-        MidiOutput mo = e.midiOutputs()[0];
+        CHECK(e.routeName(tcroute::audio(a1)) == "LTC 1 · channel 1" && e.routeName(tcroute::midi(m2)) == "Desk");
+        MidiOutput mo = midiOf(m1);
         mo.port = MidiOutput::kVirtualPort;
-        CHECK(e.setMidiOutput(mo) && e.midiOutputs()[0].port == MidiOutput::kVirtualPort);
+        CHECK(e.setMidiOutput(mo) && midiOf(m1).port == MidiOutput::kVirtualPort);
         (void)Engine::midiPorts(); // whatever this machine has (none without a MIDI system)
 
         const quint64 idA = e.layerId(e.addLayer("A")), idB = e.layerId(e.addLayer("B"));
@@ -6479,7 +6484,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         e.removeTimecodeOutput(o2);
         CHECK(e.timecodeOutputs().size() == 1 && e.layerTimecode(b())->output == 0 && e.timecodeOutputUser(o2) < 0);
         e.removeMidiOutput(m2);
-        CHECK(e.timecodeOutputs()[0].routes == QStringList({tcroute::midi(m1), tcroute::audio(a1)}));
+        CHECK(e.timecodeOutputs()[0].routes == QStringList({tcroute::midi(m1), tcroute::audio(a1), tcroute::audio(a1 + 2)}));
 
         // The transport is in the layer's values: a snapshot holds it
         auto clockA = [&] { return e.layerTimecodeClock(e.indexOfId(idA)); };
@@ -6525,12 +6530,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(e.timecodeOutputs().empty());
         CHECK(e.loadProject(tmp + "/tcout.nyxmap", nullptr, &err));
         CHECK(e.timecodeOutputs().size() == 1 && e.timecodeOutputs()[0].name == "Show" &&
-              e.timecodeOutputs()[0].routes == QStringList({tcroute::midi(m1), tcroute::audio(a1)}));
-        CHECK(e.audioChannelOutputs().size() == 1 && e.audioChannelOutputs()[0] == ao);
+              e.timecodeOutputs()[0].routes == QStringList({tcroute::midi(m1), tcroute::audio(a1), tcroute::audio(a1 + 2)}));
+        CHECK(e.audioChannelOutputs().size() == 2 && e.audioChannelOutputs()[0].device == "No Such Device" &&
+              e.audioChannelOutputs()[1].channel == 2);
         CHECK(e.midiOutputs().size() == 1 && e.midiOutputs()[0].id == m1 && e.midiOutputs()[0].port == MidiOutput::kVirtualPort);
         const int a2 = e.indexOfId(idA);
         CHECK(a2 >= 0 && e.layerTimecode(a2) && e.layerTimecode(a2)->output == o1 && e.timecodeOutputUser(o1) == a2);
-        CHECK(e.addTimecodeOutput() > std::max({o1, m1, a1})); // ids go on after the saved ones
+        const quint64 fresh = e.addTimecodeOutput(); // a new id: none of the saved ones
+        CHECK(fresh && fresh != o1 && fresh != o2 && e.timecodeOutputs().size() == 2);
         {
             QElapsedTimer w;
             w.start();

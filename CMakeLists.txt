@@ -72,6 +72,7 @@ add_library(nyxmap_engine STATIC
   src/engine/WorkerPool.cpp
   src/engine/Engine.cpp
   src/engine/Layers.cpp
+  src/engine/TimecodeRoutes.cpp
   src/engine/Render.cpp
   src/engine/Project.cpp
   src/engine/ProjectCollect.cpp
@@ -382,7 +383,6 @@ set(UI_SOURCES
   src/ui/FixtureOverlay.cpp
   src/ui/FixturePanel.cpp
   src/ui/FixtureInspector.cpp
-  src/ui/DmxOutputsPanel.cpp
   src/ui/MaskPanel.cpp
   src/ui/OutputWindow.cpp
   src/ui/RhiDraw.cpp
@@ -390,7 +390,6 @@ set(UI_SOURCES
   src/ui/LayerTable.cpp
   src/ui/MediaBin.cpp
   src/ui/CompositionPanel.cpp
-  src/ui/TimecodePanel.cpp
   src/ui/ViewportOutput.cpp
   src/ui/SettingsPanel.cpp
   src/ui/SnapshotPanel.cpp

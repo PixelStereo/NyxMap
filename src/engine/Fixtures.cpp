@@ -417,13 +417,6 @@ Fixture *FixturePatch::findFixture(quint64 id)
 
 const Fixture *FixturePatch::findFixture(quint64 id) const { return const_cast<FixturePatch *>(this)->findFixture(id); }
 
-const DmxOutput *FixturePatch::findOutput(quint64 id) const
-{
-    for (const DmxOutput &o : outputs)
-        if (o.id == id) return &o;
-    return nullptr;
-}
-
 void FixturePatch::normalize()
 {
     std::set<QString> typeIds;
@@ -448,20 +441,13 @@ void FixturePatch::normalize()
                 ids.insert(x.id);
             }
     };
-    giveIds(outputs);
-    for (DmxOutput &o : outputs) {
-        o.rate = std::clamp(std::isfinite(o.rate) ? o.rate : 40.0, 1.0, o.maxRate());
-        o.priority = std::clamp(o.priority, 0, 200);
-        o.port = std::clamp(o.port, 0, 65535);
-    }
     giveIds(groups);
     for (FixtureGroup &g : groups) g.intensity = std::clamp(std::isfinite(g.intensity) ? g.intensity : 1.0, 0.0, 1.0);
     for (Fixture &f : fixtures) // a fixture in no group that exists is in none
         if (f.group && std::none_of(groups.begin(), groups.end(), [&](const FixtureGroup &g) { return g.id == f.group; })) f.group = 0;
     giveIds(fixtures);
     for (Fixture &f : fixtures) {
-        const DmxOutput *out = findOutput(f.output);
-        f.universe = std::clamp(f.universe, out && out->protocol == pxs::dmx::Protocol::Sacn ? 1 : 0, 63999);
+        f.universe = std::clamp(f.universe, 1, 63999);
         f.cols = std::clamp(f.cols, 1, 1024);
         f.rows = std::clamp(f.rows, 1, 1024);
         f.address = std::clamp(f.address, 1, 512);
@@ -473,12 +459,11 @@ void FixturePatch::normalize()
 
 QJsonObject FixturePatch::toJson() const
 {
-    QJsonArray t, f, o, g;
+    QJsonArray t, f, g;
     for (const FixtureGroup &x : groups) g.append(x.toJson());
     for (const FixtureType &x : types) t.append(x.toJson());
     for (const Fixture &x : fixtures) f.append(x.toJson());
-    for (const DmxOutput &x : outputs) o.append(x.toJson());
-    QJsonObject out{{"fixture_types", t}, {"fixtures", f}, {"dmx_outputs", o}};
+    QJsonObject out{{"fixture_types", t}, {"fixtures", f}};
     if (!g.isEmpty()) out["fixture_groups"] = g;
     return out;
 }
@@ -508,7 +493,6 @@ FixturePatch FixturePatch::fromJson(const QJsonObject &o)
     for (const QJsonValue &v : o.value("fixture_types").toArray()) p.types.push_back(FixtureType::fromJson(v.toObject()));
     for (const QJsonValue &v : o.value("fixture_groups").toArray()) p.groups.push_back(FixtureGroup::fromJson(v.toObject()));
     for (const QJsonValue &v : o.value("fixtures").toArray()) p.fixtures.push_back(Fixture::fromJson(v.toObject()));
-    for (const QJsonValue &v : o.value("dmx_outputs").toArray()) p.outputs.push_back(DmxOutput::fromJson(v.toObject()));
     p.normalize();
     return p;
 }
@@ -698,15 +682,22 @@ void forEachPrepared(const FixturePatch &p, const std::vector<std::array<float, 
 }
 } // namespace
 
-DmxFrame buildDmxOwnership(const FixturePatch &p)
+const DmxOutput *findOutput(const std::vector<DmxOutput> &outputs, quint64 id)
+{
+    for (const DmxOutput &o : outputs)
+        if (o.id == id) return &o;
+    return nullptr;
+}
+
+DmxFrame buildDmxOwnership(const FixturePatch &p, const std::vector<DmxOutput> &outputs)
 {
     DmxFrame owned;
     for (const Fixture &f : p.fixtures) {
-        const DmxOutput *out = p.findOutput(f.output);
+        const DmxOutput *out = findOutput(outputs, f.output);
         const std::optional<FixtureType> t = p.resolvedType(f);
         if (!out || !t) continue;
         for (const Placed &c : place(*t, f.universe, f.address)) {
-            QByteArray &u = owned[{out->id, c.universe}];
+            QByteArray &u = owned[{out->id, out->wireUniverse(c.universe)}];
             if (u.isEmpty()) u = QByteArray(512, '\0');
             if (c.channel.role == ChannelRole::Ignore) continue; // left to another device
             for (int k = 0; k < c.channel.width() && c.address - 1 + k < 512; ++k) u[c.address - 1 + k] = 1;
@@ -715,16 +706,16 @@ DmxFrame buildDmxOwnership(const FixturePatch &p)
     return owned;
 }
 
-DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<std::array<float, 3>> &colors)
+DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<DmxOutput> &outputs, const std::vector<std::array<float, 3>> &colors)
 {
     DmxFrame frame;
     forEachPrepared(p, colors, [&](const Fixture &f, const Prepared &pr) {
-        const DmxOutput *out = p.findOutput(f.output);
+        const DmxOutput *out = findOutput(outputs, f.output);
         if (!out) return;
         const int pixels = pr.type.pixelCount();
         const float k = pr.k;
         for (const Placed &c : pr.placed) {
-            QByteArray &u = frame[{out->id, c.universe}];
+            QByteArray &u = frame[{out->id, out->wireUniverse(c.universe)}];
             if (u.isEmpty()) u = QByteArray(512, '\0');
             const size_t g = c.pixel < 0 ? size_t(pixels) : size_t(c.pixel);
             const Prepared::Mix &m = pr.mix[g];

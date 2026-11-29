@@ -26,12 +26,18 @@ static void check(bool ok, const char *why)
 
 static quint8 at(const QByteArray &u, int address) { return quint8(u.at(address - 1)); }
 
+// The DMX outputs of the tests: the devices keep them in the application, the frames take them
+static std::vector<DmxOutput> gOuts;
+static DmxFrame frameOf(const FixturePatch &p, const std::vector<std::array<float, 3>> &colors) { return buildDmxFrame(p, gOuts, colors); }
+static DmxFrame ownershipOf(const FixturePatch &p) { return buildDmxOwnership(p, gOuts); }
+
 static FixturePatch onePatch(const QString &type, quint64 output = 1, int universe = 1, int address = 1)
 {
     FixturePatch p;
     DmxOutput o;
     o.id = output;
-    p.outputs.push_back(o);
+    o.protocol = pxs::dmx::Protocol::Sacn; // its wire universe is the application's: Art-Net's offset is tested apart
+    gOuts = {o};
     Fixture f;
     f.type = type;
     f.output = output;
@@ -93,7 +99,7 @@ static void modelTests()
     o.delivery = pxs::dmx::Delivery::Unicast;
     o.destinations = {"10.0.0.5", "10.0.0.6"};
     o.priority = 150;
-    q.outputs = {o, o};
+    gOuts = {o, o}; // the outputs are the devices': not saved with the patch
     Fixture f;
     f.name = "Bar";
     f.type = "bar";
@@ -102,16 +108,17 @@ static void modelTests()
     q.fixtures = {f, f};
     q.normalize();
     check(q.types.size() == 1, "a type taking a built-in id is dropped");
-    check(q.outputs[0].id != q.outputs[1].id && q.fixtures[0].id != q.fixtures[1].id, "ids made unique");
+    check(q.fixtures[0].id != q.fixtures[1].id, "ids made unique");
     const QJsonObject json = q.toJson();
     const FixturePatch r = FixturePatch::fromJson(json);
     check(QJsonDocument(r.toJson()).toJson() == QJsonDocument(json).toJson(), "the patch survives JSON");
     check(r.types.size() == 1 && r.types[0].header.size() == 1 && r.types[0].header[0].fine &&
               r.types[0].footer[0].value == 42 && r.types[0].byColumns,
           "a custom type keeps its channels and its order");
-    check(r.outputs[0].protocol == pxs::dmx::Protocol::Sacn && r.outputs[0].priority == 150 &&
-              r.outputs[0].effectivePort() == 5568 && r.outputs[0].delivery == pxs::dmx::Delivery::Unicast &&
-              r.outputs[0].destinations == QStringList({"10.0.0.5", "10.0.0.6"}),
+    const DmxOutput back = DmxOutput::fromJson(o.toJson());
+    check(back.protocol == pxs::dmx::Protocol::Sacn && back.priority == 150 &&
+              back.effectivePort() == 5568 && back.delivery == pxs::dmx::Delivery::Unicast &&
+              back.destinations == QStringList({"10.0.0.5", "10.0.0.6"}),
           "an sACN output keeps its settings, its unicast addresses too");
     check(DmxOutput::fromJson(QJsonObject{{"protocol", "artnet"}}).delivery == pxs::dmx::Delivery::Group, "nothing said: the protocol's group");
 
@@ -135,48 +142,55 @@ static void modelTests()
 static void frameTests()
 {
     using C = std::array<float, 3>;
+    { // Art-Net numbers its universes from 0: the application's universe 3 is the network's 2
+        FixturePatch p = onePatch("dimmer", 1, 3, 1);
+        gOuts[0].protocol = pxs::dmx::Protocol::ArtNet;
+        const DmxFrame f = frameOf(p, {C{1.0f, 1.0f, 1.0f}});
+        check(f.count({1, 2}) && !f.count({1, 3}), "Art-Net: application universe 3 is sent as network universe 2");
+        gOuts[0].protocol = pxs::dmx::Protocol::Sacn;
+    }
     { // The channels that are ours: a patched fixture's, but the Ignore ones (left to another device)
         FixturePatch p = onePatch("rgb", 1, 2, 10);
-        QByteArray mine = buildDmxOwnership(p).count({1, 2}) ? buildDmxOwnership(p).at({1, 2}) : QByteArray();
+        QByteArray mine = ownershipOf(p).count({1, 2}) ? ownershipOf(p).at({1, 2}) : QByteArray();
         check(mine.size() == 512 && mine[9] == 1 && mine[10] == 1 && mine[11] == 1 && mine[8] == 0 && mine[12] == 0,
               "ours: the fixture's three channels, no other");
         p.fixtures[0].channels[2] = FixtureChannel{ChannelRole::Ignore, false, 0};
-        mine = buildDmxOwnership(p).at({1, 2});
+        mine = ownershipOf(p).at({1, 2});
         check(mine[9] == 1 && mine[10] == 0 && mine[11] == 1, "an Ignore channel is not ours");
-        check(at(buildDmxFrame(p, {C{1.0f, 1.0f, 1.0f}}).at({1, 2}), 11) == 0, "and is sent at 0 (Art-Net)");
+        check(at(frameOf(p, {C{1.0f, 1.0f, 1.0f}}).at({1, 2}), 11) == 0, "and is sent at 0 (Art-Net)");
     }
     {
         const FixturePatch p = onePatch("rgb", 1, 2, 10);
-        const DmxFrame f = buildDmxFrame(p, {C{1.0f, 0.5f, 0.0f}});
+        const DmxFrame f = frameOf(p, {C{1.0f, 0.5f, 0.0f}});
         const QByteArray u = f.count({1, 2}) ? f.at({1, 2}) : QByteArray();
         check(u.size() == 512 && at(u, 10) == 255 && at(u, 11) == 128 && at(u, 12) == 0 && at(u, 9) == 0,
               "RGB at address 10 of universe 2");
     }
     {
         const FixturePatch p = onePatch("rgbw");
-        const QByteArray u = buildDmxFrame(p, {C{1.0f, 0.6f, 0.2f}}).at({1, 1});
+        const QByteArray u = frameOf(p, {C{1.0f, 0.6f, 0.2f}}).at({1, 1});
         check(at(u, 1) == 204 && at(u, 2) == 102 && at(u, 3) == 0 && at(u, 4) == 51, "RGBW: the grey part goes to white");
         FixturePatch off = p;
         off.fixtures[0].white = Fixture::White::Off;
-        const QByteArray v = buildDmxFrame(off, {C{1.0f, 0.6f, 0.2f}}).at({1, 1});
+        const QByteArray v = frameOf(off, {C{1.0f, 0.6f, 0.2f}}).at({1, 1});
         check(at(v, 1) == 255 && at(v, 4) == 0, "RGBW with white off");
     }
     {
-        const QByteArray u = buildDmxFrame(onePatch("dimmer"), {C{1.0f, 1.0f, 1.0f}}).at({1, 1});
-        const QByteArray v = buildDmxFrame(onePatch("dimmer"), {C{0.0f, 1.0f, 0.0f}}).at({1, 1});
+        const QByteArray u = frameOf(onePatch("dimmer"), {C{1.0f, 1.0f, 1.0f}}).at({1, 1});
+        const QByteArray v = frameOf(onePatch("dimmer"), {C{0.0f, 1.0f, 0.0f}}).at({1, 1});
         check(at(u, 1) == 255 && at(v, 1) == 182, "Dimmer: the pixel's luminance");
     }
     {
         FixturePatch p = onePatch("dimmer-rgb");
         p.fixtures[0].intensity = 0.5;
-        const QByteArray u = buildDmxFrame(p, {C{1.0f, 0.0f, 1.0f}}).at({1, 1});
+        const QByteArray u = frameOf(p, {C{1.0f, 0.0f, 1.0f}}).at({1, 1});
         check(at(u, 1) == 128 && at(u, 2) == 128 && at(u, 3) == 0 && at(u, 4) == 128,
               "Dimmer RGB: the header dimmer is the intensity, on the colour too");
     }
     {
         FixturePatch p = onePatch("rgb");
         p.fixtures[0].gamma = 2.0;
-        const QByteArray u = buildDmxFrame(p, {C{0.5f, 1.0f, 0.0f}}).at({1, 1});
+        const QByteArray u = frameOf(p, {C{0.5f, 1.0f, 0.0f}}).at({1, 1});
         check(at(u, 1) == 64 && at(u, 2) == 255, "gamma on the sampled colour");
     }
     {
@@ -186,18 +200,18 @@ static void frameTests()
         t.perPixel = {{ChannelRole::Red, true, 0}, {ChannelRole::Fixed, false, 7}};
         p.types.push_back(t);
         p.normalize();
-        const QByteArray u = buildDmxFrame(p, {C{0.5f, 0.0f, 0.0f}}).at({1, 1});
+        const QByteArray u = frameOf(p, {C{0.5f, 0.0f, 0.0f}}).at({1, 1});
         const int v = at(u, 1) << 8 | at(u, 2);
         check(v == 32768 && at(u, 3) == 7, "16-bit channel and a fixed value");
     }
     {
         FixturePatch p = onePatch("rgb", 1, 1, 511); // 511..513 does not fit: the next universe
-        const DmxFrame f = buildDmxFrame(p, {C{1.0f, 1.0f, 1.0f}});
+        const DmxFrame f = frameOf(p, {C{1.0f, 1.0f, 1.0f}});
         check(f.count({1, 2}) && at(f.at({1, 2}), 1) == 255 && at(f.at({1, 2}), 3) == 255,
               "a pixel that would cross 512 starts the next universe");
         FixturePatch none = onePatch("rgb", 9);
-        none.outputs[0].id = 3; // its output is gone
-        check(buildDmxFrame(none, {C{1.0f, 1.0f, 1.0f}}).empty(), "a fixture without output sends nothing");
+        gOuts[0].id = 3; // its output is gone
+        check(frameOf(none, {C{1.0f, 1.0f, 1.0f}}).empty(), "a fixture without output sends nothing");
     }
     { // Points: a 2x1 fixture turned a quarter turn, in a 200x100 composition
         FixturePatch p = onePatch("pair");
@@ -223,8 +237,8 @@ static void frameTests()
 static void fixtureGridTests()
 {
     using C = std::array<float, 3>;
-    FixturePatch p = onePatch("rgb", 1, 0, 1);
-    check(Fixture().universe == 0, "a new fixture starts at universe 0 (Art-Net's first)");
+    FixturePatch p = onePatch("rgb", 1, 1, 1);
+    check(Fixture().universe == 1, "a new fixture starts at the application's universe 1");
     p.fixtures[0].cols = 4;
     p.fixtures[0].rows = 2;
     p.fixtures[0].snake = true;
@@ -236,7 +250,7 @@ static void fixtureGridTests()
     std::vector<C> colors(8, C{0, 0, 0});
     colors[1] = {1, 0, 0};
     colors[7] = {0, 0, 1};
-    const QByteArray u = buildDmxFrame(p, colors).at({1, 0});
+    const QByteArray u = frameOf(p, colors).at({1, 1});
     check(at(u, 4) == 255 && at(u, 24) == 255 && at(u, 1) == 0, "each of its pixels at its channels");
     check(fixtureSamplePoints(p, {100, 100}).size() == 8, "each of its pixels sampled");
     FixtureType bar;
@@ -256,10 +270,10 @@ static void fixtureGridTests()
     second.solo = true;
     s.fixtures.push_back(second);
     s.normalize();
-    QByteArray v = buildDmxFrame(s, {C{1, 1, 1}, C{1, 1, 1}}).at({1, 1});
+    QByteArray v = frameOf(s, {C{1, 1, 1}, C{1, 1, 1}}).at({1, 1});
     check(at(v, 1) == 0 && at(v, 2) == 255, "solo: the fixture not soloed sends black");
     s.fixtures[1].solo = false;
-    v = buildDmxFrame(s, {C{1, 1, 1}, C{1, 1, 1}}).at({1, 1});
+    v = frameOf(s, {C{1, 1, 1}, C{1, 1, 1}}).at({1, 1});
     check(at(v, 1) == 255 && at(v, 2) == 255, "no solo: both send");
 
     // What the pixels give out: the colour times the intensity; a dimmer, the grey of its level
@@ -289,7 +303,7 @@ static void fixtureGridTests()
     check(std::abs(Fixture::fromJson(Fixture{}.toJson()).intensity - 1.0) < 1e-9 &&
               Fixture{}.toJson().contains("intensity"), "the intensity saved as \"intensity\"");
     FixturePatch sacn = onePatch("rgb", 1, 0, 1);
-    sacn.outputs[0].protocol = pxs::dmx::Protocol::Sacn;
+    gOuts[0].protocol = pxs::dmx::Protocol::Sacn;
     sacn.normalize();
     check(sacn.fixtures[0].universe == 1, "an sACN output's fixtures start at universe 1");
 }
@@ -432,7 +446,8 @@ static void gdtfTests()
     p.types = im.types;
     DmxOutput o;
     o.id = 1;
-    p.outputs.push_back(o);
+    o.protocol = pxs::dmx::Protocol::Sacn;
+    gOuts = {o};
     Fixture f;
     f.type = px.id;
     f.output = 1;
@@ -442,7 +457,7 @@ static void gdtfTests()
     p.normalize();
     check(p.types.size() == 3, "GDTF types are valid project types");
     using C = std::array<float, 3>;
-    QByteArray u = buildDmxFrame(p, {C{1, 0, 0}, C{0, 1, 0}, C{0, 0, 1}, C{1, 1, 1}}).at({1, 1});
+    QByteArray u = frameOf(p, {C{1, 0, 0}, C{0, 1, 0}, C{0, 0, 1}, C{1, 1, 1}}).at({1, 1});
     check(at(u, 101) == 255 && at(u, 102) == 255, "GDTF: the master dimmer (16 bits) at full intensity");
     check(at(u, 103) == 255 && at(u, 104) == 0 && at(u, 107) == 255 && at(u, 111) == 255 && at(u, 112) == 255 &&
               at(u, 114) == 255,
@@ -450,14 +465,14 @@ static void gdtfTests()
     check(at(u, 115) == 128 && at(u, 116) == 0, "GDTF: another attribute (pan) sends its default");
 
     p.fixtures[0].type = basic.id;
-    u = buildDmxFrame(p, {C{0.0f, 1.0f, 0.0f}}).at({1, 1});
+    u = frameOf(p, {C{0.0f, 1.0f, 0.0f}}).at({1, 1});
     check(basic.pixelCount() == 1 && at(u, 101) == 255 && at(u, 103) == 255 && at(u, 105) == 64 && at(u, 106) == 0,
           "GDTF: a single cell: dimmer at intensity, colour, default of the others, break 2 left out");
 
     check(matrix.cols == 2 && matrix.rows == 2 && matrix.pixelCell(0) == QPoint(0, 0) && matrix.pixelCell(3) == QPoint(1, 1),
           "GDTF: a 2x2 panel, the top row first");
     p.fixtures[0].type = matrix.id;
-    u = buildDmxFrame(p, {C{1, 0, 0}, C{0, 0, 0}, C{0, 0, 0}, C{0, 0, 0}}).at({1, 1});
+    u = frameOf(p, {C{1, 0, 0}, C{0, 0, 0}, C{0, 0, 0}, C{0, 0, 0}}).at({1, 1});
     check(at(u, 101) == 0 && at(u, 102) == 255 && at(u, 103) == 255 && at(u, 104) == 255, "GDTF: CMY is 1 - RGB");
 
     const FixtureType back = FixtureType::fromJson(px.toJson());
@@ -510,8 +525,9 @@ static void gpuTests(Engine &e, const QString &tmp)
     p.types.push_back(pair);
     DmxOutput o;
     o.id = 1;
+    o.protocol = pxs::dmx::Protocol::Sacn;
     o.enabled = false; // nothing on the network here
-    p.outputs.push_back(o);
+    gOuts = {o};
     Fixture f;
     f.type = "pair";
     f.output = 1;
@@ -519,6 +535,7 @@ static void gpuTests(Engine &e, const QString &tmp)
     f.address = 100;
     f.size = {1.0, 0.5}; // the pixels at a quarter and three quarters of the width
     p.fixtures.push_back(f);
+    e.devices().setDmxOutputs(gOuts); // the devices keep the outputs
     e.setFixturePatch(p);
     // The first samples are of the frames before the picture's: read until it shows
     QByteArray u = settle(e, 1, 5, [](const QByteArray &q) { return at(q, 100) != 0 || at(q, 105) != 0; });
@@ -531,6 +548,7 @@ static void gpuTests(Engine &e, const QString &tmp)
     // Turned half a turn: the pixels swap
     p = e.fixturePatch();
     p.fixtures[0].rotation = 180;
+    e.devices().setDmxOutputs(gOuts); // the devices keep the outputs
     e.setFixturePatch(p);
     u = settle(e, 1, 5, [](const QByteArray &x) { return at(x, 102) == 255; });
     check(u.size() == 512 && at(u, 100) == 0 && at(u, 102) == 255 && at(u, 105) == 0, "half a turn swaps the pixels");
@@ -563,6 +581,7 @@ static void snapshotTests(Engine &e, const QString &tmp)
     second.name = "Second";
     second.address = 10;
     p.fixtures.push_back(second);
+    e.devices().setDmxOutputs(gOuts); // the devices keep the outputs
     e.setFixturePatch(p);
     const quint64 a = e.fixturePatch().fixtures[0].id, b = e.fixturePatch().fixtures[1].id;
     const QString ia = QStringLiteral("fixture/%1/intensity").arg(a), ib = QStringLiteral("fixture/%1/intensity").arg(b);
@@ -646,11 +665,11 @@ static void networkTests(Engine &e)
         o.destinations = {"127.0.0.1"};
         o.port = rx.localPort();
         o.rate = 50;
-        p.outputs.push_back(o);
+        e.devices().setDmxOutputs({o});
         Fixture f;
         f.type = "dimmer";
         f.output = 7;
-        f.universe = 3;
+        f.universe = art ? 4 : 3; // the application's: Art-Net sends it as network universe 3
         f.address = 1;
         p.fixtures.push_back(f);
         e.setFixturePatch(p);
@@ -677,8 +696,8 @@ static void networkTests(Engine &e)
         pxs::devices::Device device;
         device.kind = pxs::devices::Kind::Dmx;
         device.name = "Registered fixture";
-        device.universe = o.firstSourceUniverse + 3 - o.firstUniverse;
-        device.start = 4;
+        // Patched on the output, on the network universe 3 (Art-Net counts its universes from 0, so 4 in the application's numbering)
+        device.patches = {pxs::devices::Patch{pxs::devices::Devices::dmxEndpointOf(o.id), pxs::devices::Direction::Out, art ? 4 : 3, 4, 1}};
         pxs::devices::Address level;
         level.path = "/level";
         level.fine = true;
@@ -716,6 +735,7 @@ static void networkTests(Engine &e)
         const auto outputState = e.dmxOutputState(7);
         check(outputState.level == DmxOutputState::Ok && outputState.packets > 0, "the output says it sends");
         if (!art) { // the stream is terminated when the output goes
+            e.devices().setDmxOutputs({}); // the output is removed: its stream ends
             e.setFixturePatch(FixturePatch());
             bool terminated = false;
             for (int i = 0; i < 100 && !terminated; ++i) {

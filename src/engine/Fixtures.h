@@ -103,8 +103,8 @@ struct Fixture {
     bool byColumns = false;
     FixtureType::Start start = FixtureType::Start::TopLeft;
     bool snake = false;
-    quint64 output = 0;  // DmxOutput::id
-    int universe = 0;    // an sACN output's fixtures: 1 at least (normalize)
+    quint64 output = 0;  // the DMX output it is patched on (its id: the devices keep the outputs)
+    int universe = 1;    // the application's universe, 1 at least; the output sends it as its protocol numbers it
     int address = 1;
     double intensity = 1; // 0..1, on every value sent (a header dimmer: its level)
     double gamma = 1;   // on the sampled colour (1: linear)
@@ -142,8 +142,8 @@ struct FixtureGroup {
 };
 
 // A DMX output is pxs's: Art-Net or sACN, unicast or the protocol's group, the card, a port, a rate, the sACN priority and
-// source name, full or partial frames (pxs/DmxOut.h). The fixtures address an output and a network universe directly, so
-// its universe map (firstSourceUniverse...) is not used here.
+// source name, full or partial frames (pxs/DmxOut.h). The devices keep the outputs (pxs-qt's Devices, saved with the devices); the
+// fixtures address one by its id, and their universes are the application's (`wireUniverse` gives the protocol's)
 using DmxOutput = pxs::dmx::Output;
 using DmxOutputState = pxs::dmx::OutputState;
 
@@ -151,13 +151,11 @@ using DmxOutputState = pxs::dmx::OutputState;
 struct FixturePatch {
     std::vector<FixtureType> types; // the project's own (the built-in ones are not here)
     std::vector<Fixture> fixtures;
-    std::vector<DmxOutput> outputs;
     std::vector<FixtureGroup> groups;
 
     const FixtureType *findType(const QString &id) const; // the project's, then the built-in ones
     // The type as the fixture uses it: with the fixture's own grid of pixels when its type has one pixel
     std::optional<FixtureType> resolvedType(const Fixture &f) const;
-    const DmxOutput *findOutput(quint64 id) const;
     Fixture *findFixture(quint64 id);
     const Fixture *findFixture(quint64 id) const;
     const FixtureGroup *findGroup(quint64 id) const;
@@ -183,10 +181,12 @@ std::array<QPointF, 4> fixtureCorners(const Fixture &f, QSize comp);
 // channels never straddle two universes: a pixel that would is moved to the start of the next one
 using DmxKey = std::pair<quint64, int>; // output, universe
 using DmxFrame = std::map<DmxKey, QByteArray>; // 512 bytes each
-DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<std::array<float, 3>> &colors);
+// The output with this id, of the outputs the devices keep (none: nullptr)
+const DmxOutput *findOutput(const std::vector<DmxOutput> &outputs, quint64 id);
+DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<DmxOutput> &outputs, const std::vector<std::array<float, 3>> &colors);
 // The channels that are NyxMap's, by output and universe (512 bytes, 1: ours): every channel of a patched fixture
 // (on or off) but the Ignore ones. sACN gives the others away (a priority of 0 for them), so another device drives them
-DmxFrame buildDmxOwnership(const FixturePatch &p);
+DmxFrame buildDmxOwnership(const FixturePatch &p, const std::vector<DmxOutput> &outputs);
 // What each pixel of the enabled fixtures gives out, from the same colours (0..1, by fixture id): its colour (a fixture
 // without colour channels: the grey of its level), intensity and solo included — what a view shows
 std::map<quint64, std::vector<std::array<float, 3>>> fixtureOutput(const FixturePatch &p,

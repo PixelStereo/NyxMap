@@ -260,10 +260,16 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     // A named PXS OSC device receives an interaction using its declared range.
     QUdpSocket receiver;
     check(receiver.bind(QHostAddress::LocalHost, 0), "bind the OSC device receiver");
+    pxs::devices::Endpoint endpoint;
+    endpoint.kind = pxs::devices::Kind::Osc;
+    endpoint.name = "Device receiver";
+    endpoint.host = "127.0.0.1";
+    endpoint.port = receiver.localPort();
+    const quint64 endpointId = e.devices().addEndpoint(endpoint);
     pxs::devices::Device device;
+    device.kind = pxs::devices::Kind::Osc;
     device.name = "Device receiver";
-    device.host = "127.0.0.1";
-    device.port = receiver.localPort();
+    device.patches = {pxs::devices::Patch{endpointId, pxs::devices::Direction::Out, 1, 1, 1}};
     device.addresses = {{"/gain", -20, 20}};
     const quint64 deviceId = e.devices().add(device);
     Interaction mapping = Interaction::made(InteractionSource::Keyboard);

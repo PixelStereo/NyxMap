@@ -3,7 +3,6 @@
     "audio": {
         "volume": 1
     },
-    "audio_channel_outputs": [],
     "clock": {
         "beats_per_bar": 4,
         "bpm": 120
@@ -365,7 +364,6 @@
             "relative_path": "../../isf/generators/TestPattern.fs"
         }
     ],
-    "midi_outputs": [],
     "preset_tree": [],
     "presets": [],
     "sequences": [
@@ -384,7 +382,6 @@
     "startup_go": true,
     "startup_sequence": -1,
     "startup_step": 0,
-    "timecode_outputs": [],
     "timeline_tree": [],
     "timelines": [],
     "ui": {

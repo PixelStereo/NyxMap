@@ -726,10 +726,14 @@ int main(int argc, char **argv)
             auto *viewportInspector = window.findChild<LayerInspector *>("viewportInspector");
             auto *mainTabs = window.findChild<QTabWidget *>("mainInspectorTabs");
             auto *inspectorStack = window.findChild<QStackedWidget *>("inspectorStack");
+            // The Device Manager is a window of its own, not a tab: its pages are the window's content
+            auto *deviceWindow = window.findChild<QWidget *>("deviceManagerWindow");
             check(mainTabs && mainTabs->tabText(0) == "Inspector" && mainTabs->tabText(1) == "Viewports" && mainTabs->tabText(2) == "Composition" &&
-                      mainTabs->count() == 5 && mainTabs->tabText(3) == "Devices" && mainTabs->tabText(4) == "Settings" &&
-                      mainTabs->widget(3)->objectName() == "showDevices" && inspectorStack && inspectorStack->count() == 2,
-                  "Inspector, Viewports, Composition, Devices and Settings tabs");
+                      mainTabs->count() == 4 && mainTabs->tabText(3) == "Settings" && inspectorStack && inspectorStack->count() == 2,
+                  "Inspector, Viewports, Composition and Settings tabs");
+            check(deviceWindow && deviceWindow->isWindow() && deviceWindow->findChild<QTabWidget *>("showDevices") &&
+                      deviceWindow->findChild<QTabWidget *>("showDevices")->count() == 1,
+                  "the Device Manager window holds the devices (the DMX outputs and the timecodes are on its pages)");
             // The views of a viewport have the Layer / Mask tool: a mask drawn in one lands on that viewport, as one undo step
             {
                 auto *previews = window.findChild<PreviewWorkspace *>();
@@ -789,8 +793,9 @@ int main(int argc, char **argv)
             {
                 QStringList titles;
                 for (QAction *a : window.menuBar()->actions()) titles << a->text().remove('&');
-                check(titles.size() >= 2 && titles.last() == "Help" && titles.at(titles.size() - 2) == "Output" && titles.first() == "File",
-                      "the menus run File … Output, then Help last");
+                check(titles.size() >= 3 && titles.last() == "Help" && titles.at(titles.size() - 2) == "Window" && titles.at(titles.size() - 3) == "Output" &&
+                          titles.first() == "File",
+                      "the menus run File … Output, Window, then Help last");
             }
             check(window.findChild<QPushButton *>("addViewport") && window.findChild<QPushButton *>("removeViewport") && viewportList &&
                       viewportList->parentWidget() && viewportList->parentWidget()->isAncestorOf(viewportInspector),

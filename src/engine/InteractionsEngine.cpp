@@ -551,7 +551,7 @@ bool Engine::writeInteractionOutput(const QString &path, double value, bool acti
         sendInteractionOsc(message, value);
     } else if (output.protocol == "dmx") {
         const auto id = output.destination.toULongLong();
-        const auto *configured = m_fixtures.findOutput(id);
+        const auto *configured = findOutput(m_dmxOutputs, id);
         if (!configured || !configured->enabled) return true;
         const bool sacn = configured->protocol == pxs::dmx::Protocol::Sacn;
         if (output.channel >= 1 && output.channel <= 512 &&

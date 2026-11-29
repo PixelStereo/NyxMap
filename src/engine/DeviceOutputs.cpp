@@ -43,7 +43,7 @@ void Engine::loadDevices(const QJsonObject &json)
 {
     m_devices->setReferencedDevices({});
     m_devices->fromJson(json);
-    if (!json.value("remembered_oscquery").toArray().isEmpty()) m_devices->startDiscovery();
+    if (!json.value("remembered_devices").toArray().isEmpty()) m_devices->startDiscovery();
 }
 
 bool Engine::holdsDmxOutput(const QString &path) const
