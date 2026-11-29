@@ -2360,7 +2360,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 const int mi = e.addSnapshot(mc);
                 CHECK(e.saveProject(tmp + "/comp.nyxmap", {}, &err));
                 CHECK(readJson(tmp + "/comp.nyxmap").value("snapshots").toArray().at(mi).toObject().value("composition") == c);
-                // Every key of a project is lowercase snake_case (parameter names of shaders and the times of a snapshot aside)
+                // NyxMap-owned schema keys use lowercase snake_case.
                 {
                     int bad = 0;
                     std::function<void(const QJsonValue &)> walk = [&](const QJsonValue &v) {
@@ -2375,7 +2375,15 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                             }
                         }
                     };
-                    walk(readJson(tmp + "/comp.nyxmap"));
+                    auto project = readJson(tmp + "/comp.nyxmap");
+                    // PXS owns the device identity map and the DMX output schema.
+                    auto devices = project.value("devices").toObject();
+                    devices.remove("ids");
+                    project["devices"] = devices;
+                    auto pixelMapping = project.value("pixel_mapping").toObject();
+                    pixelMapping.remove("dmx_outputs");
+                    project["pixel_mapping"] = pixelMapping;
+                    walk(project);
                     CHECK(bad == 0);
                 }
                 e.removeSnapshot(mi);
