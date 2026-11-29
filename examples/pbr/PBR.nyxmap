@@ -3,7 +3,6 @@
     "audio": {
         "volume": 1
     },
-    "audio_channel_outputs": [],
     "bin": [],
     "clock": {
         "beats_per_bar": 4,
@@ -40,7 +39,7 @@
         }
     ],
     "current_sequence": 0,
-    "format_version": 1,
+    "format_version": 2,
     "interactions": [
         {
             "id": "1",
@@ -32076,7 +32075,6 @@
             "name": "PBR Scene Default"
         }
     ],
-    "midi_outputs": [],
     "preset_tree": [],
     "presets": [],
     "sequences": [
@@ -32098,7 +32096,6 @@
     "startup_go": true,
     "startup_sequence": 0,
     "startup_step": 0,
-    "timecode_outputs": [],
     "timeline_tree": [
         "1"
     ],
