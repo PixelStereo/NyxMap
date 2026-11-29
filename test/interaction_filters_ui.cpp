@@ -181,8 +181,7 @@ int main(int argc, char **argv)
     }
 
     // The targets are a tab bar (the shared chooser): one tab per target, a right-click on a tab adds one
-    auto *chooser = panel.findChild<QWidget *>("interactionTargetTabs");
-    auto *tabs = chooser ? chooser->findChild<QTabBar *>("targetTabs") : nullptr;
+    auto *tabs = panel.findChild<QTabBar *>("targetTabs"); // the tab bar of the target chooser
     check(tabs && tabs->count() == 1 && tabs->tabText(0) == "Target 1", "Target 1 exists by default");
     check(panel.findChild<pxs::filterview::FilterEditor *>("sharedFilters"), "shared filters have their own editor");
     if (tabs) {
@@ -197,8 +196,7 @@ int main(int argc, char **argv)
         });
         tabs->customContextMenuRequested(tabs->tabRect(0).center());
         settle();
-        chooser = panel.findChild<QWidget *>("interactionTargetTabs");
-        tabs = chooser ? chooser->findChild<QTabBar *>("targetTabs") : nullptr;
+        tabs = panel.findChild<QTabBar *>("targetTabs");
         check(tabs && tabs->count() == 2 && tabs->currentIndex() == 1, "right-click adds and opens Target 2");
         undo.undo();
         settle();
