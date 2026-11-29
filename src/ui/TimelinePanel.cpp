@@ -426,6 +426,15 @@ TimelineEditor::TimelineEditor(Engine *engine, QUndoStack *undo, QWidget *parent
 
 // What its rows show of the rest of the project: the names and the numbers of the layers it moves, the interactions. All its
 // rows made again cost a lot in a long timeline: only when one of these has changed
+std::vector<std::pair<quint64, QString>> TimelineEditor::targetHolders() const
+{
+    Engine::Lock lock(&m_engine->mutex());
+    std::vector<std::pair<quint64, QString>> holders{{0, QStringLiteral("Composition")}};
+    for (int i = 0; i < m_engine->layerCount(); ++i)
+        if (const auto *layer = m_engine->layer(i)) holders.emplace_back(layer->id, layer->name);
+    return holders;
+}
+
 QByteArray TimelineEditor::targetsKey() const
 {
     QByteArray key;

@@ -97,6 +97,26 @@ int main(int argc, char **argv)
         e.controlLayerAnim(smoothId, "opacity", AnimAction::Rewind);
         check(e.animParamValue(smoothId, "opacity", &value) && near(value, .1), "rewind resets filter history");
 
+        const auto firstTarget = e.layerId(e.addLayer("First timeline target"));
+        const auto secondTarget = e.layerId(e.addLayer("Second timeline target"));
+        Animation timeline;
+        timeline.id = 42;
+        AnimTrack track;
+        track.layer = firstTarget;
+        track.param = "opacity";
+        track.keys = {{0, .2, 0}};
+        track.dataFilters = Interaction::filtersToJson({math});
+        auto branch = math;
+        branch.a = .5;
+        track.targetFilters = Interaction::filtersToJson({branch});
+        branch.a = 1.5;
+        track.additionalTargets = {{secondTarget, "opacity", Interaction::filtersToJson({branch})}};
+        timeline.tracks = {track};
+        e.addAnimation(timeline);
+        e.controlAnimation(timeline.id, AnimAction::Play);
+        check(e.animParamValue(firstTarget, "opacity", &value) && near(value, .2), "primary timeline branch");
+        check(e.animParamValue(secondTarget, "opacity", &value) && near(value, .6), "additional timeline branch");
+
         Interaction driver = Interaction::made(InteractionSource::Osc);
         driver.takeover = Takeover::Jump;
         driver.id = 12;

@@ -113,7 +113,7 @@ void Engine::stepInteractionGraph(double dt, const std::vector<InteractionEvent>
             const auto definition = std::find_if(m_interactions.begin(), m_interactions.end(), [&](const auto &it) { return it.id == node.mapping; });
             const auto run = m_interactionRun.find(node.mapping);
             const auto value = run == m_interactionRun.end() ? std::optional<double>{}
-                : source.sourceParam == QStringLiteral("shared") ? run->second.sharedOut : run->second.lastOut;
+                : source.sourceParam == QStringLiteral("shared") ? run->second.shared.output() : run->second.lastOut;
             if (definition != m_interactions.end() && definition->enabled && !definition->isAction() && value)
                 m_graphProcessor.input(node.id, *value);
             else m_graphProcessor.clearInput(node.id);
@@ -794,14 +794,8 @@ void Engine::stepInteractions(double dt)
         Interaction shared;
         shared.filters = it.sharedFilters;
         const auto feed = [&](double value) {
-            run.shared.input(shared, value);
-            if (shared.filters.empty()) {
-                run.sharedOut = value;
-                run.proc.input(it, value);
-            } else {
-                run.sharedOut = run.shared.step(shared, 0);
-                if (run.sharedOut) run.proc.input(it, *run.sharedOut);
-            }
+            if (const auto common = run.shared.input(shared, value))
+                run.proc.input(it, *common);
         };
         unsigned rises = 0;
         if (it.source == InteractionSource::Audio) {
@@ -868,9 +862,7 @@ void Engine::stepInteractions(double dt)
                     fresh = true;
                 }
         }
-        const auto sharedValue = run.shared.step(shared, dt);
-        if (sharedValue && sharedValue != run.sharedOut) run.proc.input(it, *sharedValue);
-        run.sharedOut = sharedValue;
+        if (const auto value = run.shared.advance(shared, dt)) run.proc.input(it, *value);
         const std::optional<double> out = run.proc.step(it, dt);
         if (!out) continue;
         // A whole color: its channels move on too (a filter keeps moving them after the last message); the alpha

@@ -1252,7 +1252,7 @@ private:
     struct AnimationFilterRuntime {
         QJsonArray definition;
         Interaction config;
-        InteractionProcessor processor;
+        SharedFilterChain processor;
         double played = -1;
     };
     QHash<QString, AnimationFilterRuntime> m_animationFilters;
@@ -1263,7 +1263,7 @@ public:
     bool animationFilterSignal(quint64 layer, quint64 animation, const QString &path, double *input,
                                std::vector<double> *stages) const override;
 private:
-    double filterAnimationValue(quint64 layer, quint64 animation, const QString &path, const AnimTrack &track,
+    double filterAnimationValue(quint64 layer, quint64 animation, const QString &path, const QJsonArray &filters,
                                 double raw, double dt, double played);
     void applyAnimation(Animation &a, double dt = 0); // sets its values where it is (lock held)
     // Fires the event keys its clock crosses in (from, to] — and those at `from` too when `fromIncluded` (lock held)
@@ -1324,8 +1324,8 @@ private:
     std::vector<InteractionGroup> m_interactionGroups;
     quint64 m_nextInteractionGroupId = 1;
     struct InteractionRun {
-        InteractionProcessor proc, shared;
-        std::optional<double> sharedOut;
+        InteractionProcessor proc;
+        SharedFilterChain shared;
         InteractionTargetState target;
         std::optional<double> lastOut;
         double lastInternal = std::numeric_limits<double>::quiet_NaN();

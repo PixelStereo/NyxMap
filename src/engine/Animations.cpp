@@ -199,26 +199,26 @@ bool Engine::animationFilterSignal(quint64 layer, quint64 animation, const QStri
     return true;
 }
 
-double Engine::filterAnimationValue(quint64 layer, quint64 animation, const QString &path, const AnimTrack &track,
+double Engine::filterAnimationValue(quint64 layer, quint64 animation, const QString &path, const QJsonArray &filters,
                                     double raw, double dt, double played)
 {
-    if (track.dataFilters.isEmpty() || !std::isfinite(raw)) return raw;
+    if (filters.isEmpty() || !std::isfinite(raw)) return raw;
     const QString key = QString::number(layer) + ":" + QString::number(animation) + ":" + path;
     auto &state = m_animationFilters[key];
     if (played < state.played) state.processor.reset();
     state.played = played;
-    if (state.definition != track.dataFilters) {
-        state.config.filters = Interaction::filtersFromJson(QJsonObject{{"filters", track.dataFilters}});
-        state.definition = track.dataFilters;
+    if (state.definition != filters) {
+        state.config.filters = Interaction::filtersFromJson(QJsonObject{{"filters", filters}});
+        state.definition = filters;
     }
-    state.processor.input(state.config, raw);
-    return state.processor.step(state.config, dt).value_or(raw);
+    return state.processor.sample(state.config, raw, dt).value_or(raw);
 }
 
 void Engine::applyAnimation(Animation &a, double dt)
 {
     const double pos = a.position(), played = a.played();
-    for (const AnimTrack &t : a.tracks) {
+    for (size_t index = 0; index < a.tracks.size(); ++index) {
+        const AnimTrack &t = a.tracks[index];
         if (!t.enabled || t.param.isEmpty() || t.event) continue;
         if (t.isPoint()) {
             setAnimPoint(t, pos, played, a.id, dt);
@@ -227,13 +227,16 @@ void Engine::applyAnimation(Animation &a, double dt)
         if (t.color) {
             auto rgb = t.colorAt(pos);
             for (int c = 0; c < 3; ++c)
-                rgb[size_t(c)] = filterAnimationValue(t.layer, a.id, t.param + QString("/rgb%1").arg(c), t,
+                rgb[size_t(c)] = filterAnimationValue(t.layer, a.id, t.param + QString("/rgb%1").arg(c), t.dataFilters,
                                                       rgb[size_t(c)], dt, played);
             setAnimColor(t.layer, t.param, rgb);
             continue;
         }
-        const double v = filterAnimationValue(t.layer, a.id, t.param, t, t.valueAt(pos, played), dt, played);
-        if (std::isfinite(v) && setAnimParam(t.layer, t.param, v) && t.layer) releaseFromFades(t.layer, t.param);
+        sampleAnimTargets(t, pos, played, [&](const QString &path, const QJsonArray &filters, double value) {
+            return filterAnimationValue(t.layer, a.id, t.filterStatePath(path, index), filters, value, dt, played);
+        }, [&](quint64 layer, const QString &path, double value) {
+            if (setAnimParam(layer, path, value) && layer) releaseFromFades(layer, path);
+        });
     }
 }
 
@@ -600,7 +603,7 @@ bool Engine::setAnimPoint(const AnimTrack &track, double position, double played
         params[size_t(c)] = findParameter(track.layer, track.param + (c ? "/y" : "/x"));
         const auto &axis = track.axes[size_t(c)];
         values[size_t(c)] = axis.enabled ? filterAnimationValue(track.layer, animation, track.param + (c ? "/y" : "/x"),
-                                                                axis, axis.valueAt(position, played), dt, played)
+                                                                axis.dataFilters, axis.valueAt(position, played), dt, played)
                                          : 0;
         const auto *p = params[size_t(c)];
         if (!p || !p->animatable() || p->info().pointComponent != c || !std::isfinite(values[size_t(c)])) return false;
@@ -650,7 +653,10 @@ Engine::AnimationTargetState Engine::captureAnimationTargets(quint64 layer) cons
     state.layer = layer;
     for (const auto &l : m_layers) if (l->id == layer) state.layerAnimations = l->anims;
     for (const auto &a : m_animations)
-        if (std::any_of(a.tracks.begin(), a.tracks.end(), [layer](const AnimTrack &t) { return t.layer == layer; }))
+        if (std::any_of(a.tracks.begin(), a.tracks.end(), [layer](const AnimTrack &t) {
+                return t.layer == layer || std::any_of(t.additionalTargets.begin(), t.additionalTargets.end(),
+                    [layer](const auto &target) { return target.layer == layer; });
+            }))
             state.timelines.push_back(a);
     return state;
 }
@@ -668,6 +674,7 @@ void Engine::restoreAnimationTargets(const AnimationTargetState &state)
             // Restore the captured start values too. setAnimation() intentionally discards captures for
             // newly added tracks, which would change an undone "start from current value" transition.
             m_animations[size_t(index)].tracks = before.tracks;
+            clearAnimationFilterHistory(0, before.id);
             changed = true; // the shared timeline's clock and transport keep running
         }
     }
@@ -703,12 +710,36 @@ void Engine::remapAnimationTargets(quint64 layer, const std::vector<std::pair<QS
         }
     }
     for (auto &a : m_animations) {
+        bool changed = false;
         for (auto it = a.tracks.begin(); it != a.tracks.end();) {
             const QString before = it->param;
-            if (remap(*it)) { it = a.tracks.erase(it); sharedChanged = true; continue; }
-            sharedChanged |= it->param != before;
+            auto &targets = it->additionalTargets;
+            for (auto target = targets.begin(); target != targets.end();) {
+                AnimTrack branch;
+                branch.layer = target->layer;
+                branch.param = target->param;
+                if (remap(branch)) {
+                    target = targets.erase(target);
+                    changed = true;
+                } else {
+                    changed |= target->param != branch.param;
+                    target->param = branch.param;
+                    ++target;
+                }
+            }
+            if (remap(*it)) {
+                changed = true;
+                if (targets.empty()) { it = a.tracks.erase(it); continue; }
+                it->layer = targets.front().layer;
+                it->param = targets.front().param;
+                it->targetFilters = targets.front().filters;
+                targets.erase(targets.begin());
+            }
+            changed |= it->param != before;
             ++it;
         }
+        if (changed) clearAnimationFilterHistory(0, a.id);
+        sharedChanged |= changed;
     }
     // Source/FX edits call this under the lock. Refresh editors after the new topology is complete.
     if (localChanged || sharedChanged) QMetaObject::invokeMethod(this, [this, layer, localChanged, sharedChanged] {
@@ -780,11 +811,11 @@ void Engine::applyLayerAnim(Layer &l, Animation &a, double dt)
         auto rgb = t.colorAt(a.position());
         for (int c = 0; c < 3; ++c)
             rgb[size_t(c)] =
-                filterAnimationValue(l.id, 0, t.param + QString("/rgb%1").arg(c), t, rgb[size_t(c)], dt, a.played());
+                filterAnimationValue(l.id, 0, t.param + QString("/rgb%1").arg(c), t.dataFilters, rgb[size_t(c)], dt, a.played());
         setAnimColor(l.id, t.param, rgb);
         return;
     }
-    const double v = filterAnimationValue(l.id, 0, t.param, t, t.valueAt(a.position(), a.played()), dt, a.played());
+    const double v = filterAnimationValue(l.id, 0, t.param, t.dataFilters, t.valueAt(a.position(), a.played()), dt, a.played());
     Parameter *p = l.parameter(t.param);
     if (std::isfinite(v) && p && p->setNumber(v)) releaseFromFades(l.id, t.param);
 }
