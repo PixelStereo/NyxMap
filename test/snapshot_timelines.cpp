@@ -33,9 +33,8 @@ int main(int argc, char **argv)
     e.controlAnimation(id, AnimAction::Play);
     check(e.animation(index).state == AnimState::Playing, "the timeline plays");
 
-    Engine::Snapshot snap;
-    snap.name = "Playing";
-    snap.timelines = e.captureTimelines();
+    const Engine::Snapshot snap = e.captureSnapshot(); // as the sequencer's New Snapshot Step stores it
+    check(snap.name == QStringLiteral("Snapshot 1"), "named after its number");
     check(snap.timelines.size() == 1, "the snapshot holds the timeline");
     const int shot = e.addSnapshot(snap);
 

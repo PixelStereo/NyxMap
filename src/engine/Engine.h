@@ -511,6 +511,7 @@ public:
     Snapshot snapshot(int i) const;
     void setSnapshot(int i, const Snapshot &m);
     int addSnapshot(const Snapshot &m, int at = -1);
+    Snapshot captureSnapshot(); // the show as it is now, named after the next snapshot's number, not added yet
     void removeSnapshot(int i);
     // State of every layer, all included; for a snapshot, without the values their animations drive (the
     // animations, held with their state, give them); withAnimated: every value (the undo of a recall)

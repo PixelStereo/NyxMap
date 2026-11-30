@@ -94,7 +94,8 @@ private:
     void duplicateSteps();
     Sequencer::Step *stepAt(Sequencer::Sequence &s, int row) const;
     Sequencer::Step *targetAt(Sequencer::Sequence &s, int row) const;
-    void insertStep(int row, bool before);
+    void insertStep(int row, bool before, quint64 snapshot = 0);
+    void newSnapshotStep(int row); // a snapshot of the show now, and a step recalling it after the row (or at the end)
     void groupSteps();
     void groupRange(QList<int> steps, bool leaveFolder = false);
     void ungroupStep();

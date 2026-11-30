@@ -1202,6 +1202,9 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
         menu->addAction(QStringLiteral("Delete"), this, &SequenceWindow::removeSteps);
         return;
     }
+    menu->addAction(QStringLiteral("New Snapshot Step"), this, [this, row] { newSnapshotStep(row); })
+        ->setToolTip(QStringLiteral("Stores a snapshot of the show as it is now, and a step recalling it after this one"));
+    menu->addSeparator();
     QMenu *mem = menu->addMenu(row >= 0 ? QStringLiteral("Snapshot of this step") : QStringLiteral("New step with snapshot"));
     for (int i = 0; i < m_engine->snapshotCount(); ++i) {
         const Engine::Snapshot m = m_engine->snapshot(i);
@@ -1815,7 +1818,7 @@ void SequenceWindow::setStepLibraryTarget(int row, quint64 preset, quint64 seque
 }
 
 // A new empty step by a row: beside it, in its group when it is a step of one
-void SequenceWindow::insertStep(int row, bool before)
+void SequenceWindow::insertStep(int row, bool before, quint64 snapshot)
 {
     const int step = stepOfRow(row), action = actionOfRow(row);
     const int cur = m_engine->sequencer().current();
@@ -1824,19 +1827,28 @@ void SequenceWindow::insertStep(int row, bool before)
         int first, last;
         folderRange(s, step, &first, &last);
         const quint64 folder = s.steps[size_t(step)].folder;
-        if (before) return addStep(first, 0);
-        if (std::count(s.closedFolders.begin(), s.closedFolders.end(), folder)) return addStep(last + 1, 0);
-        return addStep(first, 0, 0, 0, 0, folder);
+        if (before) return addStep(first, snapshot);
+        if (std::count(s.closedFolders.begin(), s.closedFolders.end(), folder)) return addStep(last + 1, snapshot);
+        return addStep(first, snapshot, 0, 0, 0, folder);
     }
     if (action < 0)
-        return addStep(step < 0 ? -1 : step + (before ? 0 : 1), 0, 0, 0, 0, step < 0 ? 0 : s.steps[size_t(step)].folder);
+        return addStep(step < 0 ? -1 : step + (before ? 0 : 1), snapshot, 0, 0, 0, step < 0 ? 0 : s.steps[size_t(step)].folder);
     auto &actions = s.steps[size_t(step)].actions;
     if (actions.size() >= 64) return;
     const int at = action + (before ? 0 : 1);
-    actions.emplace(actions.begin() + at);
+    actions.emplace(actions.begin() + at)->snapshot = snapshot;
     applySequence(cur, s);
     m_steps->setCurrentCell(rowOf(step, at), ColSnapshot);
     emit edited();
+}
+
+void SequenceWindow::newSnapshotStep(int row)
+{
+    const int index = m_engine->addSnapshot(m_engine->captureSnapshot());
+    if (index < 0) return;
+    const quint64 id = m_engine->snapshot(index).id;
+    if (row < 0) addStep(-1, id);
+    else insertStep(row, false, id);
 }
 
 void SequenceWindow::toggleFolder(int row)

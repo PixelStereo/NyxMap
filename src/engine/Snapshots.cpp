@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
+#include <QSettings>
 #include <QThread>
 #include <QThreadPool>
 #include <functional>
@@ -687,6 +688,20 @@ void Engine::setSnapshot(int i, const Snapshot &m)
         m_snapshots[size_t(i)].id = id;
     }
     emit snapshotsChanged();
+}
+
+Engine::Snapshot Engine::captureSnapshot()
+{
+    Snapshot m;
+    m.name = QStringLiteral("Snapshot %1").arg(snapshotCount() + 1);
+    m.layers = captureLayers();
+    m.composition = captureComposition();
+    m.interactions = captureInteractions();
+    m.fixtures = captureFixtures();
+    m.timelines = captureTimelines();
+    if (QSettings().value(QStringLiteral("snapshots/views"), false).toBool()) m.views = currentViews();
+    m.thumbnail = grabOutput().scaled(QSize(224, 126), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return m;
 }
 
 int Engine::addSnapshot(const Snapshot &m, int at)

@@ -1507,15 +1507,7 @@ void SnapshotPanel::applyEasingCurve(int row, const QString &key, const QString 
 
 void SnapshotPanel::store()
 {
-    Engine::Snapshot m;
-    m.name = QStringLiteral("Snapshot %1").arg(m_engine->snapshotCount() + 1);
-    m.layers = m_engine->captureLayers();
-    m.composition = m_engine->captureComposition();
-    m.interactions = m_engine->captureInteractions();
-    m.fixtures = m_engine->captureFixtures();
-    m.timelines = m_engine->captureTimelines();
-    if (QSettings().value(QStringLiteral("snapshots/views"), false).toBool()) m.views = m_engine->currentViews();
-    m.thumbnail = m_engine->grabOutput().scaled(kThumb * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const Engine::Snapshot m = m_engine->captureSnapshot();
     const int sel = selected();
     const int i = m_engine->addSnapshot(m, sel >= 0 ? sel + 1 : -1); // after the selected one, in its group
     if (QTreeWidgetItem *it = itemOf(i)) m_list->setCurrentItem(it);
