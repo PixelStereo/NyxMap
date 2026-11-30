@@ -109,6 +109,8 @@ Engine::Engine(QObject *parent)
         ++m_fixturesVersion;
     });
     m_devices->setDmxStateSource([this](quint64 output) { return dmxOutputState(output); });
+    // The OSCQuery servers of the network are in the Ports from the start, found or lost as they come and go
+    m_devices->startDiscovery();
     for (const auto signal : {&Engine::interactionsChanged, &Engine::animationsChanged,
                               &Engine::presetsChanged, &Engine::snapshotsChanged})
         connect(this, signal, this, &Engine::updateDeviceReferences, Qt::QueuedConnection);
