@@ -105,6 +105,35 @@
 static const QStringList kIsfExt = {"fs", "frag"};
 
 namespace {
+// A panel in a window of its own, kept across runs (its geometry): the Window menu and its shortcut show or hide it
+class FloatingPanelWindow final : public QWidget
+{
+public:
+    FloatingPanelWindow(const QString &title, const char *geometryKey, QWidget *content, QWidget *parent)
+        : QWidget(parent, Qt::Window | Qt::Tool), m_geometryKey(geometryKey)
+    {
+        setWindowTitle(title);
+        setObjectName(title);
+        resize(520, 760);
+        auto *column = new QVBoxLayout(this);
+        column->setContentsMargins(10, 10, 10, 10);
+        column->addWidget(content);
+        QSettings settings;
+        restoreGeometry(settings.value(QLatin1String(m_geometryKey)).toByteArray());
+    }
+
+protected:
+    void hideEvent(QHideEvent *event) override
+    {
+        QSettings settings;
+        settings.setValue(QLatin1String(m_geometryKey), saveGeometry());
+        QWidget::hideEvent(event);
+    }
+
+private:
+    const char *m_geometryKey;
+};
+
 class CueWorkspaceTabs final : public QTabBar
 {
 public:
@@ -114,6 +143,7 @@ public:
         setStyleSheet(QStringLiteral("QTabBar::tab { padding-left: 16px; }") +
                       QStringLiteral("QTabBar::tab, QTabBar::tab:selected, QTabBar::tab:hover:!selected {"
                                      " border-color: transparent; border-bottom-color: transparent; }"));
+        addCueTab(QStringLiteral("Sequences"), theme::CueKind::Sequence);
         addCueTab(QStringLiteral("Snapshots"), theme::CueKind::Snapshot);
         addCueTab(QStringLiteral("Presets"), theme::CueKind::Preset);
         addCueTab(QStringLiteral("Timelines"), theme::CueKind::Timeline);
@@ -376,20 +406,11 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_leftTabs = new QTabWidget;
     m_leftTabs->setObjectName(QStringLiteral("workspaceLeftTabs"));
     m_leftTabs->addTab(m_bin, QStringLiteral("Media Bin"));
+    m_leftTabs->addTab(m_layerTable, QStringLiteral("Layers"));
+    // The fixtures (DMX lights) have a tab of their own, after the layers
     m_fixtures = new FixturePanel(m_engine, m_undo);
     m_fixtures->setObjectName(QStringLiteral("fixturePanel"));
-    { // One panel: the layers' list, the fixtures' list under it, the space between them moved by the handle.
-      // The Light button of the layers' filters shows or hides the second one
-        auto *page = new QSplitter(Qt::Vertical);
-        page->setObjectName(QStringLiteral("layersAndFixtures"));
-        page->setChildrenCollapsible(false);
-        page->addWidget(m_layerTable);
-        page->addWidget(m_fixtures);
-        page->setStretchFactor(0, 3);
-        page->setStretchFactor(1, 2);
-        connect(m_layerTable, &LayerTable::fixturesShownChanged, m_fixtures, &QWidget::setVisible);
-        m_leftTabs->addTab(page, QStringLiteral("Layers"));
-    }
+    m_leftTabs->addTab(m_fixtures, QStringLiteral("Fixtures"));
     // A fixture picked in the list or in the view: selected in both, its settings shown
     auto showFixture = [this](quint64 id) {
         m_view->setFixture(id);
@@ -411,8 +432,9 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_fixtures, &FixturePanel::projectEdited, this, &MainWindow::markDirty);
     m_interactions = new InteractionPanel(m_engine, m_undo);
     m_leftTabs->addTab(m_interactions, QStringLiteral("Interactions"));
+    // Controls: a window of its own (⌘M, Window menu), not a tab of the left column
     m_controls = new ControlsPanel(m_engine, m_undo);
-    m_leftTabs->addTab(m_controls, QStringLiteral("Controls"));
+    m_controlsWindow = new FloatingPanelWindow(QStringLiteral("Controls"), "controlsWindowGeometry", m_controls, this);
     connect(m_controls, &ControlsPanel::edited, this, &MainWindow::markDirty);
     // The menu at the top of the inspector: the layer, group or viewport picked there is selected, as a click in the list does
     for (LayerInspector *inspector : {m_inspector, m_viewportInspector})
@@ -422,18 +444,16 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         });
     m_seqWindow = new SequenceWindow(m_engine, this, m_undo);
     m_seqWindow->setWindowFlags(Qt::Widget);
+    // Sequences live in the bottom workspace, full width (see below)
     auto *sequencePage = workspacePane(m_seqWindow, QStringLiteral("sequenceEditorScroll"));
-    const int sequenceTab = m_leftTabs->addTab(sequencePage, QStringLiteral("Sequences"));
     m_logs = new LogPanel;
     m_leftTabs->addTab(m_logs, QStringLiteral("Logs"));
     // The Logs panel reads the events' ring (EventLog) a few times a second: no signal per message
     m_leftTabs->setTabToolTip(0, QStringLiteral("Media Bin (Shift+1)"));
     m_leftTabs->setTabToolTip(1, QStringLiteral("Layers (Shift+2)"));
-    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_interactions), QStringLiteral("Interactions: keys, MIDI, OSC and values of the show driving others (Shift+3)"));
-    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_logs), QStringLiteral("Event log: OSC, MIDI and keyboard (Shift+4)"));
-    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_controls), QStringLiteral("Controls: your own sliders, switches, selectors, buttons and colors, for interactions, timelines, OSC and the remote (Shift+5)"));
-    m_leftTabs->setTabToolTip(sequenceTab,
-                             QStringLiteral("Sequences (Shift+6)"));
+    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_fixtures), QStringLiteral("Fixtures: the DMX lights of the pixel mapping (Shift+3)"));
+    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_interactions), QStringLiteral("Interactions: keys, MIDI, OSC and values of the show driving others (Shift+4)"));
+    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_logs), QStringLiteral("Event log: OSC, MIDI and keyboard"));
     connect(m_interactions, &InteractionPanel::edited, this, &MainWindow::markDirty);
     connect(m_interactions, &InteractionPanel::showRequested, this, [this] { m_leftTabs->setCurrentWidget(m_interactions); });
     m_leftTabs->tabBar()->setChangeCurrentOnDrag(true);
@@ -442,11 +462,6 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
 
     auto *top = new QSplitter(Qt::Horizontal);
     auto *left = workspacePane(m_leftTabs, QStringLiteral("mainLibraryScroll"));
-    connect(m_leftTabs, &QTabWidget::currentChanged, left, [this, left, sequencePage](int index) {
-        const bool sequences = m_leftTabs->widget(index) == sequencePage;
-        m_leftTabs->setSizePolicy(sequences ? QSizePolicy::Ignored : QSizePolicy::Preferred, QSizePolicy::Preferred);
-        left->setHorizontalScrollBarPolicy(sequences ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
-    });
     auto *center = new QWidget;
     auto *cv = new QVBoxLayout(center);
     cv->setContentsMargins(0, 0, 0, 0);
@@ -470,28 +485,30 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     top->setStretchFactor(1, 0);
     top->setSizes({610, 430});
 
-    // --- Show library below the preview and inspector.
+    // --- The bottom workspace, across the whole window under both columns: Sequences, Snapshots, Presets and
+    // Timelines. Sequences take the full width; the others show their list on the left and their editor beside it.
     m_snapshots = new SnapshotPanel(m_engine, m_undo);
     m_timelineWindow = new TimelineWindow(m_engine, m_undo, this);
     m_timelineWindow->setWindowFlags(Qt::Widget);
     auto *workspace = new QWidget;
+    workspace->setObjectName(QStringLiteral("showWorkspace"));
     auto *workspaceLayout = new QVBoxLayout(workspace);
     workspaceLayout->setContentsMargins(0, 0, 0, 0);
+    workspaceLayout->setSpacing(0);
     m_workspaceTabs = new CueWorkspaceTabs;
     m_workspaceTabs->setObjectName(QStringLiteral("showWorkspaceTabs"));
-    auto *library = new QWidget;
-    library->setObjectName(QStringLiteral("showLibraryColumn"));
-    library->setMinimumWidth(302);
-
-    auto *libraryLayout = new QVBoxLayout(library);
-    libraryLayout->setContentsMargins(0, 0, 0, 0);
+    workspaceLayout->addWidget(m_workspaceTabs);
     m_workspaceTabs->setExpanding(true);
     m_workspaceTabs->setUsesScrollButtons(false);
     m_workspaceTabs->setElideMode(Qt::ElideRight);
-    libraryLayout->addWidget(m_workspaceTabs);
+    auto *library = new QWidget;
+    library->setObjectName(QStringLiteral("showLibraryColumn"));
+    library->setMinimumWidth(302);
+    auto *libraryLayout = new QVBoxLayout(library);
+    libraryLayout->setContentsMargins(0, 0, 0, 0);
     auto *libraryPages = new QStackedWidget;
     libraryPages->setObjectName(QStringLiteral("showLibraryPages"));
-    libraryPages->addWidget(m_snapshots->listPanel());
+    libraryPages->addWidget(m_snapshots->listPanel()); // Snapshots and Presets: the same list, switched by the mode
     libraryPages->addWidget(m_timelineWindow->listPanel());
     libraryLayout->addWidget(libraryPages, 1);
     auto *workspacePages = new QStackedWidget;
@@ -512,35 +529,47 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     librarySplit->setStretchFactor(0, 0);
     librarySplit->setStretchFactor(1, 1);
     librarySplit->setSizes({316, 825});
-    workspaceLayout->addWidget(librarySplit);
-    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, workspacePages, libraryPages](int tab) {
-        workspacePages->setCurrentIndex(tab == 2 ? 1 : 0);
-        libraryPages->setCurrentIndex(tab == 2 ? 1 : 0);
-        if (tab < 2) m_snapshots->setMode(tab);
+    // Tab 0 (Sequences) is the page alone; the others are the library and its editor
+    auto *bottomPages = new QStackedWidget;
+    bottomPages->setObjectName(QStringLiteral("showBottomPages"));
+    bottomPages->addWidget(sequencePage);
+    bottomPages->addWidget(librarySplit);
+    workspaceLayout->addWidget(bottomPages, 1);
+    enum { kSequencesTab, kSnapshotsTab, kPresetsTab, kTimelinesTab };
+    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
+        bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
+        if (tab == kSequencesTab) return;
+        const bool timelines = tab == kTimelinesTab;
+        workspacePages->setCurrentIndex(timelines ? 1 : 0);
+        libraryPages->setCurrentIndex(timelines ? 1 : 0);
+        if (!timelines) m_snapshots->setMode(tab == kPresetsTab ? 1 : 0);
     });
     connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int mode) {
-        m_workspaceTabs->setCurrentIndex(mode);
+        m_workspaceTabs->setCurrentIndex(mode == 1 ? kPresetsTab : kSnapshotsTab);
     });
-    auto *split = new QSplitter(Qt::Vertical);
-    split->addWidget(top);
-    split->addWidget(workspace);
-    split->setStretchFactor(0, 1);
-    split->setStretchFactor(1, 0);
-    split->setSizes({620, 340});
-    split->setObjectName("mainSplit4");
+    // Left column | preview and inspector, all above the bottom workspace, which spans the whole width. The bottom's
+    // height is its own: its split with the columns above does not follow the left column's width.
     top->setObjectName("topSplit3");
     auto *columns = new AdaptiveSplitter(620);
     columns->setObjectName("mainColumns");
     columns->setChildrenCollapsible(false);
     columns->addWidget(left);
-    columns->addWidget(split);
+    columns->addWidget(top);
     columns->setStretchFactor(0, 0);
     columns->setStretchFactor(1, 1);
     columns->setSizes({560, 1040});
+    auto *split = new QSplitter(Qt::Vertical);
+    split->setObjectName("mainSplit4");
+    split->setChildrenCollapsible(false);
+    split->addWidget(columns);
+    split->addWidget(workspace);
+    split->setStretchFactor(0, 1);
+    split->setStretchFactor(1, 0);
+    split->setSizes({620, 340});
     connect(m_snapshots, &SnapshotPanel::edited, this, &MainWindow::markDirty);
     connect(m_snapshots, &SnapshotPanel::recalled, this, &MainWindow::scheduleRecallRefresh);
     qApp->installEventFilter(this); // Shift+1 / Shift+2: left tabs
-    setCentralWidget(columns);
+    setCentralWidget(split);
 
     m_contextHelp = m_status->line(); // the one line: a message, else what the pointer is over
     // The Console, below the panels: hidden until the alert button (or Help › Console) opens it
@@ -1139,6 +1168,8 @@ void MainWindow::showContextHelp(QWidget *widget, QString text)
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e)
 {
+    if (o == m_controlsWindow && (e->type() == QEvent::Show || e->type() == QEvent::Hide))
+        m_controlsAction->setChecked(e->type() == QEvent::Show);
     if (m_contextHelp) {
         if (auto *widget = qobject_cast<QWidget *>(o)) {
             switch (e->type()) {
@@ -1208,7 +1239,10 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
         if (!typing && !k->isAutoRepeat() && m_interactions)
             m_interactions->keyEvent(k->key(), k->modifiers(), e->type() == QEvent::KeyPress);
     }
-    if (e->type() == QEvent::KeyPress && isActiveWindow()) {
+    // The keys of the window with the keyboard: this window, or one of its own (Controls, the Device Manager)
+    QWidget *activeWindow = QApplication::activeWindow();
+    const bool ownKeyboard = activeWindow && (activeWindow == this || activeWindow->parentWidget() == this);
+    if (e->type() == QEvent::KeyPress && ownKeyboard) {
         auto *k = static_cast<QKeyEvent *>(e);
         QWidget *f = QApplication::focusWidget();
         const bool typing = qobject_cast<QLineEdit *>(f) || qobject_cast<QAbstractSpinBox *>(f) ||
@@ -1217,13 +1251,8 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
             int tab = -1;
             if (k->key() == Qt::Key_1 || k->key() == Qt::Key_Exclam) tab = 0;
             if (k->key() == Qt::Key_2 || k->key() == Qt::Key_At || k->key() == Qt::Key_QuoteDbl) tab = 1;
-            if (k->key() == Qt::Key_3 || k->key() == Qt::Key_NumberSign || k->key() == Qt::Key_sterling) tab = m_leftTabs->indexOf(m_interactions);
-            if (k->key() == Qt::Key_4 || k->key() == Qt::Key_Dollar) tab = m_leftTabs->indexOf(m_logs);
-            if (k->key() == Qt::Key_5 || k->key() == Qt::Key_Percent) tab = m_leftTabs->indexOf(m_controls);
-            if (k->key() == Qt::Key_6 || k->key() == Qt::Key_AsciiCircum) {
-                if (!k->isAutoRepeat()) openSequences();
-                return true;
-            }
+            if (k->key() == Qt::Key_3 || k->key() == Qt::Key_NumberSign || k->key() == Qt::Key_sterling) tab = m_leftTabs->indexOf(m_fixtures);
+            if (k->key() == Qt::Key_4 || k->key() == Qt::Key_Dollar) tab = m_leftTabs->indexOf(m_interactions);
             if (tab >= 0 && !k->isAutoRepeat()) {
                 m_leftTabs->setCurrentIndex(tab);
                 return true;
@@ -1352,10 +1381,7 @@ void MainWindow::buildMenus()
         refreshAll();
     });
     edit->addSeparator();
-    auto *controlsPage = edit->addAction(QStringLiteral("Open Controls Page"), this, [this] {
-        m_leftTabs->setCurrentWidget(m_controls);
-        m_controls->openPage();
-    });
+    auto *controlsPage = edit->addAction(QStringLiteral("Controls Edit Mode"), this, [this] { m_controls->toggleEdit(); });
     controlsPage->setObjectName(QStringLiteral("controlsPageAction"));
     controlsPage->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     controlsPage->setShortcutContext(Qt::ApplicationShortcut);
@@ -1489,11 +1515,20 @@ void MainWindow::buildMenus()
     m_blackoutAction->setShortcutContext(Qt::ApplicationShortcut);
     connect(m_blackoutAction, &QAction::toggled, this, &MainWindow::setBlackout);
 
-    // Window: the Device Manager floats in its own window (Ctrl+D; Cmd+D on macOS)
+    // Window: the Device Manager floats in its own window (Ctrl+K; Cmd+K on macOS)
     QMenu *windowMenu = menuBar()->addMenu(QStringLiteral("&Window"));
     QAction *deviceManager = windowMenu->addAction(QStringLiteral("Device Manager"));
-    deviceManager->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    deviceManager->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+    deviceManager->setShortcutContext(Qt::ApplicationShortcut);
     connect(deviceManager, &QAction::triggered, this, [this] { m_deviceWindow->openWindow(); });
+    // Controls: its window, shown or hidden (⌘M); checked while it is on screen
+    m_controlsAction = windowMenu->addAction(QStringLiteral("Controls"));
+    m_controlsAction->setObjectName(QStringLiteral("controlsWindowAction"));
+    m_controlsAction->setCheckable(true);
+    m_controlsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    m_controlsAction->setShortcutContext(Qt::ApplicationShortcut);
+    connect(m_controlsAction, &QAction::triggered, this, [this] { showControls(!m_controlsWindow->isVisible()); });
+    m_controlsWindow->installEventFilter(this); // shows and hides: the check mark follows
 
     // Help is the last menu, after Output (it is made first: its About actions keep their macOS roles)
     menuBar()->removeAction(help->menuAction());
@@ -3472,6 +3507,17 @@ void MainWindow::emergencyStop()
                                  .arg(emergencyStopKeyText()), 5000);
 }
 
+void MainWindow::showControls(bool show)
+{
+    if (!show) {
+        m_controlsWindow->hide();
+        return;
+    }
+    m_controlsWindow->show();
+    m_controlsWindow->raise();
+    m_controlsWindow->activateWindow();
+}
+
 void MainWindow::toggleConsole() { m_consoleDock->setVisible(!m_consoleDock->isVisible()); }
 
 void MainWindow::sequenceGo() { m_engine->sequencer().go(); }
@@ -3507,14 +3553,13 @@ void MainWindow::openShowControl()
 
 void MainWindow::openSequences()
 {
-    if (auto *page = m_leftTabs->findChild<QScrollArea *>(QStringLiteral("sequenceEditorScroll")))
-        m_leftTabs->setCurrentWidget(page);
+    m_workspaceTabs->setCurrentIndex(0);
     m_seqWindow->setFocus();
 }
 
 void MainWindow::openTimelines()
 {
-    m_workspaceTabs->setCurrentIndex(2);
+    m_workspaceTabs->setCurrentIndex(3);
     m_timelineWindow->editor()->setFocus();
 }
 
@@ -3697,9 +3742,16 @@ void MainWindow::playStartupSequence()
 void MainWindow::openStartupProject()
 {
     const QString path = SettingsPanel::startupProject();
-    if (path.isEmpty()) return;
+    // No startup project, or it is missing: an empty project, which starts with its default devices (newProject)
+    if (path.isEmpty()) {
+        m_engine->newProject();
+        afterProjectLoaded({});
+        return;
+    }
     if (!QFileInfo::exists(path)) {
         statusBar()->showMessage(QStringLiteral("Startup project not found: %1 — empty project").arg(path), 15000);
+        m_engine->newProject();
+        afterProjectLoaded({});
         return;
     }
     QJsonObject ui;

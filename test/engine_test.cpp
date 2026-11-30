@@ -50,6 +50,7 @@ static int failures = 0;
 int runVideoTests(Engine &e, const QString &root, const QString &tmp); // video_test.cpp
 int runCueCaptureTests(Engine &e); // cue_capture.cpp
 int runCueLifecycleTests(Engine &e);
+int runDefaultDevicesTests(Engine &e); // default_devices.cpp
 int runShowHoldTests(Engine &engine);
 int runScene3dTests(Engine &engine); // scene3d.cpp
 int runPath3dTests(Engine &engine); // path3d.cpp
@@ -190,6 +191,7 @@ int main(int argc, char **argv)
         failures += runCueCaptureTests(e);
     } // cue_capture
     if (area("cue_lifecycle")) failures += runCueLifecycleTests(e);
+    if (area("default_devices")) failures += runDefaultDevicesTests(e);
     if (area("recall_integrity")) failures += runRecallIntegrityTests(e);
     if (area("color_animation")) failures += runColorAnimationTests(e, root);
     if (area("xy_controls")) failures += runXyControlTests(e, root);

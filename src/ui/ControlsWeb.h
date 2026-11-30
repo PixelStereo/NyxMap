@@ -16,4 +16,8 @@ void setUrlProvider(std::function<QString()> provider); // the address of the pa
 bool available();                          // a browser is there (the address may not be yet)
 QString url();
 QWidget *make(const QString &url);         // a web view (null: no browser)
+// Runs a script in the page of a view made here (the application's runner, Qt WebEngine); nothing without one
+using ScriptRunner = std::function<void(QWidget *view, const QString &script)>;
+void setScriptRunner(ScriptRunner runner);
+void runScript(QWidget *view, const QString &script);
 } // namespace controlsweb

@@ -59,7 +59,30 @@ static void markMissing(Layer &l, SourceType type, const QString &path, const QS
 void Engine::newProject()
 {
     clearProject();
-    m_devices->add(pxs::devices::Kind::Midi);
+    using pxs::devices::Direction;
+    using pxs::devices::Kind;
+    // The devices a new project starts with, patched on the ports: an OSC device on this machine's port 1234, and a MIDI device
+    // NyxMap on the MIDI port, in and out
+    pxs::devices::Endpoint oscPort;
+    oscPort.kind = Kind::Osc;
+    oscPort.name = "OSC 127.0.0.1:1234";
+    oscPort.host = "127.0.0.1";
+    oscPort.port = 1234;
+    pxs::devices::Device oscDevice;
+    oscDevice.kind = Kind::Osc;
+    oscDevice.name = "OSC";
+    oscDevice.patches.push_back(pxs::devices::Patch{m_devices->addEndpoint(oscPort), Direction::Out, 1, 1, 1});
+    m_devices->add(oscDevice);
+    pxs::devices::Endpoint midiPort;
+    midiPort.kind = Kind::Midi;
+    midiPort.name = "NyxMap";
+    const quint64 midi = m_devices->addEndpoint(midiPort);
+    pxs::devices::Device midiDevice;
+    midiDevice.kind = Kind::Midi;
+    midiDevice.name = "NyxMap";
+    midiDevice.patches.push_back(pxs::devices::Patch{midi, Direction::In, 1, 1, 1});
+    midiDevice.patches.push_back(pxs::devices::Patch{midi, Direction::Out, 1, 1, 1});
+    m_devices->add(midiDevice);
     // A new project has an Art-Net and an sACN output, in the Ports; the devices keep them
     DmxOutput artNet = DmxOutput::defaults(pxs::dmx::Protocol::ArtNet);
     artNet.id = 1;

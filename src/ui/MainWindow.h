@@ -149,6 +149,7 @@ private:
     void sequenceBackWithoutTiming();  // Alt+Shift+Space: the previous step at once, straight to its state
     void sequenceGoTo(int step);
     void openSequences();
+    void showControls(bool show);
     void openShowControl();
     void setInOutAtPosition(bool in);
     void relinkMedia(const QString &from, const QString &to);
@@ -168,6 +169,8 @@ private:
     QUndoStack *m_undo = nullptr;
     class InteractionPanel *m_interactions = nullptr;
     class ControlsPanel *m_controls = nullptr;
+    QWidget *m_controlsWindow = nullptr; // the Controls panel in a window of its own (⌘M)
+    QAction *m_controlsAction = nullptr; // its check in the Window menu
     MappingView *m_view = nullptr;
     class PreviewWorkspace *m_previews = nullptr;
     LayerInspector *m_inspector = nullptr;

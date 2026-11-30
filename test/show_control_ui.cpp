@@ -131,36 +131,37 @@ int runShowControlUiTests(Engine &engine)
         window.setAutosaveEnabled(false);
         window.show();
         qApp->processEvents();
-        QTabWidget *left = nullptr;
-        int index = -1;
-        for (auto *candidate : window.findChildren<QTabWidget *>())
-            for (int k = 0; k < candidate->count(); ++k)
-                if (candidate->tabText(k) == QLatin1String("Sequences")) { left = candidate; index = k; }
-        check(left && index > 0 && index + 1 < left->count() &&
-                  left->tabText(index - 1) == "Controls" && left->tabText(index + 1) == "Logs",
-              "Sequences sits between Controls and Logs");
+        // The Sequences are the first tab of the workspace under both columns, across the whole window
+        auto *workspaceTabs = window.findChild<QTabBar *>("showWorkspaceTabs");
+        auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
+        auto *left = window.findChild<QTabWidget *>("workspaceLeftTabs");
+        check(workspaceTabs && workspaceTabs->count() == 4 && workspaceTabs->tabText(0) == "Sequences" && bottomPages,
+              "Sequences is the first tab of the workspace");
+        check(left && left->indexOf(window.findChild<QWidget *>("sequenceEditorScroll")) < 0,
+              "the sequence editor is not a tab of the left column");
         check(!window.findChild<ShowControlPanel *>(), "the desktop window leaves Show Control to the browser");
         check(window.findChild<QAction *>("openShowControlWeb"), "the Sequence menu can open the web desk");
-        if (left) {
-            left->setCurrentIndex(index);
-            qApp->processEvents();
-            check(left->currentWidget()->findChild<SequenceWindow *>(), "the sequence editor is in the left tab");
-        }
-        auto *columns = window.findChild<QSplitter *>("mainColumns");
-        check(columns && columns->orientation() == Qt::Horizontal &&
-                  columns->widget(0)->height() == columns->widget(1)->height(),
-              "the left column spans the full height of the workspace");
+        workspaceTabs->setCurrentIndex(0);
+        qApp->processEvents();
+        check(bottomPages->currentIndex() == 0 && bottomPages->currentWidget()->findChild<SequenceWindow *>(),
+              "the sequence editor fills the workspace");
+        check(bottomPages->currentWidget()->width() >= window.width() - 2,
+              "the sequence editor spans the whole width of the window");
+        auto *columns = window.findChild<QSplitter *>("mainSplit4");
+        check(columns && columns->orientation() == Qt::Vertical && columns->widget(1)->findChild<QTabBar *>("showWorkspaceTabs"),
+              "the workspace sits under both columns");
         if (auto *interactions = window.findChild<QSplitter *>("interactionSplit")) {
-            if (left && index >= 2) left->setCurrentIndex(index - 2);
+            for (QWidget *w = interactions; w && w != left; w = w->parentWidget())
+                if (left->indexOf(w) >= 0) left->setCurrentWidget(w);
             qApp->processEvents();
             interactions->setSizes({0, 1000});
             check(interactions->sizes().value(0) >= 100, "the interaction list cannot collapse");
             interactions->setSizes({180, 540});
-            if (left) left->setCurrentIndex(index);
         } else {
             check(false, "the interaction splitter is present");
         }
         // The steps with a menu of the sequences on top and their properties under them: no tabs, no Timelines button
+        workspaceTabs->setCurrentIndex(0);
         auto *sequences = window.findChild<SequenceWindow *>();
         check(sequences && !sequences->findChild<QTabWidget *>(), "the sequence panel has no tabs");
         if (sequences) {

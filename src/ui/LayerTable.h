@@ -56,7 +56,6 @@ public:
     void setThumbnail(quint64 id, const QImage &image); // the small picture of a layer, shown in its row
 
 signals:
-    void fixturesShownChanged(bool shown); // the Light button: the fixtures' list shown or hidden
     void currentRowChanged(int row);
     void rowClicked(int row);
     void selectionChanged(); // the rows selected (selectedRows) changed
@@ -83,7 +82,7 @@ private:
     QTableWidget *m_table;
     std::vector<Row> m_rows, m_raw;
     int m_filter = 0b101110; // video, 3D, audio, ISF
-    std::array<class QToolButton *, 6> m_filterPills{}; // All, Video, 3D, Audio, Light (the fixtures), ISF (shown after Video)
+    std::array<class QToolButton *, 6> m_filterPills{}; // by bit: 0 All, 1 Video, 2 3D, 3 Audio, 5 ISF
     QHash<quint64, QPixmap> m_thumbs;
     bool m_updating = false;
 };

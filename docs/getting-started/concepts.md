@@ -37,15 +37,13 @@ See [Editing snapshots, presets and sequences](../show/editing.md) and [Controls
 
 ## The main window
 
-The left side holds the Media Bin, the combined Layers/Fixtures panel, Interactions, the event log, Controls and Show Control. Fixture rows sit below layer rows in the Layers panel; the **Light** button shows or hides that list. The left-side tabs have these shortcuts:
+The left side holds the Media Bin, the Layers, the Fixtures (a tab of their own, after the layers), Interactions and the event log. Controls is a window of its own (⌘M), and Sequences sit in the workspace at the bottom. The left-side tabs have these shortcuts:
 
 | Tab | Shortcut |
 |---|---|
 | Media Bin | ++shift+1++ |
 | Layers | ++shift+2++ |
-| Interactions | ++shift+3++ |
-| Event log (OSC, MIDI, keyboard) | ++shift+4++ |
-| Controls | ++shift+5++ |
-| Show Control | ++shift+6++ |
+| Fixtures | ++shift+3++ |
+| Interactions | ++shift+4++ |
 
 Drag media from the **Media Bin** onto the Layers list to create a layer. Drop a 3D model there to place it in the first 3D scene (NyxMap creates one if needed). The inspector on the right shows the selected layer's tabs; the **Composition** tab holds the outputs, [DMX](../visuals/pixel-mapping.md) and 3D quality settings.

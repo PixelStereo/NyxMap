@@ -573,19 +573,19 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
     // What to show: all the layers, or only the videos (pictures), the 3D ones or the sounds, as the Media Bin does
     {
         struct Pill { const char *name; const char *colour; const char *tip; };
-        static const Pill pills[6] = {{"All", "#a3afc6", "Show every layer and the fixtures"},
+        static const Pill pills[6] = {{"All", "#a3afc6", "Show every layer"},
                                       {"Video", "#a598cf", "Show the videos, images, texts and live inputs"},
                                       {"3D", "#6fb9c4", "Show the 3D scenes, models, lights, cameras and paths"},
                                       {"Audio", "#62ad80", "Show the sounds and the audio inputs"},
-                                      {"Light", "#d3bb7c", "Show the list of the fixtures (DMX lights), under the layers"},
-                                      {"ISF", "#7ba2d8", "Show the ISF generators"}};
+                                      {"", "", ""}, // bit 4: unused
+                                      {"ISF", "#7ba2d8", "Show the ISF generators"}}; // bit 5
         auto *row = new QHBoxLayout;
         row->setSpacing(6);
-        // Video, ISF, 3D and Audio add up (each is a bit of m_filter, as its category); Light shows or hides the fixtures' list;
-        // All selects them all, or takes them all away
+        // Video, ISF, 3D and Audio add up (each is a bit of m_filter, as its category);
+        // All selects them all, or takes them all away. The fixtures have a tab of their own.
         auto *buttons = new QButtonGroup(this);
         buttons->setExclusive(false);
-        for (int i : {0, 1, 5, 2, 3, 4}) { // shown: All, Video, ISF, 3D, Audio, Light
+        for (int i : {0, 1, 5, 2, 3}) { // shown: All, Video, ISF, 3D, Audio (the bit of each kind in m_filter)
             auto *pill = new QToolButton;
             pill->setObjectName(QStringLiteral("layerPill%1").arg(QLatin1String(pills[i].name)));
             pill->setCheckable(true);
@@ -606,17 +606,16 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
         connect(buttons, &QButtonGroup::idClicked, this, [this](int id) {
             if (id == 0) { // All: every kind follows it
                 const bool on = m_filterPills[0]->isChecked();
-                for (int k = 1; k < 6; ++k) m_filterPills[size_t(k)]->setChecked(on);
+                for (int k : {1, 2, 3, 5}) m_filterPills[size_t(k)]->setChecked(on);
             } else {
                 bool all = true;
-                for (int k = 1; k < 6; ++k) all &= m_filterPills[size_t(k)]->isChecked();
+                for (int k : {1, 2, 3, 5}) all &= m_filterPills[size_t(k)]->isChecked();
                 m_filterPills[0]->setChecked(all);
             }
             int mask = 0;
             for (int k : {1, 2, 3, 5})
                 if (m_filterPills[size_t(k)]->isChecked()) mask |= 1 << k;
             setFilter(mask);
-            emit fixturesShownChanged(m_filterPills[4]->isChecked());
         });
         v->addLayout(row);
     }

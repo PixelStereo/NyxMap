@@ -442,6 +442,15 @@ void ControlsPanel::openPage()
     if (controlsweb::available()) m_pageButton->setChecked(true);
 }
 
+void ControlsPanel::toggleEdit()
+{
+    if (!controlsweb::available()) return;
+    if (!m_pageButton->isChecked()) m_pageButton->setChecked(true);
+    // The page's own Edit button, as its Cmd/Ctrl+E does: shown only where the page has room to lay out
+    controlsweb::runScript(m_web, QStringLiteral("(() => { const b = document.getElementById('edit'); "
+                                                 "if (b && !b.hidden && b.style.display !== 'none') b.click(); })();"));
+}
+
 void ControlsPanel::showPage(bool page)
 {
     QSettings().setValue(QStringLiteral("controls/page"), page);
