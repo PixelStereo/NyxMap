@@ -262,6 +262,11 @@ static void applyLook(QApplication &app)
                                            "QSplitter::handle:hover { background:@focus; }"
                                            "QHeaderView::section { background:@midlight; color:@text;"
                                            " border:0; border-right:1px solid @light; border-bottom:1px solid @border; padding:4px 6px; }"
+                                           // A push button: the same look everywhere, the inline sheets of a panel still win
+                                           "QPushButton { background:@button; color:@text; border:1px solid @border; border-radius:6px; "
+                                           "padding:4px 9px; }"
+                                           "QPushButton:hover { border-color:@focus; }"
+                                           "QPushButton:disabled { color:@muted; }"
                                            "QMenu::separator { height:1px; background:@border; margin:5px 8px; }"
                                            // A button that is on shows it: the accent, not Fusion's barely darker shade
                                            "QPushButton:checked, QToolButton:checked { background:@focus; color:%1; "
