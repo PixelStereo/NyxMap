@@ -22,6 +22,9 @@ static void check(bool ok, const char *why)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    // Its own settings, named: the fold state is kept in them, and must be read back on every platform
+    QCoreApplication::setOrganizationName(QStringLiteral("pxs-nyxmap-tests"));
+    QCoreApplication::setApplicationName(QStringLiteral("fold-box-test"));
     const QString title = QStringLiteral("Fold test section");
     QSettings().remove(QStringLiteral("ui/fold/") + title);
 
