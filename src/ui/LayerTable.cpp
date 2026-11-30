@@ -577,7 +577,8 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
                                       {"Video", "#a598cf", "Show the videos, images, texts and live inputs"},
                                       {"3D", "#6fb9c4", "Show the 3D scenes, models, lights, cameras and paths"},
                                       {"Audio", "#62ad80", "Show the sounds and the audio inputs"},
-                                      {"ISF", "#7ba2d8", "Show the ISF generators"}};
+                                      {"", "", ""}, // bit 4: unused
+                                      {"ISF", "#7ba2d8", "Show the ISF generators"}}; // bit 5
         auto *row = new QHBoxLayout;
         row->setSpacing(6);
         // Video, ISF, 3D and Audio add up (each is a bit of m_filter, as its category);
