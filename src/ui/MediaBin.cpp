@@ -509,6 +509,14 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
     m_previewButton->setCheckable(true);
     m_previewButton->setToolTip(QStringLiteral("Show the selected media larger, under the list: an image, or the first frame of a video"));
     buttons->addWidget(m_previewButton);
+    m_load = new QPushButton(QStringLiteral("Load"));
+    m_load->setObjectName(QStringLiteral("mediaLoadButton"));
+    m_load->setToolTip(QStringLiteral("Load the selected file into the selected layer"));
+    m_newLayer = new QPushButton(QStringLiteral("New Layer"));
+    m_newLayer->setObjectName(QStringLiteral("mediaNewLayerButton"));
+    m_newLayer->setToolTip(QStringLiteral("Load the selected file into a new layer above the selected one"));
+    buttons->addWidget(m_load);
+    buttons->addWidget(m_newLayer);
     m_relink = new QPushButton(QStringLiteral("Replace…"));
     m_relink->setToolTip(QStringLiteral("Replace this file (media or ISF generator) with another everywhere it is used "
                                         "(moved file, new version)"));
@@ -536,6 +544,14 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
         if (on) refreshPreview();
     });
     m_previewButton->setChecked(QSettings().value(QStringLiteral("mediabin/preview"), false).toBool());
+    connect(m_load, &QPushButton::clicked, this, [this] {
+        const QString p = m_tree->selectedItems().first()->data(0, PathRole).toString();
+        if (!p.isEmpty()) emit useAsSourceRequested(p);
+    });
+    connect(m_newLayer, &QPushButton::clicked, this, [this] {
+        const QString p = m_tree->selectedItems().first()->data(0, PathRole).toString();
+        if (!p.isEmpty()) emit loadIntoNewLayerRequested(p);
+    });
     connect(m_relink, &QPushButton::clicked, this, &MediaBin::relinkSelected);
     connect(m_remove, &QPushButton::clicked, this, &MediaBin::removeSelected);
     connect(m_reveal, &QPushButton::clicked, this, &MediaBin::revealSelected);
@@ -1195,6 +1211,11 @@ void MediaBin::updateButtons()
         any = true;
         removable |= !it->data(0, UsedRole).toBool();
     }
+    // Load and New Layer: one file that is there (a missing one is only relinked); the same as the Load menu
+    const bool loadable = m_tree->selectedItems().size() == 1 && !m_tree->selectedItems().first()->data(0, PathRole).toString().isEmpty() &&
+                          !m_tree->selectedItems().first()->data(0, MissingRole).toBool();
+    m_load->setEnabled(loadable);
+    m_newLayer->setEnabled(loadable);
     m_relink->setEnabled(m_tree->selectedItems().size() == 1 && replaceable(m_tree->selectedItems().first()));
     m_remove->setEnabled(removable);
     m_reveal->setEnabled(any && !m_tree->selectedItems().first()->data(0, MissingRole).toBool() &&

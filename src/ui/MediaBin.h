@@ -68,6 +68,7 @@ private:
     QTreeWidgetItem *m_audioGenerators, *m_audioInputs;
     QTreeWidgetItem *m_cursive = nullptr;
     QTreeWidgetItem *m_clocks[3] = {}; // Countdown, Stopwatch, Clock (ClockKind)
+    QPushButton *m_load = nullptr, *m_newLayer = nullptr; // the selected file: into the selected layer, or a new one
     QPushButton *m_relink, *m_remove, *m_reveal, *m_previewButton = nullptr;
     QLabel *m_preview = nullptr;       // the selected media, larger, under the list (the Preview button)
     QHash<QString, QPixmap> m_previews; // path -> its picture at preview size
