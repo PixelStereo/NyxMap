@@ -499,7 +499,10 @@ public:
     static QStringList interactionKeys(const Interaction &it); // and its filters' (filters/<n>/enable, a, b)
     QJsonArray captureFixtures() const;   // every fixture's values (enable, solo, intensity), all included
     QJsonArray captureTimelines() const;  // every timeline's definition and transport, as a snapshot holds them
-    void recallTimelines(const QJsonArray &stored); // a snapshot's timelines: their definitions, then their transport
+    // A snapshot's timelines: each one included (its 'included' not false), after its 'delay' (seconds), gets its
+    // definition, then its transport; a later recall drops the delayed ones of an earlier one
+    void recallTimelines(const QJsonArray &stored);
+    void recallTimeline(const QJsonObject &o); // one of them, now
     // The recall's part for the fixtures: the intensity fades in its time, on / off and solo are set at once
     void applyFixtures(const QJsonArray &states, double fade);
     static QStringList fixtureKeys();     // the keys of a fixture's values: "enable", "solo", "intensity"
@@ -1092,6 +1095,7 @@ private:
     double nextDt();
 
     mutable Mutex m_mutex;
+    quint64 m_timelineRecall = 0; // the last recall of timelines: a delayed one from an earlier recall is dropped
 
     bool m_released = false; // releaseAll() has run
     bool m_rhiFailed = false; // QRhi could not start: nothing is drawn

@@ -122,11 +122,13 @@ static QTreeWidgetItem *showStoredSettings(QTreeWidgetItem *parent, const QStrin
     return item;
 }
 
-// The object a field's row refers to: a layer of the snapshot, (-1) its composition, (-2 - k) its interaction k, or
-// (kFixtureRow - k) its fixture k
+// The object a field's row refers to: a layer of the snapshot, (-1) its composition, (-2 - k) its interaction k,
+// (kFixtureRow - k) its fixture k, or (kTimelineRow - k) its timeline k
 static constexpr int kFixtureRow = -1000000;
+static constexpr int kTimelineRow = -2000000;
 static QJsonObject rowObject(const Engine::Snapshot &m, int row)
 {
+    if (row <= kTimelineRow) return kTimelineRow - row < m.timelines.size() ? m.timelines.at(kTimelineRow - row).toObject() : QJsonObject();
     if (row <= kFixtureRow) return kFixtureRow - row < m.fixtures.size() ? m.fixtures.at(kFixtureRow - row).toObject() : QJsonObject();
     if (row <= -2) return -2 - row < m.interactions.size() ? m.interactions.at(-2 - row).toObject() : QJsonObject();
     if (row < 0) return m.composition;
@@ -134,6 +136,11 @@ static QJsonObject rowObject(const Engine::Snapshot &m, int row)
 }
 static bool setRowObject(Engine::Snapshot &m, int row, const QJsonObject &o)
 {
+    if (row <= kTimelineRow) {
+        if (kTimelineRow - row >= m.timelines.size()) return false;
+        m.timelines[kTimelineRow - row] = o;
+        return true;
+    }
     if (row <= kFixtureRow) {
         if (kFixtureRow - row >= m.fixtures.size()) return false;
         m.fixtures[kFixtureRow - row] = o;
@@ -658,6 +665,10 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         }
         if (it->data(0, KeyRole).toString().startsWith(QLatin1String("F")) && it->data(0, IdRole).isValid()) {
             setFixtureIncluded(selected(), it->data(0, IdRole).toULongLong(), it->checkState(0) == Qt::Checked);
+            return;
+        }
+        if (it->data(0, KeyRole).toString().startsWith(QLatin1String("T")) && it->data(0, IdRole).isValid()) {
+            setTimelineIncluded(selected(), it->data(0, IdRole).toULongLong(), it->checkState(0) == Qt::Checked);
             return;
         }
         if (!it->data(0, IdRole).isValid()) return;
@@ -1850,8 +1861,9 @@ void SnapshotPanel::fillInteractions(const QJsonArray &interactions)
 
 // The fixtures in the snapshot (pixel mapping): each one (by its name now), included or not, on / off, solo and its
 // intensity — which fades in its time as a layer's number
-// The timelines the snapshot holds: each one's name and its transport at the capture (the recall plays it again,
-// pauses it where it was, or stops it)
+// The timelines the snapshot holds: each one included or left alone by the recall, its transport (playing, paused where
+// it was, or stopped), its settings and a delay before the recall applies it, all editable; each track switched on or
+// off, with what it holds shown under it
 void SnapshotPanel::fillTimelines(const QJsonArray &timelines)
 {
     if (timelines.isEmpty()) return;
@@ -1861,21 +1873,64 @@ void SnapshotPanel::fillTimelines(const QJsonArray &timelines)
     bold.setBold(true);
     top->setFont(0, bold);
     top->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    for (const QJsonValue &v : timelines) {
-        const QJsonObject o = v.toObject();
-        const QString state = o.value("state").toString();
-        const double clock = o.value("clock").toDouble();
+    for (int k = 0; k < timelines.size(); ++k) {
+        const QJsonObject o = timelines[k].toObject();
+        const quint64 id = o.value("id").toString().toULongLong();
+        const QString state = o.value("state").toString(QStringLiteral("stopped"));
         const QString shown = state == QLatin1String("playing")  ? QStringLiteral("▶ Playing")
-                              : state == QLatin1String("paused") ? QStringLiteral("❚❚ %1 s").arg(clock, 0, 'f', 1)
+                              : state == QLatin1String("paused") ? QStringLiteral("❚❚ Paused")
                                                                  : QStringLiteral("■ Stopped");
         auto *it = new QTreeWidgetItem(top, {o.value("name").toString(), shown});
-        it->setData(0, KeyRole, QStringLiteral("T") + o.value("id").toString());
-        it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        it->setToolTip(0, QStringLiteral("%1 track(s) · recalled with its settings; %2")
-                              .arg(o.value("tracks").toArray().size())
-                              .arg(state == QLatin1String("playing")  ? QStringLiteral("it plays")
-                                   : state == QLatin1String("paused") ? QStringLiteral("paused where it was")
-                                                                      : QStringLiteral("stopped")));
+        it->setData(0, IdRole, id);
+        it->setData(0, KeyRole, QStringLiteral("T%1").arg(id));
+        it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+        it->setCheckState(0, o.value("included").toBool(true) ? Qt::Checked : Qt::Unchecked);
+        it->setToolTip(0, QStringLiteral("Unchecked: the recall leaves this timeline as it is"));
+        auto field = [&](MemField::Kind kind, const QStringList &path, const QString &label) {
+            MemField f;
+            f.kind = kind;
+            f.row = kTimelineRow - k;
+            f.path = path;
+            f.label = label;
+            return f;
+        };
+        auto number = [&](const QString &key, const QString &label, double lo, double hi, double step, int decimals,
+                          const QString &suffix, double byDefault) {
+            MemField f = field(MemField::Number, {key}, label);
+            f.min = lo;
+            f.max = hi;
+            f.step = step;
+            f.decimals = decimals;
+            f.suffix = suffix;
+            addField(it, f, o.value(key).toDouble(byDefault));
+        };
+        MemField transport = field(MemField::Choice, {QStringLiteral("state")}, QStringLiteral("State"));
+        transport.keys = {QStringLiteral("playing"), QStringLiteral("paused"), QStringLiteral("stopped")};
+        transport.labels = {QStringLiteral("Playing"), QStringLiteral("Paused"), QStringLiteral("Stopped")};
+        addField(it, transport, state);
+        const double duration = o.value("duration").toDouble(4);
+        number(QStringLiteral("clock"), QStringLiteral("Position"), 0, std::max(duration, 0.0), 0.1, 2, QStringLiteral(" s"), 0);
+        number(QStringLiteral("delay"), QStringLiteral("Delay"), 0, 600, 0.1, 2, QStringLiteral(" s"), 0);
+        number(QStringLiteral("duration"), QStringLiteral("Duration"), 0.05, 36000, 0.5, 2, QStringLiteral(" s"), 4);
+        number(QStringLiteral("speed"), QStringLiteral("Speed"), 0, 10, 0.01, 2, QString(), 1);
+        MemField loop = field(MemField::Choice, {QStringLiteral("loop")}, QStringLiteral("Loop"));
+        loop.keys = {QStringLiteral("once"), QStringLiteral("loop"), QStringLiteral("pingpong")};
+        loop.labels = {QStringLiteral("Once"), QStringLiteral("Loop"), QStringLiteral("Ping-pong")};
+        addField(it, loop, o.value("loop").toString(QStringLiteral("loop")));
+        number(QStringLiteral("repeat"), QStringLiteral("Passes (0: ∞)"), 0, 100000, 1, 0, QString(), 0);
+        const QJsonArray tracks = o.value("tracks").toArray();
+        auto *tracksItem = new QTreeWidgetItem(it, {QStringLiteral("Tracks"), QStringLiteral("%1").arg(tracks.size())});
+        tracksItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        for (int t = 0; t < tracks.size(); ++t) {
+            const QJsonObject track = tracks[t].toObject();
+            const QString name = track.value("name").toString();
+            const QString param = track.value("param").toString();
+            auto *trackItem = new QTreeWidgetItem(tracksItem, {QStringLiteral("%1 · %2").arg(t + 1).arg(name.isEmpty() ? param : name)});
+            trackItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            addField(trackItem, field(MemField::Bool, {QStringLiteral("tracks"), QString::number(t), QStringLiteral("enable")}, QStringLiteral("On")),
+                     track.value("enable").toBool(true));
+            showStoredSettings(trackItem, QStringLiteral("Settings"), track);
+        }
     }
 }
 
@@ -1930,6 +1985,22 @@ void SnapshotPanel::fillFixtures(const QJsonArray &fixtures)
         it->setExpanded(m_expanded.contains(it->data(0, KeyRole).toString()));
     }
     top->setExpanded(!m_expanded.contains(QStringLiteral("!fixtures"))); // shown unless folded
+}
+
+void SnapshotPanel::setTimelineIncluded(int i, quint64 id, bool included)
+{
+    if (i < 0) return;
+    Engine::Snapshot m = m_engine->snapshot(i);
+    for (int k = 0; k < m.timelines.size(); ++k) {
+        QJsonObject o = m.timelines[k].toObject();
+        if (o.value("id").toString().toULongLong() != id) continue;
+        o["included"] = included;
+        m.timelines[k] = o;
+    }
+    m_applying = true;
+    m_engine->setSnapshot(i, m);
+    m_applying = false;
+    emit edited();
 }
 
 void SnapshotPanel::setFixtureIncluded(int i, quint64 id, bool included)
@@ -2652,6 +2723,7 @@ std::vector<StoredContent::Selection> SnapshotPanel::snapshotSelection() const
     std::vector<StoredContent::Selection> result;
     const auto snapshot = m_engine->snapshot(selected());
     auto forRow = [&](int row, const QStringList &path) {
+        if (row <= kTimelineRow) return; // a timeline is edited in place, not copied
         const auto object = rowObject(snapshot, row);
         const auto owner = row <= kFixtureRow ? Owner::Fixture
                            : row <= -2        ? Owner::Interaction

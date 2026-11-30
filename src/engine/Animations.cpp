@@ -3,6 +3,7 @@
 #include "EngineInternal.h"
 #include "Osc.h"
 #include "InteractionOutput.h"
+#include <QTimer>
 #include <QThread>
 #include <QUrl>
 
@@ -1105,10 +1106,25 @@ QJsonArray Engine::captureTimelines() const
 
 void Engine::recallTimelines(const QJsonArray &stored)
 {
+    const quint64 recall = ++m_timelineRecall;
     for (const QJsonValue &v : stored) {
         const QJsonObject o = v.toObject();
+        if (!o.value("included").toBool(true)) continue;
+        const double delay = std::clamp(o.value("delay").toDouble(0), 0.0, 600.0);
+        if (delay > 0)
+            QTimer::singleShot(int(std::lround(delay * 1000)), this, [this, o, recall] {
+                if (recall == m_timelineRecall) recallTimeline(o);
+            });
+        else
+            recallTimeline(o);
+    }
+}
+
+void Engine::recallTimeline(const QJsonObject &o)
+{
+    {
         const Animation a = timelineFromJson(o);
-        if (!a.id) continue;
+        if (!a.id) return;
         const int i = indexOfAnimation(a.id);
         if (i < 0) addAnimation(a, -1);
         else setAnimation(i, a); // its definition; its transport is set below
