@@ -1095,7 +1095,9 @@ QJsonArray Engine::captureTimelines() const
     QJsonArray out = animationsToJson();
     for (int k = 0; k < int(out.size()) && k < int(m_animations.size()); ++k) {
         QJsonObject o = out[k].toObject();
-        o["clock"] = m_animations[size_t(k)].clock; // where it is, playing or not
+        const Animation &a = m_animations[size_t(k)];
+        o["state"] = a.state == AnimState::Playing ? "playing" : a.state == AnimState::Paused ? "paused" : "stopped";
+        o["clock"] = a.clock; // where it is, playing or not
         out[k] = o;
     }
     return out;
