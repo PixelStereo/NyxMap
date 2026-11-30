@@ -48,7 +48,6 @@ ParamAnimEditor::ParamAnimEditor(Engine *engine, QUndoStack *undo, quint64 layer
                                  QWidget *parent)
     : AnimEditor(engine, undo, layout, false, parent), m_layer(layer), m_param(param)
 {
-    setLaneHeight(layout == Layout::Stacked ? 110 : 160);
     connect(engine, &Engine::layerAnimsChanged, this, [this](quint64 l) {
         if (l == m_layer && !m_committing) reload();
     });

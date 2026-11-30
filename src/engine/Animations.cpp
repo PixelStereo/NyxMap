@@ -141,7 +141,7 @@ public:
     }
     bool setColor(quint64 holder, const QString &path, const std::array<double, 3> &rgb) override { return m_e.setAnimColor(holder, path, rgb); }
     bool setPoint(quint64 holder, const QString &path, double x, double y) override { return m_e.setAnimPoint(holder, path, x, y); }
-    bool setEvent(quint64 holder, const QString &path, double value) override { return m_e.setEventValue(holder, path, value, false); }
+    bool setEvent(quint64 holder, const QString &path, const pxs::core::timeline::Key &key) override { return m_e.setEventValue(holder, path, key.v, false); }
     bool isEventTarget(quint64 holder, const QString &path) const override
     {
         const Parameter *p = m_e.findParameter(holder, path);
