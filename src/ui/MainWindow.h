@@ -219,6 +219,7 @@ private:
     QTimer m_statusTimer, m_layerStatusTimer, m_renderTimer, m_autosaveTimer, m_binTimer, m_inspectorTimer;
     QTimer m_previewTimer, m_layerThumbTimer, m_mouseTimer; // the pointer over the preview: the show's mouse/x and mouse/y // the layer list's pictures: one layer every moment, not live
     int m_layerThumbNext = 0;
+    bool m_layerThumbInspected = false; // the thumbnail timer's turn: the inspected layer or the next of the list
     QElapsedTimer m_previewClock;
 
     QAction *m_fullscreenAction = nullptr, *m_windowedAction = nullptr, *m_undoAction = nullptr, *m_redoAction = nullptr,

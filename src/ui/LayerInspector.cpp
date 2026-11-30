@@ -47,6 +47,11 @@
 #include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QShortcut>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRegularExpression>
+#include <QStyleOptionGroupBox>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -413,6 +418,89 @@ QWidget *page(QWidget *content)
     v->addStretch();
     return w;
 }
+
+// A short grey summary on the right of a fold box's title row, left of its chevron ("Corners", "2 sides"): a label over
+// the box, placed again when the box is resized, letting the clicks through to the title (it still folds)
+class FoldSummary : public QObject
+{
+public:
+    FoldSummary(pxs::FoldBox *box, QLabel *label) : QObject(label), m_box(box), m_label(label) { box->installEventFilter(this); }
+    void place()
+    {
+        QStyleOptionGroupBox opt;
+        opt.initFrom(m_box);
+        opt.rect = m_box->rect();
+        opt.text = m_box->title();
+        opt.lineWidth = 1;
+        opt.textAlignment = Qt::AlignLeft;
+        opt.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel | QStyle::SC_GroupBoxContents;
+        const QRect title = m_box->style()->subControlRect(QStyle::CC_GroupBox, &opt, QStyle::SC_GroupBoxLabel, m_box);
+        const int left = title.right() + 12, right = m_box->width() - 28; // the chevron is drawn at width() - 14
+        const QString full = m_label->property("summary").toString();
+        m_label->setText(m_label->fontMetrics().elidedText(full, Qt::ElideRight, std::max(0, right - left)));
+        m_label->setGeometry(left, title.top(), std::max(0, right - left), title.height());
+        m_label->raise();
+    }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (o == m_box && (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::StyleChange)) place();
+        return false;
+    }
+
+private:
+    pxs::FoldBox *m_box;
+    QLabel *m_label;
+};
+
+void setFoldSummary(pxs::FoldBox *box, const QString &text)
+{
+    auto *label = box->findChild<QLabel *>(QStringLiteral("foldSummary"), Qt::FindDirectChildrenOnly);
+    if (!label) {
+        label = new QLabel(box);
+        label->setObjectName(QStringLiteral("foldSummary"));
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        label->setStyleSheet(QStringLiteral("color:#a4a4ad; font-weight:normal; background:transparent;"));
+        new FoldSummary(box, label);
+    }
+    label->setProperty("summary", text);
+    label->setToolTip(text);
+    for (QObject *c : label->children())
+        if (auto *placer = dynamic_cast<FoldSummary *>(c)) placer->place();
+    label->show();
+}
+
+// The header's line under the name: what the layer is and its size ("ISF generator · 1280 × 720")
+QString kindAndSize(const Layer *l)
+{
+    if (!l) return {};
+    QString kind;
+    if (l->isViewport) kind = QStringLiteral("Viewport");
+    else if (l->isGroup) kind = l->scene3d ? QStringLiteral("3D scene") : QStringLiteral("Group");
+    else if (l->merge3d) kind = QStringLiteral("Merge 3D");
+    else switch (l->type) {
+        case SourceType::None: kind = QStringLiteral("Empty layer"); break;
+        case SourceType::Video: kind = QStringLiteral("Video"); break;
+        case SourceType::Image: kind = QStringLiteral("Image"); break;
+        case SourceType::Isf: kind = isLineGeneratorPath(l->sourcePath) ? QStringLiteral("Line generator") : QStringLiteral("ISF generator"); break;
+        case SourceType::Audio: kind = QStringLiteral("Sound"); break;
+        case SourceType::Layer: kind = QStringLiteral("Another layer's picture"); break;
+        case SourceType::Text: kind = QStringLiteral("Text generator"); break;
+        case SourceType::Input: kind = QStringLiteral("Live input"); break;
+        case SourceType::Web: kind = QStringLiteral("Web page"); break;
+        case SourceType::Tox: kind = QStringLiteral("TouchDesigner component"); break;
+        case SourceType::Model: kind = QStringLiteral("3D model"); break;
+        case SourceType::Light: kind = QStringLiteral("Light"); break;
+        case SourceType::Path: kind = QStringLiteral("Path"); break;
+        case SourceType::Camera: kind = QStringLiteral("Camera"); break;
+        }
+    if (!l->hasPicture() || l->is3dObject()) return kind;
+    const QSize size = l->isViewport ? l->viewportSize() : QSize(l->sourceWidth(), l->sourceHeight());
+    if (size.width() <= 0 || size.height() <= 0) return kind;
+    return QStringLiteral("%1 · %2 × %3").arg(kind).arg(size.width()).arg(size.height());
+}
 } // namespace
 
 LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent)
@@ -433,6 +521,46 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
     m_multiNote->setStyleSheet("background:#3a3320; color:#f0d890; border-radius:3px; padding:4px 6px;");
     m_multiNote->hide();
     m_pinnedLayout->addWidget(m_multiNote);
+    // The mockup's dark header: the layer's picture, its name and what it is, then "Search a parameter"
+    m_pinned->setStyleSheet(QStringLiteral(
+        "#layerInspectorHeader { background:#1f1f23; border-bottom:1px solid #34343b; }"
+        "#layerHeadName { background:transparent; border:1px solid transparent; border-radius:4px; color:#e6e6ea;"
+        " font-weight:bold; font-size:14px; padding:0 2px; }"
+        "#layerHeadName:hover { border-color:#34343b; } #layerHeadName:focus { border-color:#5ad1e0; background:#17171a; }"
+        "#layerHeadSubtitle { color:#a4a4ad; font-size:11px; padding-left:3px; }"
+        "#layerHeadPicture { border:1px solid #34343b; border-radius:4px; background:#17171a; }"
+        "#inspectorSearchBox { background:#17171a; border:1px solid #34343b; border-radius:6px; }"
+        "#inspectorSearch { background:transparent; border:0; color:#e6e6ea; font-size:12px; }"
+        "#inspectorSearchHint { color:#a4a4ad; border:1px solid #4a4a52; border-radius:4px; padding:0 5px; font-size:10px; }"));
+    m_searchBox = new QWidget;
+    m_searchBox->setObjectName(QStringLiteral("inspectorSearchBox"));
+    m_searchBox->setAttribute(Qt::WA_StyledBackground);
+    {
+        auto *h = new QHBoxLayout(m_searchBox);
+        h->setContentsMargins(10, 4, 6, 4);
+        h->setSpacing(8);
+        m_search = new QLineEdit;
+        m_search->setObjectName(QStringLiteral("inspectorSearch"));
+        m_search->setPlaceholderText(QStringLiteral("Search a parameter"));
+        m_search->setClearButtonEnabled(true);
+        m_search->setToolTip(QStringLiteral("Shows only the parameters whose name holds this text, in every tab (⌘K; Esc clears it)"));
+        m_search->setProperty("allowLocked", true);
+        auto *hint = new QLabel(QStringLiteral("⌘K"));
+        hint->setObjectName(QStringLiteral("inspectorSearchHint"));
+        h->addWidget(m_search, 1);
+        h->addWidget(hint);
+    }
+    m_pinnedLayout->addWidget(m_searchBox);
+    connect(m_search, &QLineEdit::textChanged, this, &LayerInspector::applySearch);
+    auto *find = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), this, nullptr, nullptr, Qt::WindowShortcut);
+    auto focusSearch = [this] {
+        m_search->setFocus(Qt::ShortcutFocusReason);
+        m_search->selectAll();
+    };
+    connect(find, &QShortcut::activated, this, focusSearch);
+    connect(find, &QShortcut::activatedAmbiguously, this, focusSearch); // the Viewports tab's inspector shown as well: one each press
+    auto *clear = new QShortcut(QKeySequence(Qt::Key_Escape), m_search, nullptr, nullptr, Qt::WidgetShortcut);
+    connect(clear, &QShortcut::activated, m_search, &QLineEdit::clear);
     // A number animated or no longer: the tabs again (the ∿ by its name); an edit of an animation: its card follows
     connect(engine, &Engine::layerAnimsChanged, this, [this](quint64 layer) {
         if (layer != m_layerId) return;
@@ -780,13 +908,35 @@ void LayerInspector::rebuild()
     m_animate = new AnimateMenu(m_engine, m_undo, s.id, [this](const QString &p) { showAnimation(p); }, m_content);
     const QString kind = s.isViewport ? QStringLiteral("Viewport") : s.isGroup ? QStringLiteral("Group") : QStringLiteral("Layer");
     emit kindChanged(kind);
-    // Header: visibility, lock, name (pinned above the part that scrolls)
+    // Header, pinned above the part that scrolls, as in the mockup: its picture, its name (edited in place) and what it is
+    // with its size, then visibility, lock and solo
     m_head = new QWidget;
     m_head->setObjectName(QStringLiteral("layerHeadRow"));
-    auto *head = new QHBoxLayout(m_head);
+    auto *outer = new QHBoxLayout(m_head);
+    outer->setContentsMargins(0, 2, 0, 2);
+    outer->setSpacing(10);
+    m_headPicture = new QLabel;
+    m_headPicture->setObjectName(QStringLiteral("layerHeadPicture"));
+    m_headPicture->setFixedSize(64, 38);
+    m_headPicture->setAlignment(Qt::AlignCenter);
+    outer->addWidget(m_headPicture);
+    auto *texts = new QVBoxLayout;
+    texts->setSpacing(1);
+    auto *head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 0, 0);
+    head->setSpacing(4);
+    texts->addLayout(head);
+    QString subtitle;
+    {
+        Engine::Lock lk(&m_engine->mutex());
+        subtitle = kindAndSize(m_engine->layer(m_layer));
+    }
+    auto *sub = new QLabel(subtitle);
+    sub->setObjectName(QStringLiteral("layerHeadSubtitle"));
+    texts->addWidget(sub);
+    outer->addLayout(texts, 1);
     auto *name = new QLineEdit(s.name);
-    name->setStyleSheet("font-weight:bold; font-size:14px;");
+    name->setObjectName(QStringLiteral("layerHeadName"));
     name->setToolTip(kind + QStringLiteral(" name"));
     auto *vis = new FlagBox(QStringLiteral("Enable"));
     vis->setChecked(s.enabled);
@@ -813,10 +963,11 @@ void LayerInspector::rebuild()
         preset->track(vis, s.id, {QStringLiteral("enable")});
         if (!s.isViewport) preset->track(solo, s.id, {QStringLiteral("solo")});
     }
+    head->addWidget(name, 1);
     head->addWidget(vis);
     head->addWidget(lock);
     head->addWidget(solo);
-    head->addWidget(name, 1);
+    showHeadPicture();
     connect(solo, &QToolButton::toggled, this, [this](bool on) {
         {
             Engine::Lock lk(&m_engine->mutex());
@@ -824,7 +975,7 @@ void LayerInspector::rebuild()
         }
         emit layerChanged();
     });
-    m_pinnedLayout->addWidget(m_head);
+    m_pinnedLayout->insertWidget(m_pinnedLayout->indexOf(m_searchBox), m_head);
     connect(lock, &QToolButton::toggled, this, [this](bool on) {
         setProp(cmd::SetLayerProp::Locked, on);
         emit layerChanged();
@@ -1034,6 +1185,152 @@ void LayerInspector::rebuild()
         m_revealAnim.clear();
     }
     refreshDynamic();
+    applySearch();
+}
+
+void LayerInspector::setLayerPicture(quint64 id, const QImage &picture)
+{
+    if (!id || picture.isNull()) return;
+    m_pictures.insert(id, QPixmap::fromImage(picture.scaled(128, 76, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    if (id == m_layerId) showHeadPicture();
+}
+
+// The inspected layer's picture, the 64 × 38 of the header filled (cropped to it); none yet: its initial on a dark ground
+void LayerInspector::showHeadPicture()
+{
+    if (!m_headPicture) return;
+    const QSize box = m_headPicture->size();
+    const qreal dpr = m_headPicture->devicePixelRatioF();
+    QPixmap out(box * dpr);
+    out.setDevicePixelRatio(dpr);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0.5, 0.5, box.width() - 1, box.height() - 1), 3.5, 3.5);
+    p.setClipPath(clip);
+    const QPixmap pm = m_pictures.value(m_layerId);
+    if (!pm.isNull()) {
+        const QSize fitted = pm.size().scaled(box, Qt::KeepAspectRatioByExpanding);
+        p.drawPixmap(QRect(QPoint((box.width() - fitted.width()) / 2, (box.height() - fitted.height()) / 2), fitted), pm);
+    } else {
+        p.fillRect(QRect(QPoint(), box), QColor(0x17, 0x17, 0x1a));
+        QString name;
+        {
+            Engine::Lock lk(&m_engine->mutex());
+            if (const Layer *l = m_engine->layer(m_layer)) name = l->name;
+        }
+        QFont f = p.font();
+        f.setBold(true);
+        f.setPixelSize(16);
+        p.setFont(f);
+        p.setPen(QColor(0x6a, 0x6a, 0x74));
+        p.drawText(QRect(QPoint(), box), Qt::AlignCenter, name.left(1).toUpper());
+    }
+    p.end();
+    m_headPicture->setPixmap(out);
+}
+
+void LayerInspector::setSearch(const QString &text)
+{
+    m_search->setText(text);
+}
+
+namespace {
+QString rowName(QWidget *label)
+{
+    QString t;
+    if (auto *l = qobject_cast<QLabel *>(label)) t = l->text();
+    else if (auto *b = qobject_cast<QAbstractButton *>(label)) t = b->text();
+    t.remove(QLatin1Char('&'));
+    t.remove(QRegularExpression(QStringLiteral("<[^>]*>"))); // rich text
+    return t.trimmed();
+}
+} // namespace
+
+void LayerInspector::applySearch()
+{
+    if (!m_content || !m_search) return;
+    const QString f = m_search->text().trimmed();
+    const char *const kHidden = "searchHidden";
+    const struct Remember {
+        QString &into;
+        const QString &now;
+        ~Remember() { into = now; }
+    } remember{m_searched, f};
+    // The rows of every form: hidden when their name does not hold the text (or the title of the box they are in)
+    for (QFormLayout *form : m_content->findChildren<QFormLayout *>()) {
+        QString boxTitle;
+        for (QWidget *w = form->parentWidget(); w && w != m_content; w = w->parentWidget())
+            if (auto *g = qobject_cast<QGroupBox *>(w)) {
+                boxTitle = g->title();
+                break;
+            }
+        const bool boxMatches = !f.isEmpty() && boxTitle.contains(f, Qt::CaseInsensitive);
+        for (int r = 0; r < form->rowCount(); ++r) {
+            QLayoutItem *labelItem = form->itemAt(r, QFormLayout::LabelRole);
+            QWidget *label = labelItem ? labelItem->widget() : nullptr;
+            if (!label) continue; // a row without a name (a note, a button across): left as it is
+            const bool match = f.isEmpty() || boxMatches || rowName(label).contains(f, Qt::CaseInsensitive);
+            if (!match && form->isRowVisible(r)) {
+                form->setRowVisible(r, false);
+                label->setProperty(kHidden, true);
+            } else if (match && label->property(kHidden).toBool()) {
+                form->setRowVisible(r, true);
+                label->setProperty(kHidden, false);
+            }
+        }
+    }
+    // Is a named row of this widget shown by the search?
+    auto matches = [&](QWidget *within) {
+        for (QFormLayout *form : within->findChildren<QFormLayout *>())
+            for (int r = 0; r < form->rowCount(); ++r) {
+                QLayoutItem *labelItem = form->itemAt(r, QFormLayout::LabelRole);
+                if (labelItem && labelItem->widget() && form->isRowVisible(r)) return true;
+            }
+        return false;
+    };
+    auto hasForm = [](QWidget *within) { return !within->findChildren<QFormLayout *>().isEmpty(); };
+    // The boxes left with no row
+    for (QGroupBox *box : m_content->findChildren<QGroupBox *>()) {
+        const bool hide = !f.isEmpty() && hasForm(box) && !matches(box) && !box->title().contains(f, Qt::CaseInsensitive);
+        if (hide && box->isVisibleTo(m_content)) {
+            box->hide();
+            box->setProperty(kHidden, true);
+        } else if (!hide && box->property(kHidden).toBool()) {
+            box->show();
+            box->setProperty(kHidden, false);
+        }
+    }
+    // The tabs left with none: out of the way while searching; the current one, one that has some
+    if (m_tabs) {
+        for (int t = 0; t < m_tabs->count(); ++t) {
+            QWidget *page = m_tabs->widget(t);
+            const bool hide = !f.isEmpty() && !matches(page);
+            if (hide && m_tabs->isTabVisible(t)) {
+                m_tabs->setTabVisible(t, false);
+                page->setProperty(kHidden, true);
+            } else if (!hide && page->property(kHidden).toBool()) {
+                m_tabs->setTabVisible(t, true);
+                page->setProperty(kHidden, false);
+            }
+        }
+        if (!m_tabs->isTabVisible(m_tabs->currentIndex()))
+            for (int t = 0; t < m_tabs->count(); ++t)
+                if (m_tabs->isTabVisible(t) && m_tabs->isTabEnabled(t)) {
+                    const QString keep = m_subTab; // the tab chosen by the user is the one to come back to
+                    m_tabs->setCurrentIndex(t);
+                    m_subTab = keep;
+                    break;
+                }
+        if (f.isEmpty() && !m_searched.isEmpty()) // the search just cleared: the tab the user had
+            for (int t = 0; t < m_tabs->count(); ++t)
+                if (m_tabs->isTabVisible(t) && m_tabs->tabText(t).section(' ', 0, 0) == m_subTab) {
+                    m_tabs->setCurrentIndex(t);
+                    break;
+                }
+    }
 }
 
 // The picture of the layer at `row` as this one's source (dropped from the list onto the source)
@@ -4019,6 +4316,11 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
             }
         }
         (editing == 2 ? wmesh : editing == 1 ? wcorners : off)->setChecked(true);
+        auto warpSummary = [warp](int mode, int cols, int rows) {
+            setFoldSummary(warp, mode == 2 ? QStringLiteral("Mesh %1 × %2").arg(cols).arg(rows)
+                                 : mode == 1 ? QStringLiteral("Corner pin") : QStringLiteral("Not edited"));
+        };
+        warpSummary(editing, wc, wr);
         off->setToolTip(QStringLiteral("The warp is applied but not draggable in the views"));
         wcorners->setToolTip(QStringLiteral("Drag the four corners of the output in a view of this viewport"));
         wmesh->setToolTip(QStringLiteral("Drag the points of a mesh over the output in a view of this viewport"));
@@ -4049,11 +4351,12 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         whint->setStyleSheet("color:#888; font-size:11px;");
         wl->addWidget(whint);
         v->addWidget(warp);
-        connect(wgroup, &QButtonGroup::idClicked, this, [this](int id) {
+        connect(wgroup, &QButtonGroup::idClicked, this, [this, warpSummary, wcols, wrows](int id) {
             {
                 Engine::Lock lock(&m_engine->mutex());
                 if (Layer *l = m_engine->layer(m_layer)) l->warpEdit = id;
             }
+            warpSummary(id, wcols->value(), wrows->value());
             emit mappingChanged();
         });
         connect(wapply, &QPushButton::clicked, this, [this, wcols, wrows] {
@@ -4113,6 +4416,16 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
                                QStringLiteral("Black level: the overlap, lit by two projectors, has a brighter black. The black outside it "
                                               "is lifted by this much (in % of white) to match. Set it with the Black guide."));
         sg->addWidget(m_softBlack, 6, 1);
+        // Its summary: the sides that have a ramp
+        auto softSummary = [this, soft] {
+            static const char *const kShort[] = {"left", "right", "top", "bottom"};
+            QStringList sides;
+            for (int k = 0; k < 4; ++k)
+                if (m_softWidth[k] && m_softWidth[k]->value() > 0) sides << QLatin1String(kShort[k]);
+            setFoldSummary(soft, sides.isEmpty() ? QStringLiteral("none") : sides.size() == 4 ? QStringLiteral("all sides") : sides.join(QStringLiteral(", ")));
+        };
+        softSummary();
+        for (int k = 0; k < 4; ++k) connect(m_softWidth[k], qOverload<double>(&QDoubleSpinBox::valueChanged), soft, softSummary);
         // The blend guide: what the output shows to line the projectors up (never saved)
         sg->addWidget(new QLabel(QStringLiteral("Guide")), 7, 0);
         m_guideMode = new QComboBox;
@@ -4894,7 +5207,11 @@ QWidget *LayerInspector::buildLightPath()
     pick->setToolTip(QStringLiteral("A Path of the scene (circle, rectangle, line, spiral) the light travels along: it is its Follow Path FX. "
                                     "Make one with Layer › 3D › New Path"));
     form->addRow(QStringLiteral("Object"), pick);
-    connect(pick, &QComboBox::activated, this, [this, pick](int i) { chooseLightPath(pick->itemData(i).toULongLong()); });
+    setFoldSummary(box, pick->currentText());
+    connect(pick, &QComboBox::activated, this, [this, pick, box](int i) {
+        setFoldSummary(box, pick->itemText(i));
+        chooseLightPath(pick->itemData(i).toULongLong());
+    });
     if (current && fx) // where it is on that Path, and how fast it goes
         v->addWidget(build3d({QStringLiteral("fx3d/%1/position").arg(fx), QStringLiteral("fx3d/%1/speed").arg(fx)}));
     return box;

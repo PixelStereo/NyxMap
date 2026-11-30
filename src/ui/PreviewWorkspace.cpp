@@ -677,44 +677,108 @@ PreviewWorkspace::PreviewWorkspace(Engine *engine, MappingView *mapping, QWidget
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto *count = m_countBox = new QComboBox;
-    count->setObjectName(QStringLiteral("previewLayout"));
-    count->addItems({QStringLiteral("1 view"), QStringLiteral("2 views"), QStringLiteral("3 views"), QStringLiteral("4 views")});
-    auto *controls = new QHBoxLayout;
-    controls->addWidget(count);
+    layout->setSpacing(0);
+    // The toolbar over the picture, as in the mockup: what is shown on the left in grey, the view's buttons on the right,
+    // small and rounded, those on in cyan
+    auto *bar = new QWidget;
+    bar->setObjectName(QStringLiteral("previewToolbar"));
+    bar->setAttribute(Qt::WA_StyledBackground);
+    bar->setStyleSheet(QStringLiteral(
+        "#previewToolbar { background:#1f1f23; border-bottom:1px solid #34343b; }"
+        "#previewToolbar QLabel { color:#a4a4ad; }"
+        "#previewToolbar QToolButton, #previewToolbar QComboBox { border:1px solid #4a4a52; border-radius:6px; padding:4px 10px;"
+        " background:#2a2a30; color:#e6e6ea; font-size:11px; }"
+        "#previewToolbar QToolButton:hover, #previewToolbar QComboBox:hover { border-color:#6a6a74; }"
+        "#previewToolbar QToolButton:checked { background:#17333a; border-color:#5ad1e0; color:#5ad1e0; }"
+        "#previewToolbar QToolButton:disabled { color:#5c5c64; border-color:#34343b; }"
+        "#previewToolbar QComboBox::drop-down { border:0; width:14px; }"));
+    auto *controls = new QHBoxLayout(bar);
+    controls->setContentsMargins(12, 6, 12, 6);
+    controls->setSpacing(8);
+    auto toolButton = [bar](const QString &name, const QString &text, const QString &tip, bool checkable) {
+        auto *b = new QToolButton(bar);
+        b->setObjectName(name);
+        b->setText(text);
+        b->setToolTip(tip);
+        b->setCheckable(checkable);
+        b->setFocusPolicy(Qt::NoFocus);
+        return b;
+    };
+    // What the first view shows, and the composition's size
+    m_sizeLabel = new QLabel;
+    m_sizeLabel->setObjectName(QStringLiteral("previewCompositionSize"));
+    controls->addWidget(m_sizeLabel);
+    connect(m_engine, &Engine::compositionSizeChanged, this, [this](QSize) { refreshToolbar(); });
     m_fpsLabel = new QLabel;
     m_fpsLabel->setObjectName(QStringLiteral("previewFps"));
     m_fpsLabel->setToolTip(QStringLiteral("Rendering frame rate"));
     m_fpsLabel->setMinimumWidth(m_fpsLabel->fontMetrics().horizontalAdvance(QStringLiteral("000.0 fps")));
     controls->addWidget(m_fpsLabel);
+    controls->addStretch();
+    auto *count = m_countBox = new QComboBox;
+    count->setObjectName(QStringLiteral("previewLayout"));
+    count->addItems({QStringLiteral("1 view"), QStringLiteral("2 views"), QStringLiteral("3 views"), QStringLiteral("4 views")});
+    count->setFocusPolicy(Qt::NoFocus);
+    controls->addWidget(count);
     // A cross over a viewport's output, where the pointer is in its view: where to click to put a warp point
-    auto *cross = new QToolButton;
-    cross->setObjectName(QStringLiteral("previewCross"));
-    cross->setText(QStringLiteral("✛ Cross"));
-    cross->setCheckable(true);
-    cross->setToolTip(QStringLiteral("Draw a cross on the output of a viewport where the pointer is in its view, "
-                                     "to see where a warp point would go. It shows on the real output: switch it off for the show."));
-    cross->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; }").arg(theme::css(), theme::onAccent().name()));
+    auto *cross = toolButton(QStringLiteral("previewCross"), QStringLiteral("✛ Cross"),
+                             QStringLiteral("Draw a cross on the output of a viewport where the pointer is in its view, "
+                                            "to see where a warp point would go. It shows on the real output: switch it off for the show."),
+                             true);
     connect(cross, &QToolButton::toggled, this, [this](bool on) {
         for (Cell &c : m_cells) c.picture->setCross(on);
     });
     controls->addWidget(cross);
     // The blend guide on every viewport's output: a pattern that shows each overlap, to line the projectors up
-    auto *guide = new QToolButton;
-    guide->setObjectName(QStringLiteral("previewGuide"));
-    guide->setText(QStringLiteral("▦ Guide"));
-    guide->setCheckable(true);
-    guide->setToolTip(QStringLiteral("Blend guide on every viewport's output: the overlap of each soft edge in the viewport's color, a grid, the ends "
-                                     "of the ramps. For one viewport, or a white / grey / black field: Soft Edge in its Spatial tab. "
-                                     "It shows on the real outputs: switch it off for the show."));
-    guide->setStyleSheet(cross->styleSheet());
+    auto *guide = toolButton(QStringLiteral("previewGuide"), QStringLiteral("▦ Guide"),
+                             QStringLiteral("Blend guide on every viewport's output: the overlap of each soft edge in the viewport's color, a grid, the ends "
+                                            "of the ramps. For one viewport, or a white / grey / black field: Soft Edge in its Spatial tab. "
+                                            "It shows on the real outputs: switch it off for the show."),
+                             true);
     connect(guide, &QToolButton::toggled, this, [this](bool on) {
         m_engine->setBlendGuide(0, on ? 1 : 0, false, true);
         emit softEdgeEdited(); // the inspectors show it
     });
     controls->addWidget(guide);
-    controls->addStretch();
-    layout->addLayout(controls);
+    auto *fit = toolButton(QStringLiteral("previewFit"), QStringLiteral("Fit"), QStringLiteral("Every view shows its whole picture"), false);
+    connect(fit, &QToolButton::clicked, this, [this] {
+        for (int slot = 0; slot < m_count; ++slot) {
+            Cell &c = m_cells[size_t(slot)];
+            if (c.pages->currentWidget() == m_mapping) m_mapping->zoomToFit();
+            else if (c.pages->currentWidget() == c.picture) c.picture->fit();
+        }
+    });
+    controls->addWidget(fit);
+    // Snap: the magnetism (also in each view's zoom bar, and in Settings)
+    m_snap = toolButton(QStringLiteral("previewSnap"), QStringLiteral("Snap"),
+                        QStringLiteral("Magnetism: dragged points, layers and viewports are caught by the edges, centers and "
+                                       "corners around them while Shift is held.\nRelease Shift to move freely. On or off at start: Settings."),
+                        true);
+    m_snap->setChecked(magnet::enabled());
+    connect(m_snap, &QToolButton::toggled, this, [](bool on) { magnet::setEnabled(on); });
+    connect(magnet::notifier(), &magnet::Notifier::changed, this, [this] {
+        const QSignalBlocker b(m_snap);
+        m_snap->setChecked(magnet::enabled());
+    });
+    controls->addWidget(m_snap);
+    // Test card: every viewport's test card on its screen instead of its picture (each viewport has its own in its Output
+    // tab). On while every viewport shows it
+    m_testCard = toolButton(QStringLiteral("previewTestCard"), QStringLiteral("Test card"),
+                            QStringLiteral("Shows every viewport's test card on its screen instead of its picture: its name and size, a grid "
+                                           "and a circle, the corners numbered, color bars, grey steps and motion. One viewport: its Output tab. "
+                                           "A setup aid: not saved."),
+                            true);
+    connect(m_testCard, &QToolButton::toggled, this, [this](bool on) {
+        Engine::Lock lk(&m_engine->mutex());
+        for (int i = 0; i < m_engine->layerCount(); ++i)
+            if (Layer *l = m_engine->layer(i); l && l->isViewport) l->testCard = on;
+    });
+    controls->addWidget(m_testCard);
+    layout->addWidget(bar);
+    auto *toolbarTimer = new QTimer(this); // the test cards set elsewhere (a viewport's Output tab, OSC), viewports added
+    toolbarTimer->setInterval(500);
+    connect(toolbarTimer, &QTimer::timeout, this, &PreviewWorkspace::refreshToolbar);
+    toolbarTimer->start();
     m_fpsTimer = new QTimer(this);
     m_fpsTimer->setInterval(250);
     connect(m_fpsTimer, &QTimer::timeout, this, [this] {
@@ -782,6 +846,37 @@ PreviewWorkspace::PreviewWorkspace(Engine *engine, MappingView *mapping, QWidget
     connect(count, &QComboBox::currentIndexChanged, this, [this](int index) { setCount(index + 1); });
     selectSource(0, 0, QStringLiteral("Composition"));
     setCount(1);
+    refreshToolbar();
+}
+
+// The size shown on the left (what the first view shows), the Test card button (on while every viewport shows its card)
+void PreviewWorkspace::refreshToolbar()
+{
+    const QSize comp = m_engine->compositionSize();
+    QString shown = QStringLiteral("Composition %1 × %2").arg(comp.width()).arg(comp.height());
+    int viewports = 0, carded = 0;
+    {
+        Engine::Lock lk(&m_engine->mutex());
+        for (int i = 0; i < m_engine->layerCount(); ++i) {
+            const Layer *l = m_engine->layer(i);
+            if (!l || !l->isViewport) continue;
+            ++viewports;
+            carded += l->testCard ? 1 : 0;
+        }
+        if (const quint64 id = m_cells[0].id) // a viewport or a layer in the first view: its name and size
+            if (const Layer *l = m_engine->layer(m_engine->indexOfId(id))) {
+                const QSize size = l->isViewport ? l->viewportSize() : QSize(l->sourceWidth(), l->sourceHeight());
+                shown = size.isValid() && size.width() > 0 ? QStringLiteral("%1 %2 × %3").arg(l->name).arg(size.width()).arg(size.height())
+                                                           : l->name;
+            }
+    }
+    if (m_sizeLabel->text() != shown) m_sizeLabel->setText(shown);
+    m_testCard->setEnabled(viewports > 0);
+    const bool on = viewports > 0 && carded == viewports;
+    if (m_testCard->isChecked() != on) {
+        const QSignalBlocker b(m_testCard);
+        m_testCard->setChecked(on);
+    }
 }
 
 PreviewWorkspace::~PreviewWorkspace()
@@ -806,6 +901,7 @@ void PreviewWorkspace::selectSource(int slot, quint64 id, const QString &label)
     m_engine->setPreviewSource(slot, id);
     cell.picture->setSource(id);
     cell.scene3d->setScene(scene ? id : 0); // a 3D scene: seen from the view's own camera
+    if (slot == 0 && m_sizeLabel) refreshToolbar();
 }
 
 void PreviewWorkspace::setCount(int count)

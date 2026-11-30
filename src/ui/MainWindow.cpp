@@ -930,14 +930,35 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_layerThumbTimer.setInterval(1200);
     connect(&m_layerThumbTimer, &QTimer::timeout, this, [this] {
         const int n = m_engine->layerCount();
-        if (n <= 0 || !m_layerTable->isVisible() || isMinimized()) return;
+        if (n <= 0 || isMinimized()) return;
+        // Every other tick, the inspected layer's picture for the inspector's header (it may not be in the list's view)
+        m_layerThumbInspected = !m_layerThumbInspected;
+        if (m_layerThumbInspected && m_inspector && m_inspector->isVisible()) {
+            const int i = m_inspector->layerIndex();
+            const Layer *l = m_engine->layer(i);
+            if (l && l->hasPicture() && !l->is3dObject()) {
+                const quint64 id = l->id;
+                const QImage img = m_engine->grabLayerSource(i);
+                if (!img.isNull()) {
+                    const QImage small = img.scaled(112, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    m_inspector->setLayerPicture(id, small);
+                    m_layerTable->setThumbnail(id, small);
+                }
+                return;
+            }
+        }
+        if (!m_layerTable->isVisible()) return;
         for (int tries = 0; tries < n; ++tries) { // the next layer that has a picture
             const int i = m_layerThumbNext++ % n;
             const Layer *l = m_engine->layer(i);
             if (!l || l->isViewport || !l->hasPicture()) continue;
             const quint64 id = l->id;
             const QImage img = m_engine->grabLayerSource(i);
-            if (!img.isNull()) m_layerTable->setThumbnail(id, img.scaled(112, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            if (!img.isNull()) {
+                const QImage small = img.scaled(112, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                m_layerTable->setThumbnail(id, small);
+                m_inspector->setLayerPicture(id, small);
+            }
             break;
         }
     });
