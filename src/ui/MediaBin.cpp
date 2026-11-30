@@ -39,17 +39,56 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
+#include <QSlider>
 #include <QThreadPool>
 #include <QLineEdit>
 #include <functional>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
 // UsedRole: not removable (used, or always there); UsersRole: how many layers use it
 enum Role { PathRole = Qt::UserRole + 1, MissingRole, UsedRole, IsfRole, CategoryRole, UsersRole, GroupOrderRole };
+
+// The picture sizes of the list (the footer slider): the thumbnails are read at 96×54, the largest step
+const QSize kThumbSizes[3] = {QSize(44, 26), QSize(72, 42), QSize(96, 54)};
+
+// The colour of each kind, the same as its media button and its layer row
+QColor kindColour(const QTreeWidgetItem *item)
+{
+    const QTreeWidgetItem *top = item;
+    for (const QTreeWidgetItem *it = item; it; it = it->parent()) {
+        if (it->text(0) == QLatin1String("ISF")) return QColor("#7ba2d8");
+        top = it;
+    }
+    const QString root = top->text(0);
+    if (root == QLatin1String("Video")) return QColor("#a598cf");
+    if (root == QLatin1String("Audio")) return QColor("#62ad80");
+    if (root == QLatin1String("3D")) return QColor("#6fb9c4");
+    return QColor("#a3afc6");
+}
+
+// The first column of a file: a thin bar in its kind's colour on the left, so the kinds read at a glance
+class KindStripe : public QStyledItemDelegate
+{
+public:
+    explicit KindStripe(QTreeWidget *tree) : QStyledItemDelegate(tree), m_tree(tree) {}
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::paint(painter, option, index);
+        const QTreeWidgetItem *item = m_tree->itemFromIndex(index);
+        if (!item || item->childCount() || item->data(0, PathRole).toString().isEmpty()) return;
+        painter->save();
+        painter->fillRect(QRect(option.rect.left(), option.rect.top() + 3, 3, option.rect.height() - 6), kindColour(item));
+        painter->restore();
+    }
+private:
+    QTreeWidget *m_tree;
+};
 
 // One colour rule for every row of the Media Bin, whatever its group: red when its file or source is missing,
 // white when a layer uses it, grey when it sits in the bin unused.
@@ -269,8 +308,8 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
     m_tree->setDefaultDropAction(Qt::CopyAction);
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tree->setUniformRowHeights(true);
+    m_tree->setItemDelegateForColumn(0, new KindStripe(m_tree));
     m_tree->setIndentation(12); // ISF > Generators > category > shader: keep room for the names
-    m_tree->setIconSize(QSize(44, 26)); // the pictures of the videos and images
     m_tree->header()->setStretchLastSection(false);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::Interactive);
@@ -409,11 +448,36 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
         QFont f = group->font(0);
         f.setBold(true);
         group->setFont(0, f);
+        group->setForeground(0, kindColour(group)); // the group takes its kind's colour, like the media buttons
         group->setFlags(Qt::ItemIsEnabled);
         group->setExpanded(true);
         group->setFirstColumnSpanned(true);
     }
     v->addWidget(m_tree, 1);
+    // The footer: the size of the pictures, three steps, kept between sessions
+    auto *footer = new QHBoxLayout;
+    footer->setSpacing(6);
+    auto *small = new QLabel(QStringLiteral("<span style='color:#8d8d98'>▪</span>"));
+    small->setTextFormat(Qt::RichText);
+    footer->addWidget(small);
+    m_thumbSize = new QSlider(Qt::Horizontal);
+    m_thumbSize->setObjectName(QStringLiteral("mediaBinThumbSize"));
+    m_thumbSize->setRange(0, 2);
+    m_thumbSize->setPageStep(1);
+    m_thumbSize->setTickPosition(QSlider::TicksBelow);
+    m_thumbSize->setToolTip(QStringLiteral("The size of the pictures in the list"));
+    footer->addWidget(m_thumbSize, 1);
+    auto *large = new QLabel(QStringLiteral("<span style='color:#8d8d98'>■</span>"));
+    large->setTextFormat(Qt::RichText);
+    footer->addWidget(large);
+    v->addLayout(footer);
+    connect(m_thumbSize, &QSlider::valueChanged, this, [this](int step) {
+        QSettings().setValue(QStringLiteral("mediaBin/thumbSize"), step);
+        setThumbSize(step);
+    });
+    m_thumbSize->setValue(qBound(0, preferences.value(QStringLiteral("mediaBin/thumbSize"), 0).toInt(), 2));
+    setThumbSize(m_thumbSize->value());
+
     m_inputs->setToolTip(0, QStringLiteral("Cameras, screens and windows, DeckLink inputs, and the NDI, OMT, Syphon and Spout sources "
                                           "found on this machine and the network"));
     m_audioInputs->setToolTip(0, QStringLiteral("The sound inputs of this machine (microphones, sound card inputs): dragged onto a layer, "
@@ -1116,6 +1180,11 @@ void MediaBin::refreshPreview()
             },
             Qt::QueuedConnection);
     });
+}
+
+void MediaBin::setThumbSize(int step)
+{
+    m_tree->setIconSize(kThumbSizes[qBound(0, step, 2)]);
 }
 
 void MediaBin::updateButtons()
