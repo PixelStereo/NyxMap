@@ -6104,7 +6104,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
     // The device defaults belong to a new project. Reopening one honors removals.
     {
         const auto outputs = e.dmxOutputs();
-        CHECK(outputs.size() == 1 && outputs.front().protocol == pxs::dmx::Protocol::ArtNet && outputs.front().enabled);
+        CHECK(outputs.size() == 2 && outputs[0].protocol == pxs::dmx::Protocol::ArtNet && outputs[0].enabled &&
+              outputs[1].protocol == pxs::dmx::Protocol::Sacn && outputs[1].enabled);
         const auto devices = e.devices().all();
         CHECK(devices.size() == 1 && devices.front()->kind == pxs::devices::Kind::Midi);
         if (!devices.empty()) e.devices().remove(devices.front()->id);

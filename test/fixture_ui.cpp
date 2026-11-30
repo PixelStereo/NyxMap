@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     const quint64 first = panel.addFixture("rgb");
     panel.addFixture("rgb");
     FixturePatch p = engine.fixturePatch();
-    check(p.fixtures.size() == 2 && engine.dmxOutputs().size() == 1, "two fixtures, one output made for them");
+    check(p.fixtures.size() == 2 && engine.dmxOutputs().size() == 2, "two fixtures, on the outputs the project has (no output made for them)");
     if (p.fixtures.size() != 2) return 1;
     check(p.fixtures[0].universe == 1 && p.fixtures[0].address == 1 && p.fixtures[1].address == 4 &&
               p.fixtures[1].output == engine.dmxOutputs()[0].id,
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
     outputs.select(pxs::devices::Devices::dmxEndpointOf(engine.dmxOutputs()[0].id));
     wait(100);
     auto *outputTable = outputs.findChild<QTableWidget *>("dmxOutputsTable");
-    check(outputTable && outputTable->rowCount() == 1, "the outputs, on the Ports page");
+    check(outputTable && outputTable->rowCount() == 2, "the outputs, on the Ports page");
     {
         // The selected output's settings: those of its protocol and mode only
         auto *mode = outputs.findChild<QComboBox *>("dmxOutputMode");
