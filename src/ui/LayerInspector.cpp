@@ -543,16 +543,16 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
         m_search->setObjectName(QStringLiteral("inspectorSearch"));
         m_search->setPlaceholderText(QStringLiteral("Search a parameter"));
         m_search->setClearButtonEnabled(true);
-        m_search->setToolTip(QStringLiteral("Shows only the parameters whose name holds this text, in every tab (⌘K; Esc clears it)"));
+        m_search->setToolTip(QStringLiteral("Shows only the parameters whose name holds this text, in every tab (⌘⇧K; Esc clears it)"));
         m_search->setProperty("allowLocked", true);
-        auto *hint = new QLabel(QStringLiteral("⌘K"));
+        auto *hint = new QLabel(QStringLiteral("⌘⇧K"));
         hint->setObjectName(QStringLiteral("inspectorSearchHint"));
         h->addWidget(m_search, 1);
         h->addWidget(hint);
     }
     m_pinnedLayout->addWidget(m_searchBox);
     connect(m_search, &QLineEdit::textChanged, this, &LayerInspector::applySearch);
-    auto *find = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), this, nullptr, nullptr, Qt::WindowShortcut);
+    auto *find = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K), this, nullptr, nullptr, Qt::WindowShortcut);
     auto focusSearch = [this] {
         m_search->setFocus(Qt::ShortcutFocusReason);
         m_search->selectAll();

@@ -528,14 +528,23 @@ int main(int argc, char **argv)
         MainWindow window(&engine); window.setAutosaveEnabled(false); window.setQuiet(true);
         window.show(); app.processEvents();
         if (auto *controls = window.findChild<QAction *>("controlsPageAction")) {
-            check(controls->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_E), "Controls Page is on Cmd/Ctrl+E");
-            auto *tabs = window.findChild<QTabWidget *>("workspaceLeftTabs");
-            const int before = tabs ? tabs->currentIndex() : -1;
+            check(controls->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_E), "Controls Edit Mode is on Cmd/Ctrl+E");
+            QWidget *panel = window.findChild<QWidget *>("Controls", Qt::FindDirectChildrenOnly);
             controls->trigger();
-            check(tabs && tabs->tabText(tabs->currentIndex()) == "Controls", "the shortcut opens Controls");
-            if (tabs) tabs->setCurrentIndex(before);
+            check(panel && !panel->isVisible(), "Cmd/Ctrl+E does not open the Controls window (it is the page's Edit mode)");
         } else {
             check(false, "the Controls Page action exists");
+        }
+        // Controls in the Window menu: ⌘M shows and hides its window, the check mark follows
+        if (auto *toggle = window.findChild<QAction *>("controlsWindowAction")) {
+            QWidget *panel = window.findChild<QWidget *>("Controls", Qt::FindDirectChildrenOnly);
+            check(toggle->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_M) && toggle->isCheckable(), "Controls is on Cmd/Ctrl+M in the Window menu");
+            toggle->trigger(); app.processEvents();
+            check(panel && panel->isVisible() && toggle->isChecked(), "Cmd/Ctrl+M shows the Controls window");
+            toggle->trigger(); app.processEvents();
+            check(panel && !panel->isVisible() && !toggle->isChecked(), "and hides it again");
+        } else {
+            check(false, "the Window menu has Controls");
         }
         // The presets' Edit mode from the menu and its shortcut (⌘P / Ctrl+P), the Edit button following
         {
@@ -637,7 +646,7 @@ int main(int argc, char **argv)
             for (const QSize &compact : {halfScreen, QSize(640, 480), QSize(480, 360)}) {
                 window.resize(compact);
                 app.processEvents();
-                for (int mode : {0, 1, 2}) {
+                for (int mode : {0, 1, 2, 3}) {
                     if (tabs) tabs->setCurrentIndex(mode);
                     if (mainTabs) mainTabs->setCurrentIndex(mode);
                     if (libraryTabs) libraryTabs->setCurrentIndex(mode);
@@ -666,23 +675,21 @@ int main(int argc, char **argv)
                       !sequencePane->horizontalScrollBar()->isVisible(),
                   "show and sequence panes do not expose horizontal scrollbars");
             if (editor && tabs) {
-                for (int mode : {0, 1, 2}) {
+                for (int mode : {1, 2, 3}) {
                     tabs->setCurrentIndex(mode);
                     app.processEvents();
                     check(editor->widget()->width() <= editor->viewport()->width(),
                           "the editor fits its viewport in every workspace mode");
                 }
             }
-            if (auto *leftArea = window.findChild<QScrollArea *>("mainLibraryScroll"); leftArea && sequencePane) {
-                if (auto *leftTabs = qobject_cast<QTabWidget *>(leftArea->widget())) {
-                    leftTabs->setCurrentWidget(sequencePane);
-                    app.processEvents();
-                    auto *steps = sequencePane->findChild<QTableWidget *>("sequenceSteps");
-                    check(sequencePane->widget()->width() <= sequencePane->viewport()->width(),
-                          "the sequence editor fits its viewport");
-                    check(steps && steps->horizontalHeader()->length() <= steps->viewport()->width(),
-                          "the step columns fit the table viewport");
-                }
+            if (sequencePane && tabs) {
+                tabs->setCurrentIndex(0);
+                app.processEvents();
+                auto *steps = sequencePane->findChild<QTableWidget *>("sequenceSteps");
+                check(sequencePane->widget()->width() <= sequencePane->viewport()->width(),
+                      "the sequence editor fits its viewport");
+                check(steps && steps->horizontalHeader()->length() <= steps->viewport()->width(),
+                      "the step columns fit the table viewport");
             }
             if (auto *showSplit = window.findChild<QSplitter *>("showLibrarySplit"))
                 check(showSplit->orientation() == Qt::Vertical, "the narrow show workspace stacks its list and editor");
@@ -703,25 +710,30 @@ int main(int argc, char **argv)
         }
         if (tabs && pages && lists && inspector && sequences && timelines) {
             check(!sequences->isWindow() && !timelines->isWindow(), "editors embedded rather than floating");
-            check(tabs->count() == 3 && tabs->tabText(0) == "Snapshots" && tabs->tabText(1) == "Presets" && tabs->tabText(2) == "Timelines", "three named workspace tabs");
+            check(tabs->count() == 4 && tabs->tabText(0) == "Sequences" && tabs->tabText(1) == "Snapshots" && tabs->tabText(2) == "Presets" && tabs->tabText(3) == "Timelines", "four named workspace tabs");
             auto *library = window.findChild<QWidget *>("showLibraryColumn");
             check(library && tabs->parentWidget() == library, "tabs belong only to the library column");
-            auto *leftArea = window.findChild<QScrollArea *>("mainLibraryScroll");
-            auto *leftTabs = leftArea ? qobject_cast<QTabWidget *>(leftArea->widget()) : nullptr;
             auto *sequencePage = window.findChild<QScrollArea *>("sequenceEditorScroll");
-            check(leftTabs && sequencePage && leftTabs->indexOf(sequencePage) >= 0, "the sequence editor lives in the left column");
-            if (leftTabs && sequencePage) leftTabs->setCurrentWidget(sequencePage);
+            auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
+            check(sequencePage && bottomPages && bottomPages->indexOf(sequencePage) == 0, "the sequence editor lives in the bottom workspace");
+            tabs->setCurrentIndex(1);
             app.processEvents();
             const QPoint inspectorOrigin = pages->mapTo(&window, QPoint());
-            for (int tab : {0, 1, 2, 0, 2, 1}) {
+            for (int tab : {1, 2, 3, 1, 3, 2, 0}) {
                 tabs->setCurrentIndex(tab); app.processEvents();
+                if (tab == 0) {
+                    check(bottomPages->currentIndex() == 0 && sequences->isVisible(), "the sequence editor fills the workspace");
+                    continue;
+                }
+                check(bottomPages->currentIndex() == 1, "the library and editor follow the tabs");
                 check(pages->mapTo(&window, QPoint()) == inspectorOrigin, "inspection area stays in the same position");
-                check(sequences->isVisible(), "sequence editor stays visible in all workspace modes");
-                check(pages->currentIndex() == (tab == 2 ? 1 : 0), "workspace page follows tab");
-                if (tab < 2) check(lists->currentIndex() == tab && inspector->currentIndex() == tab, "list and inspector follow Snapshots/Presets tab");
+                check(pages->currentIndex() == (tab == 3 ? 1 : 0), "workspace page follows tab");
+                if (tab < 3) check(lists->currentIndex() == tab - 1 && inspector->currentIndex() == tab - 1, "list and inspector follow Snapshots/Presets tab");
                 else check(timelines->editor()->isVisible(), "timeline editor replaces inspector in timeline tab");
             }
-            check(sequences->mapTo(&window, QPoint()).x() < tabs->mapTo(&window, QPoint()).x(), "sequences sit to the left of the tabbed workspace");
+            tabs->setCurrentIndex(0);
+            app.processEvents();
+            check(sequencePage && sequencePage->width() >= window.width() - 2, "the sequences take the whole width of the window");
             auto *viewportList = window.findChild<QListWidget *>("viewportList");
             auto *viewportInspector = window.findChild<LayerInspector *>("viewportInspector");
             auto *mainTabs = window.findChild<QTabWidget *>("mainInspectorTabs");
@@ -1108,16 +1120,14 @@ int main(int argc, char **argv)
                 for (int r = 0; r < table->rowCount(); ++r) generatorShown |= !table->isRowHidden(r) && engine.layer(r)->type == SourceType::Isf;
                 check(generatorShown, "ISF added shows the generators");
                 pillAll->click(); app.processEvents(); // not all three: All selects them all
-                // The fixtures' list sits under the layers' (one panel); its button shows or hides it
-                auto *pillFixture = list->findChild<QToolButton *>("layerPillLight");
+                // The fixtures have a tab of their own after the layers; the layers have no Light button any more
                 auto *fixtures = window.findChild<QWidget *>("fixturePanel");
-                check(pillFixture && fixtures && !fixtures->isHidden() && pillAll->isChecked(), "the fixtures' list is shown under the layers");
-                if (pillFixture && fixtures) {
-                    pillFixture->click(); app.processEvents();
-                    check(fixtures->isHidden() && !pillAll->isChecked(), "the Light button hides the fixtures' list, All lets go");
-                    pillFixture->click(); app.processEvents();
-                    check(!fixtures->isHidden() && pillAll->isChecked(), "and shows it again, All is on once more");
-                }
+                auto *fixtureTabs = window.findChild<QTabWidget *>("workspaceLeftTabs");
+                check(!list->findChild<QToolButton *>("layerPillLight"), "the layers' filters have no Light button");
+                check(fixtures && fixtureTabs && fixtureTabs->tabText(fixtureTabs->indexOf(fixtures)) == "Fixtures" &&
+                          fixtureTabs->indexOf(fixtures) == fixtureTabs->indexOf(list) + 1,
+                      "the Fixtures tab follows the Layers tab");
+                check(pillAll->isChecked(), "All is still on the layers' filters");
             }
             check(window.findChild<QToolButton *>("stopAllButton") != nullptr, "STOP ALL is a button of the bar at the bottom");
             auto *fixturePicker = window.findChild<QComboBox *>("fixturePicker");

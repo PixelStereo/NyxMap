@@ -2,7 +2,7 @@
 
 ## Controls
 
-The **Controls** tab (Shift+5), next to the Media Bin and the Interactions, holds the operator's own values: a **Slider**
+The **Controls** window (⌘M on macOS, Ctrl+M elsewhere, or Window › Controls) holds the operator's own values: a **Slider**
 (range, step, unit, default), a **Toggle**, a **Selector** (a list of choices), a **Button** (1 while it is held down) and a
 **Color**, an **ADSR** (an envelope to take in the hand, see below), a **Multi-slider** (a row of 2 to 32 sliders in one control), a **Multi-point pad** (1 to 16 points on one square) and a **2D Slider** (a square: two numbers, X and Y, moved by one gesture; double-click puts it back to its
 default). **+ New** makes one; **⋯** edits, duplicates, moves or deletes it, each one undo step. They are saved with the
@@ -98,7 +98,7 @@ It is off by default. To write your own client, the protocol is a WebSocket at `
 
 ## Show Control
 
-The **Show Control** tab (Shift+6) and the `/show` page are the same desk, to play a show from:
+The **Sequences** tab, the first of the workspace under the windows, and the `/show` page are the same desk, to play a show from:
 
 * **SHOW**: the selected sequence; its previous, current and next cues, with their text, their times and how far they are; GO,
   GO BACK, STOP WAITS and STOP ALL WAITS (twice, for every sequence); the elapsed and remaining time; the cue stack, where a click

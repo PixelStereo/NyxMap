@@ -3,14 +3,14 @@
 Light fixtures placed on the composition. Each pixel of a fixture is sampled from the composition at every frame (after
 the composition's opacity and blackout) and streamed as DMX over Art-Net or sACN (E1.31).
 
-The fixtures live below the layers in the **Layers** panel on the left. The **Light** button shows or hides their list;
+The fixtures have their own **Fixtures** tab on the left, after the Layers;
 the fixture inspector is on the right, and DMX outputs are in the **Composition** tab. All of it is saved in the project under
 `pixel_mapping`. Model: [Fixtures.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Fixtures.h); network: [Dmx.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Dmx.h); GPU sampling:
 [PixelSampler.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/PixelSampler.h); GDTF: [Gdtf.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Gdtf.h).
 
 ## In the interface
 
-- **Layers panel** (left): the fixture list sits directly below the layers. Use the **Light** button to show or hide it;
+- **Fixtures tab** (left, after Layers): the fixture list;
   fixture groups fold like layer groups. Each row has enable, lock (the fixture can still be picked but not moved), solo
   (the other fixtures send black), name (double-click to rename), intensity and its DMX address as `universe · channels`.
   Channels that overlap another fixture's on the same output show in red. **+** adds a fixture from a built-in type,

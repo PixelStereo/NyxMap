@@ -237,6 +237,9 @@ bool registerWebPages()
 {
     if (!qobject_cast<QApplication *>(QCoreApplication::instance())) return false; // Qt WebEngine's view is a widget
     controlsweb::setFactory(&makeControlsView);
+    controlsweb::setScriptRunner([](QWidget *view, const QString &script) {
+        if (auto *web = qobject_cast<QWebEngineView *>(view)) web->page()->runJavaScript(script);
+    });
     // Pages left when the application quits go first, while Qt WebEngine is still there
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] {
         while (!hosts().empty()) delete *hosts().begin();

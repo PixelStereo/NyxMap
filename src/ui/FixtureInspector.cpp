@@ -198,14 +198,12 @@ FixtureInspector::FixtureInspector(Engine *engine, QUndoStack *undo, QWidget *pa
     });
     connect(m_cols, &QSpinBox::valueChanged, this, [this](int n) {
         edit(QStringLiteral("Fixture Pixels"), QStringLiteral("cols"), [&](Fixture &f, const FixturePatch &) {
-            f.size.setWidth(f.size.width() * n / std::max(1, f.cols)); // the pixels keep their size
-            f.cols = n;
+            f.cols = n; // the fixture keeps its size: its pixels get smaller or larger
         });
     });
     connect(m_rows, &QSpinBox::valueChanged, this, [this](int n) {
         edit(QStringLiteral("Fixture Pixels"), QStringLiteral("rows"), [&](Fixture &f, const FixturePatch &) {
-            f.size.setHeight(f.size.height() * n / std::max(1, f.rows));
-            f.rows = n;
+            f.rows = n; // the fixture keeps its size
         });
     });
     connect(m_order, &QComboBox::currentIndexChanged, this, [this](int i) {
