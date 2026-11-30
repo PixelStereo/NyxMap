@@ -155,7 +155,7 @@ foreach(private GuiPrivate ShaderToolsPrivate)
   endif()
 endforeach()
 target_sources(nyxmap_engine PRIVATE src/engine/RhiDevice.cpp src/engine/RhiVideoTexture.cpp src/engine/RhiTarget.cpp
-  src/engine/RhiResources.cpp src/engine/IsfRhi.cpp src/engine/RhiRenderer.cpp src/engine/RhiScene.cpp)
+  src/engine/RhiResources.cpp src/engine/IsfRhi.cpp src/engine/IsfThumbnailer.cpp src/engine/RhiRenderer.cpp src/engine/RhiScene.cpp)
 # The engine's own shaders, baked at build time for every backend (SPIR-V, MSL, HLSL)
 # Direct3D compiles HLSL at run time unless the bytecode is in the shader: the big lit 3D shaders took seconds each on the
 # CI runners (and every test makes its own device). With fxc at hand (the Windows SDK), they are compiled here, so

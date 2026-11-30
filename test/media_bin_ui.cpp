@@ -2,6 +2,8 @@
 // under the list naming the selected media, Load refused for a missing file.
 #include "Engine.h"
 #include "MediaBin.h"
+#include "RhiDevice.h"
+#include <QStandardPaths>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
@@ -22,6 +24,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setApplicationName("NyxMapMediaBinUITest");
+    QStandardPaths::setTestModeEnabled(true); // the ISF pictures' cache: not the user's
     int failures = 0;
     auto check = [&](bool ok, const char *reason) {
         if (!ok) { ++failures; std::printf("FAIL media_bin_ui: %s\n", reason); }
@@ -47,7 +50,15 @@ int main(int argc, char **argv)
         Engine engine;
         const int layer = engine.addLayer("Beach");
         check(engine.setLayerFile(layer, used), "a layer plays a picture");
-        engine.addBinItems({spare, moved});
+        // An ISF generator: red over its top half, blue under it (its picture is not upside down)
+        const QString shader = dir.filePath("Moitie.fs");
+        {
+            QFile f(shader);
+            f.open(QIODevice::WriteOnly);
+            f.write("/*{\"ISFVSN\":\"2\",\"CATEGORIES\":[\"Test\"],\"INPUTS\":[]}*/\n"
+                    "void main() { gl_FragColor = isf_FragNormCoord.y > 0.5 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); }\n");
+        }
+        engine.addBinItems({spare, moved, shader});
         QFile::remove(moved); // the bin keeps it: missing
 
         MediaBin bin(&engine);
@@ -98,10 +109,38 @@ int main(int argc, char **argv)
         app.processEvents();
         check(name->text().contains("logo_client_v3.png") && !load->isEnabled(), "a missing file is not loaded (it is relinked)");
 
+        // The ISF generator's picture: drawn on a thread of its own (where there is a GPU), else its initial
+        if (const auto gpu = rhidevice::create()) {
+            QElapsedTimer drawn;
+            drawn.start();
+            while (drawn.elapsed() < 60000 && (!itemOf(shader) || itemOf(shader)->icon(0).isNull())) {
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+                app.processEvents();
+                QThread::msleep(5);
+            }
+            QTreeWidgetItem *isf = itemOf(shader);
+            check(isf && !isf->icon(0).isNull(), "an ISF generator's row gets its picture");
+            if (isf && !isf->icon(0).isNull()) {
+                const QImage pic = isf->icon(0).pixmap(QSize(96, 54)).toImage();
+                const QColor top = pic.pixelColor(pic.width() / 2, pic.height() / 6);
+                const QColor bottom = pic.pixelColor(pic.width() / 2, pic.height() * 5 / 6);
+                check(top.red() > 200 && top.blue() < 60 && bottom.blue() > 200 && bottom.red() < 60,
+                      "the ISF picture is the shader at its default values, the right way up");
+            }
+        } else {
+            std::printf("SKIP media_bin_ui: no GPU, the ISF picture is not checked\n");
+        }
+
         tree->setCurrentItem(beach);
         app.processEvents();
-        if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty())
+        if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) {
             bin.grab().save(QString::fromLocal8Bit(shots) + "/media-bin.png");
+            if (QTreeWidgetItem *isf = itemOf(shader)) { // the ISF group, with its picture
+                tree->scrollToItem(isf, QAbstractItemView::PositionAtCenter);
+                app.processEvents();
+                bin.grab().save(QString::fromLocal8Bit(shots) + "/media-bin-isf.png");
+            }
+        }
     }
     if (!failures) std::printf("OK media_bin_ui\n");
     return failures ? 1 : 0;
