@@ -3742,9 +3742,16 @@ void MainWindow::playStartupSequence()
 void MainWindow::openStartupProject()
 {
     const QString path = SettingsPanel::startupProject();
-    if (path.isEmpty()) return;
+    // No startup project, or it is missing: an empty project, which starts with its default devices (newProject)
+    if (path.isEmpty()) {
+        m_engine->newProject();
+        afterProjectLoaded({});
+        return;
+    }
     if (!QFileInfo::exists(path)) {
         statusBar()->showMessage(QStringLiteral("Startup project not found: %1 — empty project").arg(path), 15000);
+        m_engine->newProject();
+        afterProjectLoaded({});
         return;
     }
     QJsonObject ui;
