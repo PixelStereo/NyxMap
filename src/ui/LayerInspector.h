@@ -170,6 +170,7 @@ private:
     // hold it are hidden, the boxes and tabs left without any as well. Only what the search hid is shown again
     QLineEdit *m_search = nullptr;
     QWidget *m_searchBox = nullptr;
+    QString m_searched; // the text the rows were last filtered with
     void applySearch();
 public:
     QWidget *pinnedHeader() const { return m_pinned; } // laid out by the window above the inspector's scroll area

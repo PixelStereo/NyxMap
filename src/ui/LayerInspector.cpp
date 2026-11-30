@@ -553,10 +553,12 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
     m_pinnedLayout->addWidget(m_searchBox);
     connect(m_search, &QLineEdit::textChanged, this, &LayerInspector::applySearch);
     auto *find = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), this, nullptr, nullptr, Qt::WindowShortcut);
-    connect(find, &QShortcut::activated, this, [this] {
+    auto focusSearch = [this] {
         m_search->setFocus(Qt::ShortcutFocusReason);
         m_search->selectAll();
-    });
+    };
+    connect(find, &QShortcut::activated, this, focusSearch);
+    connect(find, &QShortcut::activatedAmbiguously, this, focusSearch); // the Viewports tab's inspector shown as well: one each press
     auto *clear = new QShortcut(QKeySequence(Qt::Key_Escape), m_search, nullptr, nullptr, Qt::WidgetShortcut);
     connect(clear, &QShortcut::activated, m_search, &QLineEdit::clear);
     // A number animated or no longer: the tabs again (the ∿ by its name); an edit of an animation: its card follows
@@ -1252,6 +1254,11 @@ void LayerInspector::applySearch()
     if (!m_content || !m_search) return;
     const QString f = m_search->text().trimmed();
     const char *const kHidden = "searchHidden";
+    const struct Remember {
+        QString &into;
+        const QString &now;
+        ~Remember() { into = now; }
+    } remember{m_searched, f};
     // The rows of every form: hidden when their name does not hold the text (or the title of the box they are in)
     for (QFormLayout *form : m_content->findChildren<QFormLayout *>()) {
         QString boxTitle;
@@ -1317,7 +1324,7 @@ void LayerInspector::applySearch()
                     m_subTab = keep;
                     break;
                 }
-        if (f.isEmpty()) // the search cleared: the tab the user had
+        if (f.isEmpty() && !m_searched.isEmpty()) // the search just cleared: the tab the user had
             for (int t = 0; t < m_tabs->count(); ++t)
                 if (m_tabs->isTabVisible(t) && m_tabs->tabText(t).section(' ', 0, 0) == m_subTab) {
                     m_tabs->setCurrentIndex(t);

@@ -8,7 +8,9 @@
 #include "PreviewWorkspace.h"
 #include "Widgets.h"
 #include <QApplication>
+#include <QFile>
 #include <QFormLayout>
+#include <QTemporaryDir>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -146,6 +148,47 @@ int main(int argc, char **argv)
         if (!shots.isEmpty()) inspector.grab().save(QString::fromLocal8Bit(shots) + "/inspector-header.png");
     }
 
+    // --- An ISF generator, as in the mockup: its parameters' rows are searched
+    {
+        QTemporaryDir dir;
+        const QString shader = dir.filePath("Two Inputs.fs");
+        QFile f(shader);
+        f.open(QIODevice::WriteOnly);
+        f.write("/*{\"ISFVSN\":\"2\",\"CATEGORIES\":[\"Test\"],\"INPUTS\":["
+                "{\"NAME\":\"brightness\",\"TYPE\":\"float\",\"DEFAULT\":0.5},"
+                "{\"NAME\":\"hue\",\"TYPE\":\"float\",\"DEFAULT\":0.2}]}*/\n"
+                "void main() { gl_FragColor = vec4(brightness, hue, 0.0, 1.0); }\n");
+        f.close();
+        const int gen = engine.addLayer("Pattern");
+        QString error;
+        check(engine.setLayerIsf(gen, shader, &error), "an ISF generator is loaded");
+        QUndoStack undo;
+        LayerInspector inspector(&engine, &undo);
+        inspector.resize(380, 1200);
+        inspector.setLayer(gen);
+        inspector.show();
+        pump();
+        auto *subtitle = inspector.findChild<QLabel *>("layerHeadSubtitle");
+        check(subtitle && subtitle->text().startsWith(QStringLiteral("ISF generator · ")), "an ISF generator's header says so");
+        auto shown = [&](const QString &name) {
+            for (const Row &r : namedRows(&inspector))
+                if (r.name.compare(name, Qt::CaseInsensitive) == 0 || r.name.startsWith(name, Qt::CaseInsensitive))
+                    if (r.form->isRowVisible(r.row)) return true;
+            return false;
+        };
+        check(shown("brightness") && shown("hue"), "the shader's two inputs have their rows");
+        auto *search = inspector.findChild<QLineEdit *>("inspectorSearch");
+        search->setText("hue");
+        pump();
+        inspector.refreshDynamic(); // what the window calls all along (the playhead, the values)
+        pump();
+        check(shown("hue") && !shown("brightness"), "searching a shader's input shows its row only");
+        if (!shots.isEmpty()) inspector.grab().save(QString::fromLocal8Bit(shots) + "/inspector-search-isf.png");
+        search->clear();
+        pump();
+        check(shown("brightness"), "cleared, the other input is back");
+    }
+
     // --- A viewport: its Warp and Soft Edge say what they hold on their title row
     {
         const int vp = engine.addViewport("Projector 1", QSize(1280, 720));
@@ -162,6 +205,15 @@ int main(int argc, char **argv)
         check(summaries.contains("none"), "the Soft Edge box says it has no ramp");
         auto *subtitle = inspector.findChild<QLabel *>("layerHeadSubtitle");
         check(subtitle && subtitle->text() == QStringLiteral("Viewport · 1280 × 720"), "a viewport's header says so, with its size");
+        for (auto *tabs : inspector.findChildren<QTabWidget *>("layerCategoryTabs"))
+            for (int t = 0; t < tabs->count(); ++t)
+                if (tabs->tabText(t) == "Spatial") tabs->setCurrentIndex(t);
+        pump();
+        bool placed = false;
+        for (QLabel *l : inspector.findChildren<QLabel *>("foldSummary"))
+            placed |= l->isVisible() && l->width() > 20 && l->geometry().right() < l->parentWidget()->width() - 20;
+        check(placed, "a summary shows on its box's title row, left of the chevron");
+        if (!shots.isEmpty()) inspector.grab().save(QString::fromLocal8Bit(shots) + "/inspector-viewport.png");
     }
 
     // --- The preview's toolbar
