@@ -628,6 +628,8 @@ public:
     // What an event track can also set at each flag: switches, choices, and the numbers a curve does not drive
     // (Seek To, In / Out, a clock's elapsed time…)
     std::vector<AnimParam> settableParams(quint64 layer) const;
+    // What an event track of a holder can drive (TimelineHost): its actions, then what it can set at each flag
+    std::vector<ParamInfo> eventParams(quint64 layer) const override;
     static bool isEventTarget(const ParamInfo &p); // an action, or a value a flag of an event track sets
     // Sets a value as an event does (a timeline's flag, an interaction's Action): fires an action, a switch from 0 / 1,
     // a choice from its index, a number; a locked layer is left alone; release: a fade running on it lets go (lock held)
