@@ -804,6 +804,7 @@ void SnapshotPanel::showInspector(int i)
     fillComposition(m.composition);
     fillInteractions(m.interactions);
     fillFixtures(m.fixtures);
+    fillTimelines(m.timelines);
     for (int row = 0; row < m.layers.size(); ++row) {
         const QJsonObject o = m.layers[row].toObject();
         auto *it = new QTreeWidgetItem(
@@ -1849,6 +1850,35 @@ void SnapshotPanel::fillInteractions(const QJsonArray &interactions)
 
 // The fixtures in the snapshot (pixel mapping): each one (by its name now), included or not, on / off, solo and its
 // intensity — which fades in its time as a layer's number
+// The timelines the snapshot holds: each one's name and its transport at the capture (the recall plays it again,
+// pauses it where it was, or stops it)
+void SnapshotPanel::fillTimelines(const QJsonArray &timelines)
+{
+    if (timelines.isEmpty()) return;
+    auto *top = new QTreeWidgetItem(m_layers, {QStringLiteral("Timelines"), QStringLiteral("%1").arg(timelines.size())});
+    top->setData(0, KeyRole, QStringLiteral("timelines"));
+    QFont bold = top->font(0);
+    bold.setBold(true);
+    top->setFont(0, bold);
+    top->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    for (const QJsonValue &v : timelines) {
+        const QJsonObject o = v.toObject();
+        const QString state = o.value("state").toString();
+        const double clock = o.value("clock").toDouble();
+        const QString shown = state == QLatin1String("playing")  ? QStringLiteral("▶ Playing")
+                              : state == QLatin1String("paused") ? QStringLiteral("❚❚ %1 s").arg(clock, 0, 'f', 1)
+                                                                 : QStringLiteral("■ Stopped");
+        auto *it = new QTreeWidgetItem(top, {o.value("name").toString(), shown});
+        it->setData(0, KeyRole, QStringLiteral("T") + o.value("id").toString());
+        it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        it->setToolTip(0, QStringLiteral("%1 track(s) · recalled with its settings; %2")
+                              .arg(o.value("tracks").toArray().size())
+                              .arg(state == QLatin1String("playing")  ? QStringLiteral("it plays")
+                                   : state == QLatin1String("paused") ? QStringLiteral("paused where it was")
+                                                                      : QStringLiteral("stopped")));
+    }
+}
+
 void SnapshotPanel::fillFixtures(const QJsonArray &fixtures)
 {
     if (fixtures.isEmpty()) return;

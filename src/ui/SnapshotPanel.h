@@ -89,6 +89,7 @@ private:
     void fillInteractions(const QJsonArray &interactions); // their part: each one, its values
     void setInteractionIncluded(int i, quint64 id, bool included);
     void fillFixtures(const QJsonArray &fixtures); // their part: each one, on / off, solo, intensity
+    void fillTimelines(const QJsonArray &timelines); // their part: each one, and whether it plays, is paused or stopped
     void setFixtureIncluded(int i, quint64 id, bool included);
     void refreshRows(); // value and time texts of the tree, after an edit (no rebuild)
     QJsonValue liveValue(const MemField &f) const; // the value it stores, as it is now (undefined: not a live value)
