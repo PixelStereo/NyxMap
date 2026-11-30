@@ -46,6 +46,10 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QPainter>
+#include <QMouseEvent>
+#include <QPainterPath>
+#include <QRegularExpression>
+#include <QFrame>
 #include <QStyledItemDelegate>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -55,7 +59,7 @@ namespace {
 enum Role { PathRole = Qt::UserRole + 1, MissingRole, UsedRole, IsfRole, CategoryRole, UsersRole, GroupOrderRole };
 
 // The picture sizes of the list (the footer slider): the thumbnails are read at 96×54, the largest step
-const QSize kThumbSizes[3] = {QSize(44, 26), QSize(72, 42), QSize(96, 54)};
+const QSize kThumbSizes[3] = {QSize(44, 26), QSize(58, 34), QSize(96, 54)};
 
 // The colour of each kind, the same as its media button and its layer row
 QColor kindColour(const QTreeWidgetItem *item)
@@ -72,21 +76,322 @@ QColor kindColour(const QTreeWidgetItem *item)
     return QColor("#a3afc6");
 }
 
-// The first column of a file: a thin bar in its kind's colour on the left, so the kinds read at a glance
-class KindStripe : public QStyledItemDelegate
+QColor mixColour(const QColor &a, const QColor &b, double t)
+{
+    return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t), float(a.greenF() + (b.greenF() - a.greenF()) * t),
+                            float(a.blueF() + (b.blueF() - a.blueF()) * t));
+}
+
+// A group's name without its count ("Videos (6)" -> "Videos", 6); -1 when it has none
+QString groupName(const QString &text, int *count)
+{
+    static const QRegularExpression counted(QStringLiteral("^(.*?)\\s*\\((\\d+)\\)$"));
+    const QRegularExpressionMatch m = counted.match(text);
+    *count = m.hasMatch() ? m.captured(2).toInt() : -1;
+    return m.hasMatch() ? m.captured(1) : text;
+}
+
+int leafCount(const QTreeWidgetItem *it)
+{
+    int n = it->childCount() == 0 && !it->data(0, PathRole).toString().isEmpty() ? 1 : 0;
+    for (int c = 0; c < it->childCount(); ++c) n += leafCount(it->child(c));
+    return n;
+}
+
+bool replaceable(const QTreeWidgetItem *it);
+
+// The rows of the Media Bin, drawn as in the mockup. A file is a card: a bar in its kind's colour, its picture (or a
+// stand-in: sound levels, LIVE, a missing file's warning), its name over its details, and a badge with the layers that
+// use it (Relink for a missing file). A group is a header in its kind's colour with its count on the right. Only the
+// drawing changes: the items keep their texts and roles (the columns still sort and the Columns menu still chooses
+// what a card tells)
+class BinCard : public QStyledItemDelegate
 {
 public:
-    explicit KindStripe(QTreeWidget *tree) : QStyledItemDelegate(tree), m_tree(tree) {}
+    explicit BinCard(QTreeWidget *tree) : QStyledItemDelegate(tree), m_tree(tree) {}
+    std::function<void(QTreeWidgetItem *)> onRelink; // the Relink badge of a missing file
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const QTreeWidgetItem *item = m_tree->itemFromIndex(index);
+        if (!item || index.column() != 0) return QStyledItemDelegate::sizeHint(option, index);
+        const QFontMetrics fm(option.font);
+        if (isFile(item)) return QSize(200, std::max(m_tree->iconSize().height(), fm.height() * 2 + 2) + 12);
+        return QSize(200, depth(item) == 0 ? fm.height() + 14 : fm.height() + 10);
+    }
+
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        QStyledItemDelegate::paint(painter, option, index);
         const QTreeWidgetItem *item = m_tree->itemFromIndex(index);
-        if (!item || item->childCount() || item->data(0, PathRole).toString().isEmpty()) return;
+        if (!item || index.column() != 0) return QStyledItemDelegate::paint(painter, option, index);
         painter->save();
-        painter->fillRect(QRect(option.rect.left(), option.rect.top() + 3, 3, option.rect.height() - 6), kindColour(item));
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (isFile(item)) paintCard(painter, option, item);
+        else paintGroup(painter, option, item);
         painter->restore();
     }
+
+    bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override
+    {
+        if (event->type() == QEvent::MouseButtonRelease && onRelink) {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            QTreeWidgetItem *item = m_tree->itemFromIndex(index);
+            if (mouse->button() == Qt::LeftButton && item && isFile(item) && relinkable(item) &&
+                badgeRect(option, item).contains(mouse->position().toPoint())) {
+                onRelink(item);
+                return true;
+            }
+        }
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+    }
+
 private:
+    static bool isFile(const QTreeWidgetItem *it) { return !it->data(0, PathRole).toString().isEmpty(); }
+    static int depth(const QTreeWidgetItem *it)
+    {
+        int d = 0;
+        for (const QTreeWidgetItem *up = it->parent(); up; up = up->parent()) ++d;
+        return d;
+    }
+    static bool relinkable(const QTreeWidgetItem *it) { return it->data(0, MissingRole).toBool() && replaceable(it); }
+    static QRect cardRect(const QStyleOptionViewItem &option) { return option.rect.adjusted(2, 2, -4, -2); }
+    static QFont smallFont(const QFont &base)
+    {
+        QFont f = base;
+        f.setPointSizeF(std::max(8.0, base.pointSizeF() - 1.5));
+        return f;
+    }
+
+    // The badge on the right: Relink (a missing file), "● 2 layers", "unused" or "not found"
+    QString badgeText(const QTreeWidgetItem *it) const
+    {
+        if (it->data(0, MissingRole).toBool()) return replaceable(it) ? QStringLiteral("Relink") : QStringLiteral("not found");
+        if (m_tree->isColumnHidden(2)) return {};
+        const int users = it->data(0, UsersRole).toInt();
+        return users ? QStringLiteral("● %1 layer%2").arg(users).arg(users > 1 ? QStringLiteral("s") : QString()) : QStringLiteral("unused");
+    }
+    QRect badgeRect(const QStyleOptionViewItem &option, const QTreeWidgetItem *it) const
+    {
+        const QString text = badgeText(it);
+        if (text.isEmpty()) return {};
+        const QFont f = smallFont(option.font);
+        const QFontMetrics fm(f);
+        const QRect card = cardRect(option);
+        const int w = fm.horizontalAdvance(text) + 14, h = fm.height() + 4;
+        return QRect(card.right() - 8 - w, card.center().y() - h / 2 + 1, w, h);
+    }
+
+    // What the second line tells: the Info column, and a colour space worth saying (as the Columns menu chooses)
+    QString details(const QTreeWidgetItem *it) const
+    {
+        QStringList parts;
+        if (!m_tree->isColumnHidden(1) && !it->text(1).isEmpty()) parts << it->text(1);
+        const QString space = it->text(3);
+        if (!m_tree->isColumnHidden(3) && !space.isEmpty() && space != QLatin1String("…") && !space.startsWith(QLatin1String("Unknown")) &&
+            !space.startsWith(QLatin1String("Unspecified")) && !space.startsWith(QLatin1String("Not applicable")))
+            parts << space;
+        if (parts.isEmpty() && it->parent()) { // a generator, a shader, an input: what it is
+            int n = 0;
+            QString kind = groupName(it->parent()->text(0), &n);
+            if (it->data(0, IsfRole).toBool() && it->parent()->parent() && it->parent()->parent()->parent() &&
+                it->parent()->parent()->parent()->text(0) == QLatin1String("ISF"))
+                kind = QStringLiteral("ISF · ") + kind;
+            parts << kind;
+        }
+        return parts.join(QStringLiteral(" · "));
+    }
+
+    void paintCard(QPainter *p, const QStyleOptionViewItem &option, const QTreeWidgetItem *it) const
+    {
+        const bool missing = it->data(0, MissingRole).toBool();
+        const bool used = it->data(0, UsersRole).toInt() > 0;
+        const bool selected = option.state & QStyle::State_Selected, hover = option.state & QStyle::State_MouseOver;
+        const QColor kind = missing ? QColor(255, 110, 95) : kindColour(it);
+        const QColor base(31, 31, 36);
+        const QRect card = cardRect(option);
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(card), 8, 8);
+        QColor fill = missing ? QColor(43, 31, 34) : used ? QColor(42, 42, 49) : base;
+        if (hover && !selected) fill = fill.lighter(112);
+        if (selected) fill = mixColour(QColor(42, 42, 49), kind, 0.22);
+        p->fillPath(shape, fill);
+        if (selected) p->strokePath(shape, QPen(mixColour(kind, base, 0.25), 1));
+        p->save(); // the bar of its kind, along the left edge
+        p->setClipPath(shape);
+        p->fillRect(QRect(card.left(), card.top(), 3, card.height()), kind);
+        p->restore();
+
+        const QSize thumbSize = m_tree->iconSize();
+        const QRect thumb(card.left() + 9, card.center().y() - thumbSize.height() / 2 + 1, thumbSize.width(), thumbSize.height());
+        paintThumb(p, thumb, it, kind);
+
+        const QRect badge = badgeRect(option, it);
+        const QString badgeLabel = badgeText(it);
+        const QFont small = smallFont(option.font);
+        if (!badgeLabel.isEmpty()) {
+            p->setFont(small);
+            if (missing && replaceable(it)) {
+                p->setBrush(QColor(255, 110, 95));
+                p->setPen(Qt::NoPen);
+                p->drawRoundedRect(badge, 6, 6);
+                QFont bold = small;
+                bold.setBold(true);
+                p->setFont(bold);
+                p->setPen(QColor(22, 22, 27));
+            } else if (used && !missing) {
+                p->setBrush(QColor(kind.red(), kind.green(), kind.blue(), 0x38));
+                p->setPen(Qt::NoPen);
+                p->drawRoundedRect(badge, badge.height() / 2.0, badge.height() / 2.0);
+                QFont bold = small;
+                bold.setBold(true);
+                p->setFont(bold);
+                p->setPen(mixColour(kind, Qt::white, 0.45));
+            } else {
+                p->setPen(missing ? QColor(201, 138, 131) : QColor(111, 111, 121));
+            }
+            p->drawText(badge, Qt::AlignCenter, badgeLabel);
+        }
+
+        const int textLeft = thumb.right() + 9;
+        const int textRight = (badge.isValid() ? badge.left() : card.right()) - 8;
+        const int width = std::max(0, textRight - textLeft);
+        QFont name = option.font;
+        name.setBold(used || missing);
+        const QFontMetrics nameMetrics(name), smallMetrics(small);
+        const int top = card.center().y() - (nameMetrics.height() + smallMetrics.height()) / 2 + 1;
+        p->setFont(name);
+        p->setPen(missing ? QColor(255, 142, 128) : used || selected ? QColor(225, 225, 228) : QColor(164, 164, 173));
+        p->drawText(QRect(textLeft, top, width, nameMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    nameMetrics.elidedText(it->text(0), Qt::ElideMiddle, width));
+        p->setFont(small);
+        p->setPen(missing ? QColor(201, 138, 131) : used ? QColor(141, 141, 152) : QColor(111, 111, 121));
+        const QString second = missing ? QStringLiteral("File not found") : details(it);
+        p->drawText(QRect(textLeft, top + nameMetrics.height(), width, smallMetrics.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    smallMetrics.elidedText(second, Qt::ElideRight, width));
+    }
+
+    // Its picture, or what stands for it: a missing file's warning, LIVE for a stream or an input, a sound's levels, the
+    // initial of a generator
+    void paintThumb(QPainter *p, const QRect &r, const QTreeWidgetItem *it, const QColor &kind) const
+    {
+        const QString path = it->data(0, PathRole).toString();
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(r), 5, 5);
+        if (it->data(0, MissingRole).toBool()) {
+            p->setPen(QPen(kind, 1, Qt::DashLine));
+            p->setBrush(Qt::NoBrush);
+            p->drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+            QFont f = p->font();
+            f.setPixelSize(std::max(10, r.height() / 2));
+            p->setFont(f);
+            p->drawText(r, Qt::AlignCenter, QStringLiteral("⚠"));
+            return;
+        }
+        p->save();
+        p->setClipPath(shape);
+        const QIcon icon = it->icon(0);
+        const bool live = Engine::isStreamUrl(path) || !liveInputUriOfPath(path).isEmpty() || isAudioInputUri(path);
+        QTreeWidgetItem *root = const_cast<QTreeWidgetItem *>(it);
+        while (root->parent()) root = root->parent();
+        const bool audio = root->text(0) == QLatin1String("Audio");
+        if (!icon.isNull()) {
+            const qreal dpr = p->device() ? p->device()->devicePixelRatioF() : 1.0;
+            const QPixmap pm = icon.pixmap(QSize(96, 54));
+            const QSize fitted = pm.size().scaled(r.size() * dpr, Qt::KeepAspectRatioByExpanding);
+            const QPixmap scaled = pm.scaled(fitted, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            const QRect source((scaled.width() - int(r.width() * dpr)) / 2, (scaled.height() - int(r.height() * dpr)) / 2,
+                               int(r.width() * dpr), int(r.height() * dpr));
+            p->drawPixmap(r, scaled, source);
+            static const QRegularExpression clock(QStringLiteral("\\b(\\d+:\\d\\d(?::\\d\\d)?)\\b"));
+            const QRegularExpressionMatch m = clock.match(it->text(1));
+            if (m.hasMatch() && r.height() >= 30) { // its duration over the picture
+                QFont f = p->font();
+                f.setPixelSize(9);
+                p->setFont(f);
+                const QString d = m.captured(1);
+                const int w = QFontMetrics(f).horizontalAdvance(d) + 6;
+                const QRect tag(r.right() - w - 2, r.bottom() - 13, w, 12);
+                p->setPen(Qt::NoPen);
+                p->setBrush(QColor(0, 0, 0, 180));
+                p->drawRoundedRect(tag, 3, 3);
+                p->setPen(QColor(225, 225, 228));
+                p->drawText(tag, Qt::AlignCenter, d);
+            }
+        } else if (live) {
+            p->fillRect(r, QColor(23, 23, 28));
+            QFont f = p->font();
+            f.setBold(true);
+            f.setPixelSize(std::max(8, r.height() / 3));
+            p->setFont(f);
+            p->setPen(QColor(111, 185, 196));
+            p->drawText(r, Qt::AlignCenter, QStringLiteral("LIVE"));
+        } else if (audio) {
+            p->fillRect(r, mixColour(QColor(23, 23, 28), kind, 0.16));
+            const int bars = 5, gap = 2, pad = std::max(3, r.height() / 7);
+            const qreal w = (r.width() - 2.0 * pad - gap * (bars - 1)) / bars;
+            const uint seed = qHash(path);
+            for (int b = 0; b < bars; ++b) {
+                const qreal level = 0.3 + 0.7 * (((seed >> (b * 5)) & 31) / 31.0);
+                const qreal h = (r.height() - 2.0 * pad) * level;
+                p->fillRect(QRectF(r.left() + pad + b * (w + gap), r.bottom() - pad - h + 1, w, h), kind);
+            }
+        } else {
+            QLinearGradient g(r.topLeft(), r.bottomRight());
+            g.setColorAt(0, mixColour(QColor(23, 23, 28), kind, 0.35));
+            g.setColorAt(1, mixColour(QColor(23, 23, 28), kind, 0.12));
+            p->fillRect(r, g);
+            QFont f = p->font();
+            f.setBold(true);
+            f.setPixelSize(std::max(9, r.height() / 2));
+            p->setFont(f);
+            p->setPen(mixColour(kind, Qt::white, 0.2));
+            p->drawText(r, Qt::AlignCenter, it->text(0).left(1).toUpper());
+        }
+        p->restore();
+    }
+
+    // A group: Video, Audio, 3D in capitals with their bar; their groups in their colour; the ISF categories quieter.
+    // The count on the right
+    void paintGroup(QPainter *p, const QStyleOptionViewItem &option, const QTreeWidgetItem *it) const
+    {
+        const int level = depth(it);
+        const QColor kind = kindColour(it);
+        int count = -1;
+        const QString name = groupName(it->text(0), &count);
+        if (count < 0) count = leafCount(it);
+        const QRect r = option.rect.adjusted(2, 0, -6, 0);
+        QFont f = option.font;
+        int x = r.left() + 2;
+        if (level == 0) {
+            p->fillRect(QRect(x, r.center().y() - 7, 3, 14), kind);
+            x += 9;
+            f.setBold(true);
+            f.setCapitalization(QFont::AllUppercase);
+            f.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+            p->setPen(QPen(QColor(44, 44, 51), 1));
+            p->drawLine(r.left(), r.bottom(), r.right(), r.bottom());
+            p->setPen(kind);
+        } else if (level == 1) {
+            f = smallFont(f);
+            f.setBold(true);
+            f.setCapitalization(QFont::AllUppercase);
+            f.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
+            p->setPen(mixColour(kind, QColor(31, 31, 36), 0.12));
+        } else {
+            f.setItalic(true);
+            p->setPen(QColor(200, 200, 205));
+        }
+        p->setFont(f);
+        const QFont countFont = smallFont(option.font);
+        const QString countText = QStringLiteral("%1 item%2").arg(count).arg(count == 1 ? QString() : QStringLiteral("s"));
+        const int countWidth = QFontMetrics(countFont).horizontalAdvance(countText);
+        p->drawText(QRect(x, r.top(), std::max(0, r.right() - countWidth - 8 - x), r.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                    QFontMetrics(f).elidedText(name, Qt::ElideRight, std::max(0, r.right() - countWidth - 8 - x)));
+        p->setFont(countFont);
+        p->setPen(QColor(141, 141, 152));
+        p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, countText);
+    }
+
     QTreeWidget *m_tree;
 };
 
@@ -224,6 +529,9 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
     importMenu->addAction(QStringLiteral("Image Sequence (Folder)…"), this, &MediaBin::importSequenceDialog);
     importMenu->addAction(QStringLiteral("Add Stream URL…"), this, &MediaBin::addStreamDialog);
     import->setMenu(importMenu);
+    import->setStyleSheet(QStringLiteral("QPushButton { background:#a598cf; color:#16161b; border:none; border-radius:6px; padding:4px 12px; "
+                                         "font-weight:600; } QPushButton:hover { background:#b6abdb; } "
+                                         "QPushButton::menu-indicator { width:0; }"));
     head->addWidget(import);
     v->addLayout(head);
     // The media to show, as coloured buttons (the colour of each kind is the same in the layer list). Video, 3D and Audio
@@ -250,10 +558,18 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
             pill->setCursor(Qt::PointingHandCursor);
             pill->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             const QString c = QLatin1String(pills[i].colour);
-            pill->setStyleSheet(QStringLiteral("QToolButton { background:#35353b; color:%1; border:1px solid #4a4a52; border-bottom:3px solid %1; "
-                                               "border-radius:8px; padding:5px 10px; font-weight:600; }"
-                                               "QToolButton:hover { background:#404048; }"
-                                               "QToolButton:checked { background:%1; color:#16161b; }").arg(c));
+            // As in the mockup: All filled when everything is shown; a kind shown is dark with its colour, one put aside
+            // is dimmed
+            pill->setStyleSheet(i == 0 ? QStringLiteral("QToolButton { background:#2a2a31; color:%1; border:1px solid #4a4a52; "
+                                                        "border-bottom:3px solid #4a4a52; border-radius:8px; padding:5px 10px; font-weight:600; }"
+                                                        "QToolButton:hover { background:#404048; }"
+                                                        "QToolButton:checked { background:%1; color:#16161b; border:1px solid %1; "
+                                                        "border-bottom:3px solid %1; }").arg(c)
+                                       : QStringLiteral("QToolButton { background:#26262b; color:#6f6f79; border:1px solid #3a3a42; "
+                                                        "border-bottom:3px solid #3a3a42; border-radius:8px; padding:5px 10px; font-weight:600; }"
+                                                        "QToolButton:hover { background:#404048; }"
+                                                        "QToolButton:checked { background:#35353b; color:%1; border:1px solid #4a4a52; "
+                                                        "border-bottom:3px solid %1; }").arg(c));
             group->addButton(pill, i);
             row->addWidget(pill);
             m_typePills[size_t(i)] = pill;
@@ -307,15 +623,27 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
     m_tree->setDragDropMode(QAbstractItemView::DragDrop);
     m_tree->setDefaultDropAction(Qt::CopyAction);
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_tree->setUniformRowHeights(true);
-    m_tree->setItemDelegateForColumn(0, new KindStripe(m_tree));
+    // Rows of their own heights: a file is a card as tall as its picture, a group a header
+    m_tree->setUniformRowHeights(false);
+    auto *cards = new BinCard(m_tree);
+    cards->onRelink = [this](QTreeWidgetItem *it) {
+        m_tree->setCurrentItem(it);
+        relinkSelected();
+    };
+    m_tree->setItemDelegateForColumn(0, cards);
+    m_tree->viewport()->setAttribute(Qt::WA_Hover);
+    m_tree->setFrameShape(QFrame::NoFrame);
+    m_tree->setStyleSheet(QStringLiteral("QTreeView { background:#1f1f24; show-decoration-selected:0; }"
+                                         "QTreeView::item:selected, QTreeView::item:hover { background:transparent; }"
+                                         "QHeaderView::section { background:#1f1f24; color:#8d8d98; border:none; "
+                                         "border-bottom:1px solid #2c2c33; padding:2px 6px; }"));
     m_tree->setIndentation(12); // ISF > Generators > category > shader: keep room for the names
     m_tree->header()->setStretchLastSection(false);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_tree->header()->setSectionResizeMode(1, QHeaderView::Interactive);
     m_tree->header()->setSectionResizeMode(2, QHeaderView::Fixed);
     m_tree->setColumnWidth(1, 120);
-    m_tree->setColumnWidth(2, 56);
+    m_tree->setColumnWidth(2, 72);
     m_tree->header()->setSectionResizeMode(3, QHeaderView::Interactive);
     m_tree->setColumnWidth(3, 170);
     auto *header = m_tree->header();
@@ -344,6 +672,7 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
         if (column == 0) continue;
         connect(action, &QAction::toggled, this, [this, column, key](bool shown) {
             m_tree->setColumnHidden(column, !shown);
+            m_tree->viewport()->update(); // what the cards tell follows the columns shown
             QSettings().setValue(key, shown);
             if (!shown && m_tree->sortColumn() == column) m_tree->sortItems(0, Qt::AscendingOrder);
         });
@@ -454,30 +783,6 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
         group->setFirstColumnSpanned(true);
     }
     v->addWidget(m_tree, 1);
-    // The footer: the size of the pictures, three steps, kept between sessions
-    auto *footer = new QHBoxLayout;
-    footer->setSpacing(6);
-    auto *small = new QLabel(QStringLiteral("<span style='color:#8d8d98'>▪</span>"));
-    small->setTextFormat(Qt::RichText);
-    footer->addWidget(small);
-    m_thumbSize = new QSlider(Qt::Horizontal);
-    m_thumbSize->setObjectName(QStringLiteral("mediaBinThumbSize"));
-    m_thumbSize->setRange(0, 2);
-    m_thumbSize->setPageStep(1);
-    m_thumbSize->setTickPosition(QSlider::TicksBelow);
-    m_thumbSize->setToolTip(QStringLiteral("The size of the pictures in the list"));
-    footer->addWidget(m_thumbSize, 1);
-    auto *large = new QLabel(QStringLiteral("<span style='color:#8d8d98'>■</span>"));
-    large->setTextFormat(Qt::RichText);
-    footer->addWidget(large);
-    v->addLayout(footer);
-    connect(m_thumbSize, &QSlider::valueChanged, this, [this](int step) {
-        QSettings().setValue(QStringLiteral("mediaBin/thumbSize"), step);
-        setThumbSize(step);
-    });
-    m_thumbSize->setValue(qBound(0, preferences.value(QStringLiteral("mediaBin/thumbSize"), 0).toInt(), 2));
-    setThumbSize(m_thumbSize->value());
-
     m_inputs->setToolTip(0, QStringLiteral("Cameras, screens and windows, DeckLink inputs, and the NDI, OMT, Syphon and Spout sources "
                                           "found on this machine and the network"));
     m_audioInputs->setToolTip(0, QStringLiteral("The sound inputs of this machine (microphones, sound card inputs): dragged onto a layer, "
@@ -493,30 +798,77 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
     });
     look->start();
 
-    // The selected media, larger: a picture, a video's first frame (the Preview button shows it under the list)
+    // The card under the list, as in the mockup: the selected media larger (the Preview button shows it), its name with
+    // Load and New Layer, and the size of the pictures in the list (three steps, kept between sessions)
+    auto *card = new QFrame;
+    card->setObjectName(QStringLiteral("mediaBinCard"));
+    card->setStyleSheet(QStringLiteral("#mediaBinCard { background:#17171c; border:1px solid #2c2c33; border-radius:10px; }"));
+    auto *cv = new QVBoxLayout(card);
+    cv->setContentsMargins(8, 8, 8, 8);
+    cv->setSpacing(6);
     m_preview = new QLabel;
     m_preview->setObjectName(QStringLiteral("mediaPreview"));
     m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setMinimumHeight(170);
+    m_preview->setFixedHeight(132);
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_preview->setStyleSheet(QStringLiteral("QLabel { background:#111114; color:#888; border:1px solid #3a3a42; }"));
+    m_preview->setStyleSheet(QStringLiteral("QLabel { background:#111114; color:#8d8d98; border-radius:7px; }"));
     m_preview->setWordWrap(true);
     m_preview->hide();
-    v->addWidget(m_preview);
-    auto *buttons = new QHBoxLayout;
-    m_previewButton = new QPushButton(QStringLiteral("Preview"));
-    m_previewButton->setObjectName(QStringLiteral("mediaPreviewButton"));
-    m_previewButton->setCheckable(true);
-    m_previewButton->setToolTip(QStringLiteral("Show the selected media larger, under the list: an image, or the first frame of a video"));
-    buttons->addWidget(m_previewButton);
+    cv->addWidget(m_preview);
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(6);
+    m_cardName = new QLabel;
+    m_cardName->setObjectName(QStringLiteral("mediaBinCardName"));
+    m_cardName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_cardName->setStyleSheet(QStringLiteral("QLabel { font-weight:600; color:#e1e1e4; background:transparent; }"));
+    actions->addWidget(m_cardName, 1);
     m_load = new QPushButton(QStringLiteral("Load"));
     m_load->setObjectName(QStringLiteral("mediaLoadButton"));
     m_load->setToolTip(QStringLiteral("Load the selected file into the selected layer"));
+    m_load->setStyleSheet(QStringLiteral("QPushButton { background:#a598cf; color:#16161b; border:none; border-radius:6px; padding:4px 12px; "
+                                         "font-weight:700; } QPushButton:hover { background:#b6abdb; } "
+                                         "QPushButton:disabled { background:#33333a; color:#6f6f79; }"));
     m_newLayer = new QPushButton(QStringLiteral("New Layer"));
     m_newLayer->setObjectName(QStringLiteral("mediaNewLayerButton"));
     m_newLayer->setToolTip(QStringLiteral("Load the selected file into a new layer above the selected one"));
-    buttons->addWidget(m_load);
-    buttons->addWidget(m_newLayer);
+    m_newLayer->setStyleSheet(QStringLiteral("QPushButton { background:#2a2a31; color:#e1e1e4; border:1px solid #3d3d46; border-radius:6px; "
+                                             "padding:4px 10px; } QPushButton:hover { background:#34343c; } "
+                                             "QPushButton:disabled { color:#6f6f79; }"));
+    actions->addWidget(m_load);
+    actions->addWidget(m_newLayer);
+    cv->addLayout(actions);
+    auto *sizes = new QHBoxLayout;
+    sizes->setSpacing(8);
+    auto *sizeLabel = new QLabel(QStringLiteral("Thumbnails"));
+    sizeLabel->setStyleSheet(QStringLiteral("QLabel { color:#8d8d98; background:transparent; }"));
+    sizes->addWidget(sizeLabel);
+    m_thumbSize = new QSlider(Qt::Horizontal);
+    m_thumbSize->setObjectName(QStringLiteral("mediaBinThumbSize"));
+    m_thumbSize->setRange(0, 2);
+    m_thumbSize->setPageStep(1);
+    m_thumbSize->setToolTip(QStringLiteral("The size of the pictures in the list"));
+    sizes->addWidget(m_thumbSize, 1);
+    m_thumbLabel = new QLabel;
+    m_thumbLabel->setMinimumWidth(QFontMetrics(m_thumbLabel->font()).horizontalAdvance(QStringLiteral("Medium")));
+    m_thumbLabel->setStyleSheet(QStringLiteral("QLabel { color:#8d8d98; background:transparent; }"));
+    sizes->addWidget(m_thumbLabel);
+    cv->addLayout(sizes);
+    v->addWidget(card);
+    connect(m_thumbSize, &QSlider::valueChanged, this, [this](int step) {
+        QSettings().setValue(QStringLiteral("mediaBin/thumbSize"), step);
+        setThumbSize(step);
+    });
+    m_thumbSize->setValue(qBound(0, preferences.value(QStringLiteral("mediaBin/thumbSize"), 1).toInt(), 2));
+    setThumbSize(m_thumbSize->value());
+
+    // Under the card: the rest of what is done to a file
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(4);
+    m_previewButton = new QPushButton(QStringLiteral("Preview"));
+    m_previewButton->setObjectName(QStringLiteral("mediaPreviewButton"));
+    m_previewButton->setCheckable(true);
+    m_previewButton->setToolTip(QStringLiteral("Show the selected media larger, in the card: an image, or the first frame of a video"));
+    buttons->addWidget(m_previewButton);
     m_relink = new QPushButton(QStringLiteral("Replace…"));
     m_relink->setToolTip(QStringLiteral("Replace this file (media or ISF generator) with another everywhere it is used "
                                         "(moved file, new version)"));
@@ -1162,8 +1514,7 @@ void MediaBin::refreshPreview()
         return;
     }
     if (const auto it = m_previews.constFind(path); it != m_previews.constEnd()) {
-        m_preview->setText(QString());
-        m_preview->setPixmap(it->scaled(m_preview->size() - QSize(4, 4), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        showPreview(*it, path);
         return;
     }
     const bool image = Engine::isImageFile(path), video = !image && !Engine::isAudioFile(path) && !QFileInfo(path).isDir() && Engine::isVideoFile(path);
@@ -1189,9 +1540,7 @@ void MediaBin::refreshPreview()
                     if (picture.isNull()) {
                         self->m_preview->setText(QStringLiteral("No preview"));
                     } else {
-                        self->m_preview->setText(QString());
-                        self->m_preview->setPixmap(self->m_previews.value(path).scaled(self->m_preview->size() - QSize(4, 4), Qt::KeepAspectRatio,
-                                                                                          Qt::SmoothTransformation));
+                        self->showPreview(self->m_previews.value(path), path);
                     }
                 }
             },
@@ -1199,9 +1548,51 @@ void MediaBin::refreshPreview()
     });
 }
 
+// The picture of the card: filling its rounded frame, PREVIEW in a corner and its size and duration in the other
+void MediaBin::showPreview(const QPixmap &picture, const QString &path)
+{
+    const qreal dpr = m_preview->devicePixelRatioF();
+    const QSize size = m_preview->size().expandedTo(QSize(40, 40));
+    QPixmap shown(size * dpr);
+    shown.setDevicePixelRatio(dpr);
+    shown.fill(Qt::transparent);
+    QPainter p(&shown);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRect frame(QPoint(0, 0), size);
+    QPainterPath rounded;
+    rounded.addRoundedRect(QRectF(frame), 7, 7);
+    p.setClipPath(rounded);
+    p.fillRect(frame, QColor(17, 17, 20));
+    const QSize fitted = picture.size().scaled(size, Qt::KeepAspectRatioByExpanding);
+    p.drawPixmap(QRect(QPoint((size.width() - fitted.width()) / 2, (size.height() - fitted.height()) / 2), fitted), picture);
+    QFont f = font();
+    f.setPixelSize(10);
+    p.setFont(f);
+    const QFontMetrics fm(f);
+    auto tag = [&](const QString &text, bool right) {
+        const int w = fm.horizontalAdvance(text) + 12, h = fm.height() + 4;
+        const QRect r = right ? QRect(size.width() - w - 6, size.height() - h - 6, w, h) : QRect(6, 6, w, h);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 150));
+        p.drawRoundedRect(r, 4, 4);
+        p.setPen(QColor(225, 225, 228));
+        p.drawText(r, Qt::AlignCenter, text);
+    };
+    tag(QStringLiteral("PREVIEW"), false);
+    const QString info = m_info.value(path).section('\t', 0, 0);
+    if (!info.isEmpty()) tag(info, true);
+    p.end();
+    m_preview->setText(QString());
+    m_preview->setPixmap(shown);
+}
+
 void MediaBin::setThumbSize(int step)
 {
-    m_tree->setIconSize(kThumbSizes[qBound(0, step, 2)]);
+    step = qBound(0, step, 2);
+    m_tree->setIconSize(kThumbSizes[step]);
+    if (m_thumbLabel) m_thumbLabel->setText(step == 0 ? QStringLiteral("Small") : step == 1 ? QStringLiteral("Medium") : QStringLiteral("Large"));
+    m_tree->doItemsLayout(); // the rows take the new height
 }
 
 void MediaBin::updateButtons()
@@ -1220,6 +1611,14 @@ void MediaBin::updateButtons()
     // A missing file is relinked: the button says so
     const bool missing = m_tree->selectedItems().size() == 1 && m_tree->selectedItems().first()->data(0, MissingRole).toBool();
     m_relink->setText(missing ? QStringLiteral("Relink") : QStringLiteral("Replace…"));
+    // The card names the selected media
+    const auto selection = m_tree->selectedItems();
+    const QString name = selection.size() == 1 && !selection.first()->data(0, PathRole).toString().isEmpty() ? selection.first()->text(0)
+                         : selection.size() > 1 ? QStringLiteral("%1 selected").arg(selection.size())
+                                                : QString();
+    m_cardName->setText(name.isEmpty() ? QStringLiteral("<span style='color:#6f6f79; font-weight:400'>Select a media</span>")
+                                       : name.toHtmlEscaped());
+    m_cardName->setToolTip(name);
     m_relink->setEnabled(m_tree->selectedItems().size() == 1 && replaceable(m_tree->selectedItems().first()));
     m_remove->setEnabled(removable);
     m_reveal->setEnabled(any && !m_tree->selectedItems().first()->data(0, MissingRole).toBool() &&
@@ -1521,6 +1920,7 @@ void MediaBin::applyFilter()
     std::function<bool(QTreeWidgetItem *)> visit = [&](QTreeWidgetItem *it) -> bool {
         if (it->childCount() == 0 && (it->data(0, PathRole).isValid() || it->parent())) {
             const bool item = it->data(0, PathRole).isValid(); // not an empty category
+            if (item && !it->isFirstColumnSpanned()) it->setFirstColumnSpanned(true); // a card, the width of the list
             const bool show = item ? (f.isEmpty() || it->text(0).contains(f, Qt::CaseInsensitive) ||
                                       QFileInfo(it->data(0, PathRole).toString()).fileName().contains(f, Qt::CaseInsensitive)) &&
                                          (usage == 0 || (usage == 1) == (it->data(0, UsersRole).toInt() > 0))
