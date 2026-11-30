@@ -18,6 +18,7 @@
 #include "SettingsPanel.h"
 #include "SourceColor.h"
 #include "ViewportOutput.h"
+#include "FoldBox.h"
 #include "Widgets.h"
 #include <QFileDialog>
 #include <QGroupBox>
@@ -1417,7 +1418,7 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
 // An Instance's original: any model of the project (a primitive, an FBX, an OBJ, a glTF)
 QWidget *LayerInspector::buildInstanceSource()
 {
-    auto *box = new QGroupBox(QStringLiteral("Instance"));
+    auto *box = new FoldBox(QStringLiteral("Instance"));
     auto *form = new QFormLayout(box);
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     auto *pick = new QComboBox;
@@ -1701,7 +1702,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
     }
 
     if (s.type == SourceType::Tox) {
-        auto *box = new QGroupBox(QStringLiteral("TouchDesigner"));
+        auto *box = new FoldBox(QStringLiteral("TouchDesigner"));
         auto *form = new QFormLayout(box);
         auto *requirements = new QLabel(touchEngineRequirements());
         requirements->setWordWrap(true);
@@ -1825,7 +1826,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
     // Web Page generator: its address, size, frame rate, zoom and background; each one a parameter (undoable, held by
     // snapshots and presets, reached by OSC)
     if (s.type == SourceType::Web) {
-        auto *box = new QGroupBox(QStringLiteral("Web Page"));
+        auto *box = new FoldBox(QStringLiteral("Web Page"));
         auto *wf = new QFormLayout(box);
         wf->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
         const WebSource def;
@@ -2005,7 +2006,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         if (s.clock) { // a Countdown, Stopwatch or Clock: its settings and its transport (clock/*) instead of a text typed
             const ClockSettings cs = *s.clock;
             const ClockKind kind = cs.kind;
-            auto *box = new QGroupBox(clockKindName(kind));
+            auto *box = new FoldBox(clockKindName(kind));
             auto *cf = new QFormLayout(box);
             cf->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
             // Each setting is a value of the layer: undone, held by snapshots and presets, sent by OSC
@@ -2279,7 +2280,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             v->addWidget(box);
         } else if (s.timecode) { // a Timecode generator: its clock instead of a text typed
             const TimecodeSettings ts = *s.timecode;
-            auto *box = new QGroupBox(QStringLiteral("Timecode"));
+            auto *box = new FoldBox(QStringLiteral("Timecode"), true);
             auto *tf = new QFormLayout(box);
             tf->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
             auto apply = [this](const QString &label, const std::function<void(TimecodeSettings &)> &fn) {
@@ -2599,7 +2600,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         }
 
         if (!s.clock && !s.timecode) { // written as by a pen: over a time, or driven like any value
-            auto *box = new QGroupBox(QStringLiteral("Writing"));
+            auto *box = new FoldBox(QStringLiteral("Writing"));
             box->setObjectName(QStringLiteral("textWriting"));
             auto *form = new QFormLayout(box);
             form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -3292,7 +3293,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             rebuild();
         });
         if (isLineGeneratorPath(s.sourcePath)) { // its lines: drawn in the preview, removed, given LED strips
-            auto *lines = new QGroupBox(QStringLiteral("Lines"));
+            auto *lines = new FoldBox(QStringLiteral("Lines"));
             auto *lv = new QVBoxLayout(lines);
             auto *count = new QLabel;
             const quint64 id = m_layerId;
@@ -3998,7 +3999,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         v->addLayout(flips);
 
         // Warp: the output's picture pulled by its corners or by a mesh of points, dragged in a view of the viewport
-        auto *warp = new QGroupBox(QStringLiteral("Warp"));
+        auto *warp = new FoldBox(QStringLiteral("Warp"), true);
         auto *wl = new QVBoxLayout(warp);
         auto *wmode = new QHBoxLayout;
         auto *off = new QRadioButton(QStringLiteral("Off"));
@@ -4067,7 +4068,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         });
 
         // Soft edge: the ramp that blends this output into its neighbour's, in pixels of this output, and its curve
-        auto *soft = new QGroupBox(QStringLiteral("Soft Edge"));
+        auto *soft = new FoldBox(QStringLiteral("Soft Edge"), true);
         auto *sg = new QGridLayout(soft);
         sg->setHorizontalSpacing(6);
         sg->addWidget(new QLabel(QStringLiteral("Width")), 0, 1);
@@ -4857,7 +4858,7 @@ void LayerInspector::addLayerChoice(QFormLayout *form, const QString &name, cons
 // what it looks at is; it is the first Follow Path FX of the light (its FX tab), added or taken out by this choice
 QWidget *LayerInspector::buildLightPath()
 {
-    auto *box = new QGroupBox(QStringLiteral("Path"));
+    auto *box = new FoldBox(QStringLiteral("Path"), true);
     box->setObjectName(QStringLiteral("lightPathBox"));
     auto *v = new QVBoxLayout(box);
     auto *form = new QFormLayout;
@@ -4967,7 +4968,7 @@ QWidget *LayerInspector::buildDisplaceFx(quint64 fxId)
     auto *v = new QWidget;
     auto *layout = new QVBoxLayout(v);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto *displace = new QGroupBox(QStringLiteral("Displace Source"));
+    auto *displace = new FoldBox(QStringLiteral("Displace Source"));
     auto *form = new QFormLayout(displace);
     quint64 source = 0;
     int stage = -1;
@@ -4987,7 +4988,7 @@ QWidget *LayerInspector::buildDisplaceFx(quint64 fxId)
 QWidget *LayerInspector::buildPathFx(Fx3d kind, quint64 fxId)
 {
     const bool follow = kind == Fx3d::FollowPath;
-    auto *box = new QGroupBox(follow ? QStringLiteral("Follow Path") : QStringLiteral("Duplicate"));
+    auto *box = new FoldBox(follow ? QStringLiteral("Follow Path") : QStringLiteral("Duplicate"));
     box->setObjectName(follow ? QStringLiteral("followPathFx") : QStringLiteral("duplicateFx"));
     auto *form = new QFormLayout(box);
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -5223,7 +5224,7 @@ void LayerInspector::addActiveCameraPicker(QFormLayout *form)
 // normals, each taken at a stage of its own
 QWidget *LayerInspector::buildModelLayers()
 {
-    auto *box = new QGroupBox(QStringLiteral("Surface"));
+    auto *box = new FoldBox(QStringLiteral("Surface"), true);
     auto *form = new QFormLayout(box);
     form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
     quint64 picture = 0;
