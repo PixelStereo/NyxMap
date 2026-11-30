@@ -142,11 +142,6 @@ public:
     bool setColor(quint64 holder, const QString &path, const std::array<double, 3> &rgb) override { return m_e.setAnimColor(holder, path, rgb); }
     bool setPoint(quint64 holder, const QString &path, double x, double y) override { return m_e.setAnimPoint(holder, path, x, y); }
     bool setEvent(quint64 holder, const QString &path, const pxs::core::timeline::Key &key) override { return m_e.setEventValue(holder, path, key.v, false); }
-    bool isEventTarget(quint64 holder, const QString &path) const override
-    {
-        const Parameter *p = m_e.findParameter(holder, path);
-        return p && Engine::isEventTarget(p->info());
-    }
     bool currentNumber(quint64 holder, const QString &path, double *value) const override { return m_e.animParamValue(holder, path, value); }
     bool currentColor(quint64 holder, const QString &path, std::array<double, 3> *rgb) const override { return m_e.animColorValue(holder, path, rgb); }
     void eventFired(quint64 timeline, quint64, const QString &path) override
