@@ -1,5 +1,6 @@
 #include "MediaBin.h"
 #include "Model3D.h"
+#include "IsfThumbnailer.h"
 #include "AudioResources.h"
 #include "Engine.h"
 #include "ImageFile.h"
@@ -508,6 +509,14 @@ QString fmtDuration(double s)
 
 MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(engine)
 {
+    m_isfThumbs = new IsfThumbnailer(this);
+    // Each picture as it comes: on the rows of that shader only (the list is not rebuilt for each)
+    connect(m_isfThumbs, &IsfThumbnailer::ready, this, [this](const QString &path, const QImage &picture) {
+        m_thumbs[path] = QIcon(QPixmap::fromImage(picture));
+        for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
+            if ((*it)->data(0, IsfRole).toBool() && (*it)->data(0, PathRole).toString() == path && !(*it)->data(0, MissingRole).toBool())
+                (*it)->setIcon(0, m_thumbs[path]);
+    });
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(8, 8, 4, 4);
     v->setSpacing(6);
@@ -1101,6 +1110,11 @@ void MediaBin::refreshIsf()
         it->setData(0, UsedRole, g->inLibrary || !g->users.isEmpty()); // library shaders stay; imported ones can be removed
         it->setData(0, UsersRole, int(g->users.size()));
         it->setText(0, g->name);
+        if (!missing && !m_isfAsked.contains(g.key())) { // its picture, drawn once (IsfThumbnailer)
+            m_isfAsked.insert(g.key());
+            m_isfThumbs->request(g.key());
+        }
+        it->setIcon(0, missing ? QIcon() : m_thumbs.value(g.key()));
         it->setText(3, QStringLiteral("Unknown (shader RGB)"));
         it->setText(1, missing ? QStringLiteral("missing") : g->inLibrary ? QString() : g->imported ? QStringLiteral("imported") : QStringLiteral("used by project"));
         it->setText(2, g->users.isEmpty() ? QStringLiteral("—") : QString::number(g->users.size()));
@@ -1834,6 +1848,7 @@ void MediaBin::rebuild()
     const SortingPause sorting(m_tree);
     // Read again: what the files are now (a file found again, a new version), the inputs there, the library's shaders
     m_info.clear();
+    m_isfAsked.clear(); // a changed shader is drawn again (an unchanged one is read from the cache)
     for (auto p = m_probing.begin(); p != m_probing.end();) p = p.value() ? std::next(p) : m_probing.erase(p);
     m_inputsSignature.clear();
     m_audioInputsSignature.clear();

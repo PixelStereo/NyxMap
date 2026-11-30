@@ -1,5 +1,6 @@
 #pragma once
 #include <QHash>
+#include <QSet>
 #include <QIcon>
 #include <QPixmap>
 #include <array>
@@ -14,6 +15,7 @@ class QLineEdit;
 class QComboBox;
 class QToolButton;
 class QSlider;
+class IsfThumbnailer;
 
 // Media Bin: two roots, Video and Audio, and below each what a layer can load.
 //   Video: Videos (image sequences and network streams among them), Images, Generators (Text, Timecode, Countdown,
@@ -94,6 +96,8 @@ private:
     QHash<QString, QString> m_info;  // path -> description (resolution, duration…)
     QHash<QString, QIcon> m_thumbs;  // path -> its picture, read off the UI thread
     QHash<QString, bool> m_probing;
+    IsfThumbnailer *m_isfThumbs = nullptr; // the ISF generators' pictures, drawn off the UI thread
+    QSet<QString> m_isfAsked;              // asked of it (answered or not)
     QStringList m_inputsSignature, m_audioInputsSignature;
     QStringList m_audioDevices;
     qint64 m_audioScanned = 0; // when the sound inputs were listed (ms): listing opens the audio system, not every 3 s
