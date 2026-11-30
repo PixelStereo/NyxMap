@@ -1,4 +1,6 @@
 #pragma once
+#include <QHash>
+#include <QPixmap>
 #include <pxs/AdsrCurve.h>
 #include "Tox.h"
 #include <QJsonArray>
@@ -69,6 +71,10 @@ public:
     void hidePicker();     // no menu of layers: another list picks what it shows (the Viewports tab)
     void refreshMasks();   // the masks changed elsewhere (the preview, undo)
     void refreshSpatial(); // position / scale fields follow the mapping (handles dragged in the preview)
+    // The small picture of a layer (the main window grabs one now and then): the header shows the inspected one's
+    void setLayerPicture(quint64 id, const QImage &picture);
+    // The parameters shown: only those whose name holds this text (empty: all), as typed in "Search a parameter"
+    void setSearch(const QString &text);
     void selectMask(int index); // a mask picked or drawn in the preview
     int maskIndex() const { return m_maskIndex; }
 
@@ -156,7 +162,15 @@ private:
     // Above the part that scrolls, always shown: the layer picker, the selection note, Enable / lock / Solo / name
     QWidget *m_pinned = nullptr;
     QVBoxLayout *m_pinnedLayout = nullptr;
-    QWidget *m_head = nullptr; // its Enable / lock / Solo / name row, made again with the rest
+    QWidget *m_head = nullptr; // its picture, name, kind and size, Enable / lock / Solo; made again with the rest
+    QPointer<QLabel> m_headPicture;
+    QHash<quint64, QPixmap> m_pictures; // the layers' small pictures, as the main window gives them
+    void showHeadPicture();
+    // "Search a parameter" (made once: kept from one layer to the next): the rows of the forms whose name does not
+    // hold it are hidden, the boxes and tabs left without any as well. Only what the search hid is shown again
+    QLineEdit *m_search = nullptr;
+    QWidget *m_searchBox = nullptr;
+    void applySearch();
 public:
     QWidget *pinnedHeader() const { return m_pinned; } // laid out by the window above the inspector's scroll area
 private:

@@ -36,6 +36,7 @@ signals:
 
 private:
     void setCount(int count);
+    void refreshToolbar();
     void selectSource(int slot, quint64 id, const QString &label);
     Engine *m_engine;
     MappingView *m_mapping;
@@ -52,5 +53,7 @@ private:
     int m_count = 1;
     class QComboBox *m_countBox = nullptr;
     class QLabel *m_fpsLabel = nullptr;
+    class QLabel *m_sizeLabel = nullptr; // "Composition 1920 × 1080": what the first view shows
+    QToolButton *m_snap = nullptr, *m_testCard = nullptr;
     class QTimer *m_fpsTimer = nullptr;
 };
