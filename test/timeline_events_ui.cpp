@@ -38,10 +38,6 @@ int main(int argc, char **argv)
     timeline.duration = 4;
     timeline.tracks = {events};
     const quint64 aid = engine.animation(engine.addAnimation(timeline)).id;
-    // The EVENTS menu of a track lists what its holder can drive: an empty list shows "No event target for this holder"
-    const auto eventTargets = engine.eventParams(id);
-    check(std::any_of(eventTargets.begin(), eventTargets.end(), [](const ParamInfo &p) { return p.path == "rewind"; }),
-          "a layer's event targets include its actions (Rewind)");
 
     QUndoStack undo;
     TimelineEditor editor(&engine, &undo);

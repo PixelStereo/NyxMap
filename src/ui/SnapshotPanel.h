@@ -117,9 +117,6 @@ private:
     class LibraryList *m_list;
     std::shared_ptr<class LibraryGroups> m_groups, m_presetGroups;
     bool m_wasRunning = false, m_presetWasRunning = false;
-    QLabel *m_thumb, *m_title, *m_match;
-    QLineEdit *m_name;
-    QDoubleSpinBox *m_fade;
     QTreeWidget *m_layers;
     QPushButton *m_go, *m_update, *m_delete, *m_store, *m_newGroup;
     class QStackedWidget *m_modeListStack = nullptr; // snap/preset lists share the same left slot
@@ -127,8 +124,6 @@ private:
     class LibraryList *m_presets;
     QTreeWidget *m_presetValues;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete, *m_presetGroup;
-    QLabel *m_presetTitle;
-    QDoubleSpinBox *m_presetFade;
     QWidget *m_inspector, *m_detail;
     QVBoxLayout *m_detailLayout;
     std::vector<MemField> m_fields;

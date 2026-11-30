@@ -226,6 +226,29 @@ void paintPlay(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &
     p->restore();
 }
 
+// The default time of a row (its fade), edited in its cell: a number box over the cell, taken when it is left or Return
+void editFadeCell(QTreeWidget *table, QTreeWidgetItem *row, double fade, const std::function<void(double)> &apply)
+{
+    const QRect line = table->visualItemRect(row);
+    auto *box = new NumberBox(table->viewport());
+    box->setRange(0, 600);
+    box->setDecimals(1);
+    box->setSingleStep(0.5);
+    box->setSuffix(QStringLiteral(" s"));
+    box->setGeometry(table->header()->sectionViewportPosition(2), line.top(), table->header()->sectionSize(2), line.height());
+    box->setValue(fade);
+    box->show();
+    box->setFocus();
+    if (QLineEdit *text = box->findChild<QLineEdit *>()) text->selectAll();
+    auto taken = std::make_shared<bool>(false);
+    QObject::connect(box, &QAbstractSpinBox::editingFinished, box, [box, taken, fade, apply] {
+        if (*taken) return;
+        *taken = true;
+        if (box->value() != fade) apply(box->value());
+        box->deleteLater();
+    });
+}
+
 class SnapshotRowDelegate : public QStyledItemDelegate
 {
 public:
@@ -450,51 +473,22 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_inspector = new QWidget;
     auto *iv = new QVBoxLayout(m_inspector);
     iv->setContentsMargins(6, 0, 0, 0);
-    auto *head = new QHBoxLayout;
-    m_thumb = new QLabel;
-    m_thumb->setFixedSize(kThumb);
-    m_thumb->setStyleSheet("background:#000;");
-    auto *fields = new QVBoxLayout;
-    m_title = new QLabel;
-    m_name = new QLineEdit;
-    m_name->setPlaceholderText(QStringLiteral("Name"));
-    m_fade = new NumberBox;
-    m_fade->setRange(0, 600);
-    m_fade->setDecimals(1);
-    m_fade->setSingleStep(0.5);
-    m_fade->setSuffix(QStringLiteral(" s"));
-    m_fade->setKeyboardTracking(false);
-    m_fade->setToolTip(QStringLiteral("Fade: the values set to Follow get to the snapshot's in this time; sources and "
-                                      "FX chains change at once (a new source comes in with its transition)"));
-    auto *fadeRow = new QHBoxLayout;
-    fadeRow->addWidget(new ResetLabel(QStringLiteral("Fade"), [this] { m_fade->setValue(1.0); }));
-    fadeRow->addWidget(m_fade, 1);
-    fields->addWidget(m_title);
-    m_match = new QLabel;
-    m_match->setObjectName(QStringLiteral("snapshotMatchState"));
-    fields->addWidget(m_match);
     auto *concordance = new QTimer(this);
     concordance->setInterval(500);
     connect(concordance, &QTimer::timeout, this, [this] {
         if (!isVisible() || m_middle->currentIndex() != 0) return;
         const int index = selected();
-        if (index < 0) { m_match->clear(); return; }
+        if (index < 0) return;
         QString reason;
         const bool same = m_engine->snapshotMatches(m_engine->snapshot(index).id, &reason);
         markChanged();
-        m_match->setText(same ? QStringLiteral("● Matches live state") : QStringLiteral("● Modified"));
-        m_match->setStyleSheet(same ? QStringLiteral("color:#4cd964;") : QStringLiteral("color:#f0a348;"));
         if (auto *item = itemOf(index)) {
             item->setData(0, ConcordanceRole, same ? 1 : 2);
             item->setToolTip(0, same ? QStringLiteral("Matches live state") : QStringLiteral("Modified: ") + reason);
             item->setForeground(0, same ? QColor("#4cd964") : QColor("#f0a348"));
         }
-        m_match->setToolTip(same ? QStringLiteral("Playheads and values driven by active animations/interactions are ignored") : reason);
     });
     concordance->start();
-    fields->addWidget(m_name);
-    fields->addLayout(fadeRow);
-    auto *buttons = new QHBoxLayout;
     m_update = new QPushButton(QStringLiteral("Update"));
     m_update->setToolTip(QStringLiteral("Store the current state of the layers into this snapshot"));
     m_delete = new QPushButton(QStringLiteral("Delete"));
@@ -513,11 +507,6 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     fitText(m_update);
     fitText(m_go, 22);
     connect(duplicateSnapshot, &QPushButton::clicked, this, [this] { duplicateSelected(false); });
-    fields->addLayout(buttons);
-    fields->addStretch();
-    head->addWidget(m_thumb);
-    head->addLayout(fields, 1);
-    iv->addLayout(head);
     m_layers = new QTreeWidget;
     m_layers->setObjectName(QStringLiteral("snapshotValues"));
     m_layers->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -536,22 +525,6 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_layers->setToolTip(QStringLiteral("Unchecked layers are left alone when the snapshot is recalled; layers the snapshot "
                                         "does not know are hidden.\nClick a value to see it, change it and choose how it "
                                         "gets there (right)."));
-    auto *contentTools = new QHBoxLayout;
-    for (auto tool : {std::pair<const char *, int>{"Copy", 0}, {"Cut", 1}, {"Paste", 2}, {"Remove", 3}}) {
-        auto *button = new QPushButton(QString::fromLatin1(tool.first));
-        button->setToolTip(QStringLiteral("Edit stored snapshot elements; the live show stays unchanged. Select "
-                                          "multiple rows with Shift or Ctrl/Cmd."));
-        contentTools->addWidget(button);
-        connect(button, &QPushButton::clicked, this, [this, action = tool.second] {
-            if (action == 2)
-                pasteContents(false);
-            else if (action == 3)
-                deleteContents(false);
-            else
-                copyContents(false, action == 1);
-        });
-    }
-    iv->addLayout(contentTools);
     iv->addWidget(m_layers, 1);
 
     m_middle = new QStackedWidget;
@@ -601,8 +574,23 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         }
         showInspector(selected());
     });
-    connect(m_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
-        m_list->editItem(it, it->data(0, GroupRole).toULongLong() ? 0 : 1);
+    connect(m_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int column) {
+        if (it->data(0, GroupRole).toULongLong()) return m_list->editItem(it, 0);
+        if (column != 2) return m_list->editItem(it, 1);
+        const quint64 id = it->data(0, SnapshotRole).toULongLong();
+        const int i = m_engine->indexOfSnapshot(id);
+        if (i < 0) return;
+        editFadeCell(m_list, it, m_engine->snapshot(i).fade, [this, id](double v) {
+            const int at = m_engine->indexOfSnapshot(id);
+            if (at < 0) return;
+            Engine::Snapshot m = m_engine->snapshot(at);
+            m.fade = v;
+            m_applying = true;
+            m_engine->setSnapshot(at, m);
+            m_applying = false;
+            if (QTreeWidgetItem *item = itemOf(at)) item->setText(2, QStringLiteral("%1 s").arg(v, 0, 'f', 1));
+            emit edited();
+        });
     });
     // A name typed in the row: taken once the editor is closed, the list being built again from it
     connect(m_list, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int column) {
@@ -626,7 +614,6 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
                           },
                           [this] { m_go->click(); }, [this] { m_delete->click(); }, [this] { duplicateSelected(false); },
                           [this] { m_newGroup->click(); }});
-    connect(m_name, &QLineEdit::returnPressed, m_list, [this] { m_list->setFocus(); }); // the name typed: back to the list
     connect(m_list, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *it = m_list->itemAt(pos);
         if (it && !it->isSelected())
@@ -658,26 +645,6 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         const QTreeWidgetItem *it = m_list->currentItem();
         if (const quint64 group = it ? it->data(0, GroupRole).toULongLong() : 0) m_groups->removeGroup(group);
         else removeSnapshot(selected());
-    });
-    connect(m_name, &QLineEdit::editingFinished, this, [this] {
-        const int i = selected();
-        if (i < 0) return;
-        Engine::Snapshot m = m_engine->snapshot(i);
-        if (m.name == m_name->text()) return;
-        m.name = m_name->text();
-        m_engine->setSnapshot(i, m);
-        emit edited();
-    });
-    connect(m_fade, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
-        const int i = selected();
-        if (i < 0 || m_filling) return;
-        Engine::Snapshot m = m_engine->snapshot(i);
-        m.fade = v;
-        m_applying = true;
-        m_engine->setSnapshot(i, m);
-        m_applying = false;
-        if (QTreeWidgetItem *it = itemOf(i)) it->setText(2, QStringLiteral("%1 s").arg(v, 0, 'f', 1));
-        emit edited();
     });
     connect(m_layers, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
         if (m_filling || col != 0) return;
@@ -825,25 +792,14 @@ void SnapshotPanel::showInspector(int i)
     m_filling = true;
     m_fields.clear();
     const bool valid = i >= 0 && i < m_engine->snapshotCount();
-    for (QWidget *w : std::initializer_list<QWidget *>{m_name, m_fade, m_layers, m_go, m_update, m_delete}) w->setEnabled(valid);
+    for (QWidget *w : std::initializer_list<QWidget *>{m_layers, m_go, m_update, m_delete}) w->setEnabled(valid);
     m_layers->clear();
     if (!valid) {
-        m_title->setText(QStringLiteral("<span style='color:#888'>No snapshot selected.<br>+ stores the current state.</span>"));
-        m_thumb->clear();
-        m_name->clear();
         m_filling = false;
         showDetail(nullptr);
         return;
     }
     const Engine::Snapshot m = m_engine->snapshot(i);
-    m_title->setText(
-        QStringLiteral("<b>Snapshot %1</b>%2%3")
-            .arg(i + 1)
-            .arg(m.partial ? QStringLiteral(" · Partial — unlisted elements stay unchanged") : QString())
-            .arg(i == m_active ? QStringLiteral(" <span style='color:#4cd964'>▶ recalled last</span>") : QString()));
-    m_thumb->setPixmap(thumbnail(m.thumbnail));
-    m_name->setText(m.name);
-    m_fade->setValue(m.fade);
     QTreeWidgetItem *current = nullptr;
     fillComposition(m.composition);
     fillInteractions(m.interactions);
@@ -2010,27 +1966,9 @@ QWidget *SnapshotPanel::buildPresetView()
     auto *w = new QWidget;
     auto *v = new QVBoxLayout(w);
     v->setContentsMargins(6, 0, 0, 0);
-    m_presetTitle = new QLabel;
-    v->addWidget(m_presetTitle);
-    auto *row = new QHBoxLayout;
-    m_presetFade = new NumberBox;
-    m_presetFade->setRange(0, 600);
-    m_presetFade->setDecimals(1);
-    m_presetFade->setSingleStep(0.5);
-    m_presetFade->setSuffix(QStringLiteral(" s"));
-    m_presetFade->setKeyboardTracking(false);
-    m_presetFade->setToolTip(QStringLiteral("Fade: the values set to Follow get to the preset's in this time"));
-    row->addStretch(2);
-    row->addWidget(new ResetLabel(QStringLiteral("Fade"), [this] { m_presetFade->setValue(1.0); }));
-    row->addWidget(m_presetFade, 1);
-    v->addLayout(row);
-    auto *buttons = new QHBoxLayout;
     m_presetUpdate = new QPushButton(QStringLiteral("Update Values"));
     m_presetUpdate->setToolTip(QStringLiteral("Its values as they are now (the same values: none added, none taken out)"));
     m_presetDelete = new QPushButton(QStringLiteral("Delete"));
-    buttons->addWidget(m_presetUpdate);
-    buttons->addWidget(m_presetDelete);
-    v->addLayout(buttons);
     m_presetValues = new QTreeWidget;
     m_presetValues->setObjectName(QStringLiteral("presetValues"));
     m_presetValues->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -2047,31 +1985,6 @@ QWidget *SnapshotPanel::buildPresetView()
     m_presetValues->setContextMenuPolicy(Qt::CustomContextMenu);
     m_presetValues->setToolTip(QStringLiteral("What the preset holds. Time: Follow (the preset's fade), 0 (a cut) or seconds "
                                               "of its own. Delete: takes the value out."));
-    auto *contentTools = new QHBoxLayout;
-    for (auto tool : {std::pair<const char *, int>{"Copy", 0}, {"Cut", 1}, {"Paste", 2}, {"Remove", 3}}) {
-        auto *button = new QPushButton(QString::fromLatin1(tool.first));
-        contentTools->addWidget(button);
-        connect(button, &QPushButton::clicked, this, [this, action = tool.second] {
-            if (action == 2)
-                pasteContents(true);
-            else if (action == 3)
-                deleteContents(true);
-            else
-                copyContents(true, action == 1);
-        });
-    }
-    auto *addElements = new QPushButton(QStringLiteral("+ Add"));
-    addElements->setObjectName(QStringLiteral("presetAddElements"));
-    addElements->setToolTip(QStringLiteral("Add any value to this preset: of the composition, a layer or an interaction, as it is now"));
-    contentTools->addWidget(addElements);
-    connect(addElements, &QPushButton::clicked, this, [this, addElements] {
-        PresetEditor *editor = PresetEditor::instance();
-        if (!editor || selectedPreset() < 0) return;
-        QMenu menu;
-        editor->fillAddElements(&menu);
-        menu.exec(addElements->mapToGlobal(QPoint(0, addElements->height())));
-    });
-    v->addLayout(contentTools);
     v->addWidget(m_presetValues, 1);
     return w;
 }
@@ -2116,8 +2029,19 @@ void SnapshotPanel::connectPresets()
         if (x >= r.left() && x < r.left() + kPlayZone) recallPreset(m_engine->indexOfPreset(it->data(0, PresetRole).toULongLong()));
     });
     connect(m_presetGo, &QPushButton::clicked, this, [this] { recallPreset(selectedPreset()); });
-    connect(m_presets, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
-        m_presets->editItem(it, it->data(0, GroupRole).toULongLong() ? 0 : 1);
+    connect(m_presets, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int column) {
+        if (it->data(0, GroupRole).toULongLong()) return m_presets->editItem(it, 0);
+        if (column != 2) return m_presets->editItem(it, 1);
+        const quint64 id = it->data(0, PresetRole).toULongLong();
+        const int i = m_engine->indexOfPreset(id);
+        if (i < 0) return;
+        editFadeCell(m_presets, it, m_engine->preset(i).fade, [this, id](double v) {
+            cmd::editPresets(m_undo, m_engine, QStringLiteral("Preset Fade"), [id, v](std::vector<Engine::Preset> &all) {
+                for (Engine::Preset &p : all)
+                    if (p.id == id) p.fade = v;
+            });
+            emit edited();
+        });
     });
     connect(m_presets, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int column) {
         const quint64 id = it->data(0, PresetRole).toULongLong();
@@ -2230,9 +2154,6 @@ void SnapshotPanel::connectPresets()
             merge);
         emit edited();
     };
-    connect(m_presetFade, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [edit](double v) {
-        edit(QStringLiteral("Preset Fade"), QStringLiteral("presetFade"), [&](Engine::Preset &p) { p.fade = v; });
-    });
     connect(m_presetUpdate, &QPushButton::clicked, this, [this, edit] {
         edit(QStringLiteral("Update Preset"), QString(), [this](Engine::Preset &p) {
             for (auto it = p.categories.begin(); it != p.categories.end(); ++it) {
@@ -2356,20 +2277,14 @@ void SnapshotPanel::showPreset()
     m_filling = true;
     m_presetValues->clear();
     const bool valid = i >= 0;
-    for (QWidget *w : std::initializer_list<QWidget *>{m_presetFade, m_presetValues, m_presetGo, m_presetUpdate, m_presetDelete})
+    for (QWidget *w : std::initializer_list<QWidget *>{m_presetValues, m_presetGo, m_presetUpdate, m_presetDelete})
         w->setEnabled(valid);
     m_presetDelete->setEnabled(valid || (m_presets->currentItem() && m_presets->currentItem()->data(0, GroupRole).toULongLong())); // − takes a group away too
     if (!valid) {
-        m_presetTitle->setText(QStringLiteral("<span style='color:#888'>No preset selected.<br>+ makes one.</span>"));
         m_filling = false;
         return;
     }
     const Engine::Preset p = m_engine->preset(i);
-    m_presetTitle->setText(QStringLiteral("<b>Preset %1</b> <span style='color:#888'>— %2 value(s). Edit: click a value's "
-                                          "name in the inspector to add it or take it out.</span>")
-                               .arg(i + 1)
-                               .arg(p.values.size()));
-    m_presetFade->setValue(p.fade);
     // By layer, in the order of the list; the composition first; an interaction's values under its name
     std::map<QString, QTreeWidgetItem *> layers;
     QHash<quint64, QString> interactionNames;
