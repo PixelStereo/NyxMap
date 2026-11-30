@@ -70,7 +70,10 @@ private:
     QTreeWidgetItem *m_clocks[3] = {}; // Countdown, Stopwatch, Clock (ClockKind)
     QPushButton *m_load = nullptr, *m_newLayer = nullptr; // the selected file: into the selected layer, or a new one
     QPushButton *m_relink, *m_remove, *m_reveal, *m_previewButton = nullptr;
-    QLabel *m_preview = nullptr;       // the selected media, larger, under the list (the Preview button)
+    QLabel *m_preview = nullptr;       // the selected media, larger, in the card under the list (the Preview button)
+    QLabel *m_cardName = nullptr;      // the card: the selected media's name, beside Load and New Layer
+    QLabel *m_thumbLabel = nullptr;    // the card: the size of the pictures (Small, Medium, Large)
+    void showPreview(const QPixmap &picture, const QString &path); // drawn in the card, its size and duration over it
     QHash<QString, QPixmap> m_previews; // path -> its picture at preview size
     QString m_previewPath;             // what the preview was last asked for
     void refreshPreview();             // the preview follows the selection
