@@ -398,7 +398,6 @@ set(UI_SOURCES
   src/ui/ShowMenus.cpp
   src/ui/ParamAnimPanel.cpp
   src/ui/TimelinePanel.cpp
-  src/ui/FoldBox.cpp
   src/ui/Widgets.cpp
   src/ui/InteractionPanel.cpp
   src/ui/AudioSpectrum.cpp
@@ -718,7 +717,6 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests preset_snapshot_integrity test/preset_snapshot_integrity.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_activity test/timeline_activity.cpp)
   nyxmap_test_main(nyxmap_ui_tests sequence_ui test/sequence_ui.cpp)
-  nyxmap_test_main(nyxmap_ui_tests fold_box_ui test/fold_box_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests number_widgets test/number_widgets.cpp)
   nyxmap_test_main(nyxmap_ui_tests mask_ui test/mask_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests line_ui test/line_ui.cpp)
