@@ -1081,7 +1081,7 @@ QList<int> Engine::removeLayers(const QList<int> &rows)
             const auto &layer = m_layers[size_t(row)];
             if (layer->isViewport) --viewports;
             removedParents.insert(layer->id, layer->parent);
-            clearAnimationFilterHistory(layer->id, 0);
+            m_player.clearHistory(layer->id, 0);
             // End transitions for detached layers even if their IDs come back on undo.
             if (auto transition = m_transitions.find(layer->id); transition != m_transitions.end()) {
                 retireTransition(std::move(transition->second));

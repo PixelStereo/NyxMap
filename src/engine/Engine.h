@@ -36,6 +36,7 @@
 #include "TimecodeClock.h"
 #include "Interactions.h"
 #include "InteractionGraph.h"
+#include "AnimPlayer.h"
 
 #include <QColor>
 #include <QElapsedTimer>
@@ -1250,25 +1251,16 @@ private:
     std::vector<Animation> m_animations;
     quint64 m_nextAnimationId = 1;
     std::function<QJsonObject()> m_viewProvider;
-    struct AnimationFilterRuntime {
-        QJsonArray definition;
-        Interaction config;
-        SharedFilterChain processor;
-        double played = -1;
-    };
-    QHash<QString, AnimationFilterRuntime> m_animationFilters;
-    void clearAnimationFilterHistory(quint64 layer, quint64 animation);
+    // The playback of the timelines and of the layers' numbers: the same code as the timelines of OSCQlock (pxs-qt's AnimPlayer); the
+    // engine is its sink (TimelineSink, Animations.cpp): where the values go, the locks, the fades
+    class TimelineSink;
+    AnimPlayer m_player;
 public:
     // A filtered animated value's signal, as last computed: what came in, then the value after each filter (an animation
     // of a timeline: its id; a layer's own: 0). false: not computed yet
     bool animationFilterSignal(quint64 layer, quint64 animation, const QString &path, double *input,
                                std::vector<double> *stages) const override;
 private:
-    double filterAnimationValue(quint64 layer, quint64 animation, const QString &path, const QJsonArray &filters,
-                                double raw, double dt, double played);
-    void applyAnimation(Animation &a, double dt = 0); // sets its values where it is (lock held)
-    // Fires the event keys its clock crosses in (from, to] — and those at `from` too when `fromIncluded` (lock held)
-    void fireAnimationEvents(const Animation &a, double from, double to, bool fromIncluded);
     // owner: the layer of one of its own animations (its values are set on it even when it is locked)
     void controlLocked(Animation *a, AnimAction action, double time, AnimLoop loop, int repeat, Layer *owner = nullptr);
     void applyLayerAnim(Layer &l, Animation &a, double dt = 0); // sets its value where it is (lock held)
@@ -1276,8 +1268,7 @@ private:
     void releaseFromFades(quint64 layer, const QString &path);
     bool setAnimParam(quint64 layer, const QString &path, double v); // lock held
     bool setAnimColor(quint64 layer, const QString &path, const std::array<double, 3> &value); // lock held
-    bool setAnimPoint(const AnimTrack &track, double position, double played, quint64 animation = 0,
-                      double dt = 0); // lock held; validate both axes first
+    bool setAnimPoint(quint64 layer, const QString &path, double x, double y); // lock held; a NaN axis is left alone
     void remapAnimationTargets(quint64 layer, const std::vector<std::pair<QString, QString>> &prefixes); // empty replacement removes
     void removeSourceAnimations(Layer &layer); // lock held, before detaching the source
     const std::vector<Parameter *> &compositionParameters(); // its opacity, volume, speed (lock held)
