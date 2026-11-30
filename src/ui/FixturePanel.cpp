@@ -35,6 +35,7 @@
 #include <QVBoxLayout>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -52,17 +53,18 @@ QToolButton *barButton(const QString &text, const QString &tip)
     return b;
 }
 
-// The output a first fixture is sent on: the devices keep the outputs, and a project without one gets a default (made at once)
-quint64 firstDmxOutput(Engine *engine)
+// The output a new fixture is sent on: a DMX output made in the Ports (the fixtures never make one). Nothing when there is none.
+std::optional<quint64> firstDmxOutput(Engine *engine)
 {
     const std::vector<DmxOutput> outputs = engine->dmxOutputs();
-    if (!outputs.empty()) return outputs.front().id;
-    DmxOutput o;
-    o.id = 1;
-    o.name = QStringLiteral("Art-Net 1");
-    o.sourceName = QStringLiteral("NyxMap");
-    engine->devices().setDmxOutputs({o});
-    return o.id;
+    if (outputs.empty()) return std::nullopt;
+    return outputs.front().id;
+}
+
+void noDmxOutput(QWidget *parent)
+{
+    QMessageBox::information(parent, QStringLiteral("No DMX Output"),
+                             QStringLiteral("Make a DMX output in the Ports first: a fixture is sent on one."));
 }
 
 // The next address free on an output, after every fixture already patched to it (the application's universes count from 1)
@@ -729,7 +731,12 @@ quint64 FixturePanel::addFixture(const QString &typeId)
     const QSize comp = m_engine->compositionSize();
     quint64 made = 0;
     const quint64 into = selectedGroup(); // a fixture made while a group is selected joins it, and obeys its values
-    const quint64 output = firstDmxOutput(m_engine);
+    const std::optional<quint64> first = firstDmxOutput(m_engine);
+    if (!first) {
+        noDmxOutput(this);
+        return 0;
+    }
+    const quint64 output = *first;
     cmd::editFixtures(m_undo, m_engine, QStringLiteral("New Fixture"), [&](FixturePatch &p) {
         const FixtureType *t = p.findType(typeId);
         if (!t) return;
@@ -774,9 +781,14 @@ int FixturePanel::addLineFixtures(quint64 layer, const QString &typeId, int pixe
         }
     }
     if (paths.empty()) return 0;
+    const std::optional<quint64> first = firstDmxOutput(m_engine);
+    if (!first) {
+        noDmxOutput(this);
+        return 0;
+    }
+    const quint64 output = *first;
     int count = 0;
     quint64 last = 0;
-    const quint64 output = firstDmxOutput(m_engine);
     cmd::editFixtures(m_undo, m_engine, QStringLiteral("Fixtures on Lines"), [&](FixturePatch &p) {
         const FixtureType *t = p.findType(typeId);
         if (!t || !takesFixtureGrid(*t)) return;
