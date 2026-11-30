@@ -179,34 +179,18 @@ private:
     void selectPoint(const QString &path);
     void selectEvent(const QString &path);
     TimelineEditor *m_tl;
-    FlagBox *m_on = nullptr;
     QPushButton *m_param = nullptr; // its menu: the categories, each one a sub-menu of its numbers
 };
 
 void TimelineTrackRow::buildHeader(QGridLayout *g)
 {
-    m_on = new FlagBox;
-    m_on->setToolTip(QStringLiteral("On: the track drives its parameter while the timeline plays"));
-    auto *del = new QPushButton(QStringLiteral("✕"));
-    del->setFixedWidth(26);
-    del->setToolTip(QStringLiteral("Delete the track"));
     m_param = new QPushButton;
     m_param->setObjectName(QStringLiteral("timelineParameter"));
     m_param->setToolTip(QStringLiteral("Choose a point (XY), color (RGB), individual numeric parameter, or an event (an action fired at each flag)"));
     m_param->setMenu(new QMenu(m_param));
     m_param->setStyleSheet(QStringLiteral("QPushButton { text-align:left; padding-left:6px; }"));
-    g->addWidget(m_on, 0, 0);
-    g->addWidget(m_param, 0, 1, 1, 2);
-    g->addWidget(del, 0, 3);
+    g->addWidget(m_param, g->rowCount(), 0, 1, 4);
 
-    connect(m_on, &QCheckBox::toggled, this, [this](bool on) {
-        if (m_filling) return;
-        track().enabled = on;
-        changed();
-    });
-    connect(del, &QPushButton::clicked, this, [this] {
-        QTimer::singleShot(0, m_tl, [tl = m_tl, i = m_i] { tl->deleteTrack(i); }); // not from inside this row
-    });
     // One menu, as every picker of a value of the show has it: the composition, viewports, layers, interactions, timelines
     connect(m_param->menu(), &QMenu::aboutToShow, this, [this] { fillParams(); });
 }
@@ -363,7 +347,6 @@ void TimelineTrackRow::fill()
 {
     m_filling = true;
     const AnimTrack &t = track();
-    m_on->setChecked(t.enabled);
     QString label = t.param.isEmpty() ? QStringLiteral("(choose a parameter)") : showmenu::valueLabel(m_e, t.layer, t.param, QString());
     if (!t.layer && t.param.startsWith(QLatin1String("output/device/"))) {
         const auto output = InteractionOutput::fromPath(t.param);
@@ -495,16 +478,6 @@ void TimelineEditor::store(const Animation &before, const Animation &after, cons
 void TimelineEditor::control(AnimAction action, double time) { m_engine->controlAnimation(m_id, action, time); }
 
 TrackRow *TimelineEditor::makeRow(int index) { return new TimelineTrackRow(this, index); }
-
-void TimelineEditor::deleteTrack(int index)
-{
-    if (index < 0 || index >= int(m_edit.tracks.size())) return;
-    m_edit.tracks.erase(m_edit.tracks.begin() + index);
-    if (index < int(m_laneViews.size())) m_laneViews.erase(m_laneViews.begin() + index);
-    commit(QStringLiteral("Delete Track"));
-    rebuildRows();
-    applyView();
-}
 
 // ---------------------------------------------------------------------------
 // TimelineWindow

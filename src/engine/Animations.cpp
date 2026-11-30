@@ -457,15 +457,6 @@ std::vector<Engine::AnimParam> Engine::settableParams(quint64 layer) const
     return out;
 }
 
-// Not under m_mutex here: triggerParams and settableParams take it through parameters()
-std::vector<ParamInfo> Engine::eventParams(quint64 layer) const
-{
-    std::vector<ParamInfo> out = triggerParams(layer);
-    const std::vector<AnimParam> settable = settableParams(layer);
-    out.insert(out.end(), settable.begin(), settable.end());
-    return out;
-}
-
 std::vector<Engine::AnimParam> Engine::animatableColors(quint64 layer) const
 {
     const auto params = animatableParams(layer);

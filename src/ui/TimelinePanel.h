@@ -32,7 +32,6 @@ public:
     void setTimeline(quint64 id); // the one shown (0: none)
     quint64 timeline() const { return m_id; }
     void setCurrentLayer(quint64 id) { m_currentLayer = id; } // the layer a new track drives
-    void deleteTrack(int index);
 
 protected:
     bool fetch(Animation *a) const override;
