@@ -625,7 +625,8 @@ void MediaBin::refresh()
         }
         if (r.missing) it->setToolTip(1, QStringLiteral("File not found: ") + r.path);
         // Layer count; details are in the tooltip
-        it->setText(2, r.users.isEmpty() ? QStringLiteral("—") : QString::number(r.users.size()));
+        // The usage badge of a file: how many layers use it, or unused (grey)
+        it->setText(2, r.users.isEmpty() ? QStringLiteral("unused") : QStringLiteral("● %1 layer%2").arg(r.users.size()).arg(r.users.size() > 1 ? QStringLiteral("s") : QString()));
         it->setTextAlignment(2, Qt::AlignCenter);
         const QString usedBy = r.users.isEmpty() ? QStringLiteral("Unused (imported to the Media Bin)")
                                                  : QStringLiteral("Used by:\n") + r.users.join('\n');
@@ -1216,6 +1217,9 @@ void MediaBin::updateButtons()
                           !m_tree->selectedItems().first()->data(0, MissingRole).toBool();
     m_load->setEnabled(loadable);
     m_newLayer->setEnabled(loadable);
+    // A missing file is relinked: the button says so
+    const bool missing = m_tree->selectedItems().size() == 1 && m_tree->selectedItems().first()->data(0, MissingRole).toBool();
+    m_relink->setText(missing ? QStringLiteral("Relink") : QStringLiteral("Replace…"));
     m_relink->setEnabled(m_tree->selectedItems().size() == 1 && replaceable(m_tree->selectedItems().first()));
     m_remove->setEnabled(removable);
     m_reveal->setEnabled(any && !m_tree->selectedItems().first()->data(0, MissingRole).toBool() &&
