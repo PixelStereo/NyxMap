@@ -60,11 +60,16 @@ void Engine::newProject()
 {
     clearProject();
     m_devices->add(pxs::devices::Kind::Midi);
-    DmxOutput output = DmxOutput::defaults(pxs::dmx::Protocol::ArtNet);
-    output.id = 1;
-    output.name = QStringLiteral("Art-Net 1");
-    output.sourceName = QStringLiteral("NyxMap");
-    m_devices->setDmxOutputs({output}); // the devices keep the DMX outputs
+    // A new project has an Art-Net and an sACN output, in the Ports; the devices keep them
+    DmxOutput artNet = DmxOutput::defaults(pxs::dmx::Protocol::ArtNet);
+    artNet.id = 1;
+    artNet.name = QStringLiteral("Art-Net 1");
+    artNet.sourceName = QStringLiteral("NyxMap");
+    DmxOutput sacn = DmxOutput::defaults(pxs::dmx::Protocol::Sacn);
+    sacn.id = 2;
+    sacn.name = QStringLiteral("sACN 1");
+    sacn.sourceName = QStringLiteral("NyxMap");
+    m_devices->setDmxOutputs({artNet, sacn});
     setFixturePatch(FixturePatch());
     ensureViewport(); // a new project shows its composition through one viewport
     ensureSequence();
