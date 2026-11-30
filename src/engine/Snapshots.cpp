@@ -1018,6 +1018,7 @@ void Engine::recallSnapshotCopy(const Snapshot &m, int i)
         m_recalledPreset = 0;
     }
     if (!m.views.isEmpty()) emit viewsRecalled(m.views);
+    recallTimelines(m.timelines);
     if (m.layers.isEmpty() && m.composition.isEmpty() && m.interactions.isEmpty() && m.fixtures.isEmpty() &&
         interactions().empty())
         return;
@@ -1710,6 +1711,7 @@ QJsonObject Engine::snapshotToJson(const Snapshot &m, const QString &dir) const
     if (!m.interactions.isEmpty()) out["interactions"] = m.interactions;
     if (!m.fixtures.isEmpty()) out["fixtures"] = m.fixtures;
     if (!m.views.isEmpty()) out["views"] = m.views;
+    if (!m.timelines.isEmpty()) out["timelines"] = m.timelines;
     if (!m.thumbnail.isNull()) {
         QByteArray png;
         QBuffer buf(&png);
@@ -1732,6 +1734,7 @@ Engine::Snapshot Engine::snapshotFromJson(const QJsonObject &o, const QString &d
     m.interactions = o.value("interactions").toArray();
     m.fixtures = o.value("fixtures").toArray();
     m.views = o.value("views").toObject();
+    m.timelines = o.value("timelines").toArray();
     for (const QJsonValue &v : o.value("layers").toArray()) {
         QJsonObject l = v.toObject();
         auto resolve = [&](QJsonObject x) {

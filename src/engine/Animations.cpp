@@ -1071,23 +1071,64 @@ QJsonArray Engine::animationsToJson() const
     return out;
 }
 
+// A timeline as animationsToJson writes it: its id, name, transport and tracks
+static Animation timelineFromJson(const QJsonObject &o)
+{
+    Animation a;
+    a.id = o.value("id").toString().toULongLong();
+    a.name = o.value("name").toString();
+    animTransportFromJson(a, o);
+    for (const QJsonValue &tv : o.value("tracks").toArray()) {
+        const QJsonObject to = tv.toObject();
+        AnimTrack t;
+        t.layer = to.value("layer").toString().toULongLong();
+        t.param = to.value("param").toString();
+        animTrackFromJson(t, to, a.duration);
+        a.tracks.push_back(t);
+    }
+    return a;
+}
+
+QJsonArray Engine::captureTimelines() const
+{
+    Lock lk(&m_mutex);
+    QJsonArray out = animationsToJson();
+    for (int k = 0; k < int(out.size()) && k < int(m_animations.size()); ++k) {
+        QJsonObject o = out[k].toObject();
+        o["clock"] = m_animations[size_t(k)].clock; // where it is, playing or not
+        out[k] = o;
+    }
+    return out;
+}
+
+void Engine::recallTimelines(const QJsonArray &stored)
+{
+    for (const QJsonValue &v : stored) {
+        const QJsonObject o = v.toObject();
+        const Animation a = timelineFromJson(o);
+        if (!a.id) continue;
+        const int i = indexOfAnimation(a.id);
+        if (i < 0) addAnimation(a, -1);
+        else setAnimation(i, a); // its definition; its transport is set below
+        const double clock = o.value("clock").toDouble();
+        const QString state = o.value("state").toString();
+        if (state == QLatin1String("playing")) {
+            controlAnimation(a.id, AnimAction::Seek, clock);
+            controlAnimation(a.id, AnimAction::Play);
+        } else if (state == QLatin1String("paused")) {
+            controlAnimation(a.id, AnimAction::Seek, clock);
+            controlAnimation(a.id, AnimAction::Pause);
+        } else {
+            controlAnimation(a.id, AnimAction::Stop);
+        }
+    }
+}
+
 void Engine::animationsFromJson(const QJsonArray &arr)
 {
     m_animations.clear();
     for (const QJsonValue &v : arr) {
-        const QJsonObject o = v.toObject();
-        Animation a;
-        a.id = o.value("id").toString().toULongLong();
-        a.name = o.value("name").toString();
-        animTransportFromJson(a, o);
-        for (const QJsonValue &tv : o.value("tracks").toArray()) {
-            const QJsonObject to = tv.toObject();
-            AnimTrack t;
-            t.layer = to.value("layer").toString().toULongLong();
-            t.param = to.value("param").toString();
-            animTrackFromJson(t, to, a.duration);
-            a.tracks.push_back(t);
-        }
+        Animation a = timelineFromJson(v.toObject());
         bool taken = !a.id;
         for (const Animation &x : m_animations) taken = taken || x.id == a.id;
         if (taken) a.id = 0;

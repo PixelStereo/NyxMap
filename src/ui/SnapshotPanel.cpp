@@ -1501,6 +1501,7 @@ void SnapshotPanel::store()
     m.composition = m_engine->captureComposition();
     m.interactions = m_engine->captureInteractions();
     m.fixtures = m_engine->captureFixtures();
+    m.timelines = m_engine->captureTimelines();
     if (QSettings().value(QStringLiteral("snapshots/views"), false).toBool()) m.views = m_engine->currentViews();
     m.thumbnail = m_engine->grabOutput().scaled(kThumb * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     const int sel = selected();
@@ -1546,6 +1547,7 @@ void SnapshotPanel::updateSnapshot(int i)
                 m.layers[row] = update(stored, m_engine->layerJson(live));
         }
         m.composition = update(m.composition, m_engine->captureComposition());
+        m.timelines = m_engine->captureTimelines();
         auto updateRows = [&](QJsonArray &stored, const QJsonArray &live) {
             for (int row = 0; row < stored.size(); ++row)
                 for (const auto &now : live)

@@ -477,6 +477,9 @@ public:
         // "included", "timing", "easing" and "delay" as an interaction's: [{"id", "name", "included", "params"}]
         // (one made since, or one it leaves out, is left alone; one removed since is not made again)
         QJsonArray fixtures;
+        // Every timeline: its definition and its transport (playing, paused or stopped, where it was), as the project
+        // holds them; recalled as they were (a timeline it does not have is left as it is)
+        QJsonArray timelines;
         // The interface's views (how many, what each shows, zoom, fixtures, the layer selected), held only when the
         // settings say snapshots hold them; empty: the views are left as they are
         QJsonObject views;
@@ -495,6 +498,8 @@ public:
     static QStringList interactionKeys(); // the keys of an interaction's values, in their order
     static QStringList interactionKeys(const Interaction &it); // and its filters' (filters/<n>/enable, a, b)
     QJsonArray captureFixtures() const;   // every fixture's values (enable, solo, intensity), all included
+    QJsonArray captureTimelines() const;  // every timeline's definition and transport, as a snapshot holds them
+    void recallTimelines(const QJsonArray &stored); // a snapshot's timelines: their definitions, then their transport
     // The recall's part for the fixtures: the intensity fades in its time, on / off and solo are set at once
     void applyFixtures(const QJsonArray &states, double fade);
     static QStringList fixtureKeys();     // the keys of a fixture's values: "enable", "solo", "intensity"
