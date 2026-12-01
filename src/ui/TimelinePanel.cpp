@@ -418,9 +418,11 @@ QByteArray TimelineEditor::targetsKey() const
         if (seen.contains(track.layer)) continue;
         seen.insert(track.layer);
         key += QByteArray::number(track.layer) + ':';
-        if (const Layer *l = m_engine->layer(m_engine->indexOfId(track.layer)))
-            key += l->name.toUtf8() + ':' + QByteArray::number(int(l->type)) + ':' + QByteArray::number(qulonglong(l->effects.size())) + ':' +
-                   l->sourcePath.toUtf8();
+        if (const Layer *l = m_engine->layer(m_engine->indexOfId(track.layer))) {
+            key += l->name.toUtf8() + ':' + QByteArray::number(int(l->type)) + ':' + l->sourcePath.toUtf8() + ':';
+            // Its FX, each one: one removed and another added keeps their number, not their numbers
+            for (const auto &fx : l->effects) key += QByteArray::number(quintptr(fx.get())) + '/' + fx->name().toUtf8() + ';';
+        }
         key += '\n';
     }
     for (const Interaction &it : m_engine->interactions()) key += QByteArray::number(it.id) + it.name.toUtf8() + '\n';

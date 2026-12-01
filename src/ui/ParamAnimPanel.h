@@ -72,6 +72,7 @@ protected:
     void loaded() override;
     void bindDriverWidget(QWidget *widget, int axis, const QString &suffix) override;
     void syncDrivenValues() override;
+    ::TrackRow *makeRow(int index) override { return new ::TrackRow(this, index); } // named after its number
 
   private:
     // Its host is made before the editor is (the editor is made with it), then kept
