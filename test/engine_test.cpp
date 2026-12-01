@@ -60,6 +60,7 @@ int runRecallIntegrityTests(Engine &engine);
 int runGoldenRenderTests(Engine &e, const QString &root, const QString &tmp); // golden_render.cpp
 int runOperatorStateTests(Engine &e);
 int runRecallDelayTests(Engine &e); // recall_delay.cpp
+int runStepFadeTests(Engine &e);    // step_fade.cpp
 int runEmergencyStopTests(Engine &e); // emergency_stop.cpp
 int runPreviewSourceTests(Engine &e, const QString &tmp);
 int runColorAnimationTests(Engine &engine, const QString &root);
@@ -205,6 +206,9 @@ int main(int argc, char **argv)
     if (area("recall_delay")) {
         failures += runRecallDelayTests(e);
     } // recall_delay
+    if (area("step_fade")) {
+        failures += runStepFadeTests(e);
+    } // step_fade
     if (area("golden")) {
         failures += runGoldenRenderTests(e, root, tmp);
     } // golden

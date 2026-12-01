@@ -319,6 +319,18 @@ static double stepDefaultFade(Engine *engine, const Sequencer::Step &st)
 constexpr int kStepKindRole = Qt::UserRole + 1;
 constexpr int kStepDepthRole = Qt::UserRole + 2;
 constexpr int kStepExpandedRole = Qt::UserRole + 3;
+constexpr int kFadeModeRole = Qt::UserRole + 4; // the Fade cell: "Scale", "Uniform" or nothing (Follow)
+constexpr int kFadeEndRole = Qt::UserRole + 5;  // and when the last value gets there, when that is after the fade (seconds)
+
+static QString fadeModeName(StepFade::Mode mode)
+{
+    switch (mode) {
+    case StepFade::Mode::Scale: return QStringLiteral("Scale");
+    case StepFade::Mode::Uniform: return QStringLiteral("Uniform");
+    case StepFade::Mode::Follow: break;
+    }
+    return QStringLiteral("Follow");
+}
 constexpr int kStepIndent = 16;
 constexpr int kDisclosureWidth = 26;
 using theme::CueKind;
@@ -356,8 +368,13 @@ public:
             const double beats = idx.data(Qt::EditRole).toDouble();
             option->text = beats > 0 ? QStringLiteral("%1 beat%2").arg(beats, 0, 'g', 4).arg(beats == 1 ? "" : "s") : QStringLiteral("off");
         }
-        if (idx.column() == ColFade && idx.data(Qt::EditRole).isValid())
-            option->text = QStringLiteral("%1 s").arg(idx.data(Qt::EditRole).toDouble(), 0, 'g', 4);
+        if (idx.column() == ColFade && idx.data(Qt::EditRole).isValid()) { // [mode] fade ↦ where the last value ends
+            const QString mode = idx.data(kFadeModeRole).toString();
+            const double end = idx.data(kFadeEndRole).toDouble();
+            option->text = (mode.isEmpty() ? QString() : mode + QStringLiteral("  "))
+                         + QStringLiteral("%1 s").arg(idx.data(Qt::EditRole).toDouble(), 0, 'g', 4)
+                         + (end > 0 ? QStringLiteral(" ↦ %1").arg(end, 0, 'g', 4) : QString());
+        }
     }
 
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
@@ -618,7 +635,8 @@ class StepTimeEditor : public QFrame
 {
 public:
     StepTimeEditor(QWidget *parent, const QString &suffix, double pre, const QString &action, double post, bool postCounts,
-                   double defaultFade, double fadeOverride, std::function<void(double, double, double)> apply)
+                   double defaultFade, double storedLength, const StepFade &stepFade,
+                   std::function<void(double, double, const StepFade &)> apply)
         : QFrame(parent, Qt::Popup), m_apply(std::move(apply))
     {
         setObjectName(QStringLiteral("stepTimeEditor"));
@@ -648,14 +666,33 @@ public:
         if (defaultFade >= 0) {
             m_override = new QCheckBox(QStringLiteral("Override fade"));
             m_override->setObjectName(QStringLiteral("stepFadeOverride"));
-            m_override->setChecked(fadeOverride >= 0);
-            m_fade = field("stepFade", fadeOverride >= 0 ? fadeOverride : defaultFade);
+            m_override->setChecked(stepFade.seconds >= 0);
+            m_fade = field("stepFade", stepFade.seconds >= 0 ? stepFade.seconds : defaultFade);
             m_fade->setSuffix(QStringLiteral(" s"));
             m_fade->setEnabled(m_override->isChecked());
-            m_override->setToolTip(QStringLiteral("Replace the cue's default fade for this step. Individual times and delays still apply."));
+            m_override->setToolTip(QStringLiteral("Give this step its own time for the snapshot or preset it recalls"));
+            m_mode = new QComboBox;
+            m_mode->setObjectName(QStringLiteral("stepFadeMode"));
+            m_mode->addItem(QStringLiteral("Follow"), int(StepFade::Mode::Follow));
+            m_mode->addItem(QStringLiteral("Scale"), int(StepFade::Mode::Scale));
+            m_mode->addItem(QStringLiteral("Uniform"), int(StepFade::Mode::Uniform));
+            m_mode->setItemData(0, QStringLiteral("Values with a time of their own keep it; the others take this one"), Qt::ToolTipRole);
+            m_mode->setItemData(1, QStringLiteral("Every stored time and delay stretched together: the longest ends at this time"), Qt::ToolTipRole);
+            m_mode->setItemData(2, QStringLiteral("Every value over this time, without delay. Cuts stay cuts"), Qt::ToolTipRole);
+            m_mode->setCurrentIndex(int(stepFade.mode));
+            m_mode->setEnabled(m_override->isChecked());
+            m_curve = stepFade.curve;
             connect(m_override, &QCheckBox::toggled, m_fade, &QWidget::setEnabled);
+            connect(m_override, &QCheckBox::toggled, m_mode, &QWidget::setEnabled);
+            // Scale from the snapshot's fade would shorten it at once: it starts from its whole length (its longest value)
+            connect(m_mode, &QComboBox::currentIndexChanged, this, [this, defaultFade, storedLength] {
+                if (StepFade::Mode(m_mode->currentData().toInt()) == StepFade::Mode::Scale && storedLength > 0
+                    && std::abs(m_fade->value() - defaultFade) < 1e-6)
+                    m_fade->setValue(storedLength);
+            });
             grid->addWidget(m_override, 2, 0);
             grid->addWidget(m_fade, 2, 1);
+            grid->addWidget(m_mode, 2, 2);
         }
         grid->addWidget(new QLabel(QStringLiteral("Post-wait")), 3, 0);
         grid->addWidget(m_post, 3, 1);
@@ -682,7 +719,13 @@ protected:
             m_pre->interpretText();
             m_post->interpretText();
             if (m_fade) m_fade->interpretText();
-            m_apply(m_pre->value(), m_post->value(), m_override && m_override->isChecked() ? m_fade->value() : -1);
+            StepFade fade;
+            fade.curve = m_curve;
+            if (m_override && m_override->isChecked()) {
+                fade.seconds = m_fade->value();
+                fade.mode = StepFade::Mode(m_mode->currentData().toInt());
+            }
+            m_apply(m_pre->value(), m_post->value(), fade);
         }
         deleteLater();
     }
@@ -691,7 +734,9 @@ private:
     QDoubleSpinBox *m_pre, *m_post;
     QDoubleSpinBox *m_fade = nullptr;
     QCheckBox *m_override = nullptr;
-    std::function<void(double, double, double)> m_apply;
+    QComboBox *m_mode = nullptr;
+    int m_curve = -1;
+    std::function<void(double, double, const StepFade &)> m_apply;
     bool m_applied = false;
 };
 
@@ -1188,17 +1233,18 @@ void SequenceWindow::openTimeEditor(int row, bool post)
     const Sequencer::Step &st = *found;
     const double length = m_engine->sequencer().stepDuration(st, s.beats ? m_engine->beatClock().secondsPerBeat() : 1.0);
     const double defaultFade = stepDefaultFade(m_engine, st);
+    const double storedLength = st.preset ? m_engine->presetDuration(st.preset) : st.snapshot ? m_engine->snapshotDuration(st.snapshot) : -1;
     auto *editor = new StepTimeEditor(this, s.beats ? QStringLiteral(" beats") : QStringLiteral(" s"), st.preWait,
                                       QStringLiteral("%1 s").arg(seconds(length)), st.postWait,
                                       actionOfRow(row) >= 0 || st.next != Sequencer::StepContinue::Wait,
-                                      defaultFade, st.fadeOverride, [this, cur, row, defaultFade](double pre, double postWait, double fadeOverride) {
+                                      defaultFade, storedLength, st.fade(), [this, cur, row, defaultFade](double pre, double postWait, StepFade fade) {
         Sequencer::Sequence edited = m_engine->sequencer().sequence(cur);
         Sequencer::Step *target = stepAt(edited, row);
         if (!target) return;
         Sequencer::Step &step = *target;
-        if (defaultFade < 0) fadeOverride = step.fadeOverride;
-        if (step.preWait == pre && step.postWait == postWait && step.fadeOverride == fadeOverride) return;
-        step.fadeOverride = fadeOverride;
+        if (defaultFade < 0) fade = step.fade();
+        if (step.preWait == pre && step.postWait == postWait && step.fade() == fade) return;
+        step.setFade(fade);
         step.preWait = pre;
         step.postWait = postWait;
         applySequence(cur, edited);
@@ -1284,12 +1330,12 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
     Sequencer::Sequence shown = cs;
     if (const Sequencer::Step *st = stepAt(shown, row); st && st->timeline)
         fillActionMenu(menu->addMenu(QStringLiteral("Timeline action")), row);
-    if (const auto *step = stepAt(shown, row); step && step->fadeOverride >= 0 && stepDefaultFade(m_engine, *step) >= 0)
+    if (const auto *step = stepAt(shown, row); step && !step->fade().isDefault() && stepDefaultFade(m_engine, *step) >= 0)
         menu->addAction(QStringLiteral("Use the Snapshot's Fade (%1 s)").arg(stepDefaultFade(m_engine, *step), 0, 'g', 4), this, [this, row] {
             const int cur = m_engine->sequencer().current();
             Sequencer::Sequence edited = m_engine->sequencer().sequence(cur);
             if (Sequencer::Step *target = stepAt(edited, row)) {
-                target->fadeOverride = -1;
+                target->setFade({}); // its time, its mode and its curve: the content's again
                 applySequence(cur, edited);
                 emit this->edited();
             }
@@ -1741,14 +1787,20 @@ void SequenceWindow::refresh()
             const bool own = st.fadeOverride >= 0;
             fade->setData(Qt::EditRole, own ? st.fadeOverride : byDefault);
             fade->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
+            if (own && st.fadeMode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(st.fadeMode));
+            // Values with longer times of their own, or delays: the step lasts beyond its fade
+            const double ends = m_engine->sequencer().stepDuration(st);
+            if (std::isfinite(ends) && ends > (own ? st.fadeOverride : byDefault) + 1e-3) fade->setData(kFadeEndRole, ends);
             if (!own) {
                 QFont italic = fade->font();
                 italic.setItalic(true);
                 fade->setFont(italic);
                 fade->setForeground(QColor(140, 140, 140));
             }
-            fade->setToolTip(own ? QStringLiteral("This step's own fade (the snapshot's: %1 s)").arg(byDefault, 0, 'g', 4)
-                                 : QStringLiteral("The snapshot's fade: double-click to give this step its own"));
+            fade->setToolTip((own ? QStringLiteral("This step's own fade, %1 (the snapshot's: %2 s)").arg(fadeModeName(st.fadeMode)).arg(byDefault, 0, 'g', 4)
+                                  : QStringLiteral("The snapshot's fade: double-click to give this step its own"))
+                             + QStringLiteral("\n↦ when its last value gets there, if later (its values' own times and delays)")
+                             + QStringLiteral("\nFollow, Scale, Uniform: in the step's times (double-click its Time)"));
         } else
             fade->setFlags(kRowFlags); // a timeline, a sequence, a group: no fade of its own
         m_steps->setItem(row, ColFade, fade);

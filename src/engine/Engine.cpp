@@ -55,6 +55,9 @@ public:
     void recallSnapshot(int index, double fade) override { m_e.recallSnapshot(index, fade); }
     bool recallSnapshotById(quint64 id, double fade) override { return m_e.recallSnapshotById(id, fade); }
     double snapshotDuration(quint64 id, double fade) const override { return m_e.snapshotDuration(id, fade); }
+    void recallSnapshotTimed(int index, const StepFade &fade) override { m_e.recallSnapshot(index, fade); }
+    bool recallSnapshotByIdTimed(quint64 id, const StepFade &fade) override { return m_e.recallSnapshotById(id, fade); }
+    double snapshotDurationTimed(quint64 id, const StepFade &fade) const override { return m_e.snapshotDuration(id, fade); }
     QJsonObject captureBeforeRecall(quint64 id) const override
     {
         return QJsonObject{{"layers", m_e.captureRecallLayersById(id)},
@@ -65,6 +68,11 @@ public:
     int indexOfPreset(quint64 id) const override { return m_e.indexOfPreset(id); }
     void recallPreset(int index, double fade) override { m_e.recallPreset(index, fade); }
     double presetDuration(quint64 id, double fade) const override { return m_e.presetDuration(id, fade); }
+    void recallPresetTimed(int index, const StepFade &fade, const pxs::core::tree::Preset &) override { m_e.recallPreset(index, fade); }
+    double presetDurationTimed(quint64 id, const StepFade &fade, const pxs::core::tree::Preset &) const override
+    {
+        return m_e.presetDuration(id, fade);
+    }
     void finishRecalls() override { m_e.finishRecalls(); }
     void controlAnimation(quint64 id, AnimAction action, double value, AnimLoop loop, int repeat) override
     {

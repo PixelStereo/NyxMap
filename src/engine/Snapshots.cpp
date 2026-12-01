@@ -430,28 +430,92 @@ void Engine::stepScheduledRecall(double dt)
 // A preset's recall
 // Each layer's values on their way, as a snapshot's are (only these: the other values, the source, the visibility
 // are left alone); the composition's level and volume with its own fade, its other values at once
-double Engine::presetDuration(quint64 id, double fadeOverride) const
+// Its longest time at its own fade: the mesh it moves, and each value's delay and time
+double Engine::presetLength(const Preset &p)
 {
-    Lock lock(&m_mutex);
-    const int index = indexOfPreset(id);
-    if (index < 0) return 0;
-    const auto p = preset(index);
-    const double fade = fadeOverride < 0 ? p.fade : fadeOverride;
-    double duration = p.geometry.isEmpty() ? 0.0 : std::max(0.0, fade);
+    const double fade = std::max(0.0, p.fade);
+    double duration = p.geometry.isEmpty() ? 0.0 : fade;
     for (auto it = p.categories.begin(); it != p.categories.end(); ++it) {
         const int parts = it.key().section(':', 1).toInt();
         if ((parts & PartSpatial) && !(parts & PartSource) && it.value().toObject().contains("mesh"))
-            duration = std::max(duration, std::max(0.0, fade));
+            duration = std::max(duration, fade);
     }
     for (const auto &value : p.values)
         duration = std::max(duration, std::max(0.0, value.delay) + std::max(0.0, value.time < 0 ? fade : value.time));
     return duration;
 }
 
+double Engine::presetDuration(quint64 id, double fadeOverride) const
+{
+    StepFade fade;
+    fade.seconds = fadeOverride;
+    return presetDuration(id, fade);
+}
+
+double Engine::presetDuration(quint64 id, const StepFade &fade) const
+{
+    Lock lock(&m_mutex);
+    const int index = indexOfPreset(id);
+    if (index < 0) return 0;
+    auto p = preset(index);
+    applyStepFade(p, fade);
+    return presetLength(p);
+}
+
+// A step's timing on a preset (Engine::applyStepFade): a value with a time of 0 is a cut, a negative time follows the fade
+void Engine::applyStepFade(Preset &p, const StepFade &fade)
+{
+    if (fade.seconds < 0) return;
+    const double seconds = std::clamp(fade.seconds, 0.0, 3600.0);
+    switch (fade.mode) {
+    case StepFade::Mode::Follow:
+        p.fade = seconds;
+        break;
+    case StepFade::Mode::Scale: {
+        const double stored = presetLength(p);
+        if (stored <= 0) {
+            p.fade = seconds;
+            break;
+        }
+        const double f = seconds / stored;
+        p.fade = std::max(0.0, p.fade) * f;
+        for (auto &value : p.values) {
+            if (value.time > 0) value.time *= f;
+            value.delay = std::max(0.0, value.delay) * f;
+        }
+        break;
+    }
+    case StepFade::Mode::Uniform:
+        p.fade = seconds;
+        for (auto &value : p.values) {
+            if (value.time > 0) value.time = seconds;
+            value.delay = 0;
+        }
+        break;
+    }
+}
+
+void Engine::recallPreset(int i, const StepFade &fade)
+{
+    if (fade.mode == StepFade::Mode::Follow) {
+        recallPreset(i, fade.seconds);
+        return;
+    }
+    Preset p = preset(i);
+    if (!p.id) return;
+    applyStepFade(p, fade);
+    recallPresetCopy(p);
+}
+
 void Engine::recallPreset(int i, double fadeOverride)
 {
     Preset p = preset(i);
     if (fadeOverride >= 0) p.fade = fadeOverride;
+    recallPresetCopy(p);
+}
+
+void Engine::recallPresetCopy(Preset p)
+{
     if (!p.id) return;
     if (!p.views.isEmpty()) emit viewsRecalled(p.views);
     resumeAfterStop();
@@ -1005,6 +1069,28 @@ void Engine::recallSnapshot(int i, double fadeOverride)
     auto copy = snapshot(i);
     if (fadeOverride >= 0) copy.fade = fadeOverride;
     recallSnapshotCopy(copy, i);
+}
+
+void Engine::recallSnapshot(int i, const StepFade &fade)
+{
+    auto copy = snapshot(i);
+    applyStepFade(copy, fade);
+    recallSnapshotCopy(copy, i);
+}
+
+bool Engine::recallSnapshotById(quint64 id, const StepFade &fade)
+{
+    Snapshot m;
+    int i;
+    {
+        Lock lk(&m_mutex);
+        i = indexOfSnapshot(id);
+        if (i < 0) return false;
+        m = resolveMedia(m_snapshots[size_t(i)]);
+    }
+    applyStepFade(m, fade);
+    recallSnapshotCopy(m, i);
+    return true;
 }
 
 bool Engine::recallSnapshotById(quint64 id, double fadeOverride)
@@ -1774,17 +1860,31 @@ Engine::Snapshot Engine::snapshotFromJson(const QJsonObject &o, const QString &d
     return m;
 }
 
-// A snapshot's action: its longest time
-double Engine::snapshotDuration(quint64 id, double fadeOverride) const
+// The parts of a snapshot that a recall times: its layers (not the viewports), its composition, interactions and fixtures,
+// those it includes
+template <typename Fn> static void forEachTimed(Engine::Snapshot &m, Fn fn)
 {
-    Lock lk(&m_mutex);
-    const Snapshot *m = nullptr;
-    for (const Snapshot &x : m_snapshots)
-        if (x.id == id) m = &x;
-    if (!m) return 0;
-    const double fade = fadeOverride < 0 ? m->fade : fadeOverride;
+    for (int i = 0; i < m.layers.size(); ++i) {
+        QJsonObject o = m.layers[i].toObject();
+        if (!o.value("included").toBool(true) || o.value("viewport").toBool()) continue;
+        if (fn(o)) m.layers[i] = o;
+    }
+    if (!m.composition.isEmpty() && m.composition.value("included").toBool(true)) fn(m.composition);
+    for (QJsonArray *list : {&m.interactions, &m.fixtures})
+        for (int i = 0; i < list->size(); ++i) {
+            QJsonObject o = (*list)[i].toObject();
+            if (!o.value("included").toBool(true)) continue;
+            if (fn(o)) (*list)[i] = o;
+        }
+}
+
+// A snapshot's action: its longest time, at its own fade
+double Engine::snapshotLength(const Snapshot &snapshot)
+{
+    Snapshot m = snapshot;
+    const double fade = std::max(0.0, m.fade);
     double d = 0;
-    auto scan = [&](const QJsonObject &o) {
+    forEachTimed(m, [&](QJsonObject &o) {
         const QJsonObject timing = o.value("timing").toObject();
         const QJsonObject delay = o.value("delay").toObject();
         d = std::max(d, fade);
@@ -1794,19 +1894,71 @@ double Engine::snapshotDuration(quint64 id, double fadeOverride) const
         for (auto it = delay.begin(); it != delay.end(); ++it)
             if (it.value().isDouble())
                 d = std::max(d, delayOf(delay, it.key()) + timeOf(timing, it.key(), fade));
-    };
-    for (const QJsonValue &v : m->layers) {
-        const QJsonObject o = v.toObject();
-        if (o.value("included").toBool(true) && !o.value("viewport").toBool()) scan(o);
-    }
-    if (!m->composition.isEmpty() && m->composition.value("included").toBool(true))
-        scan(m->composition);
-    for (const QJsonArray *list : {&m->interactions, &m->fixtures})
-        for (const QJsonValue &v : *list) {
-            const QJsonObject o = v.toObject();
-            if (o.value("included").toBool(true)) scan(o);
-        }
+        return false;
+    });
     return d;
+}
+
+// A step's timing on a snapshot (Engine::applyStepFade). A time of its own is a number in "timing" (0: a cut); a value
+// without one follows the fade. Uniform sets the times of their own rather than removing them: a value would otherwise
+// take a group's time (timingKeyOf), a cut among them
+void Engine::applyStepFade(Snapshot &m, const StepFade &fade)
+{
+    if (fade.seconds < 0) return;
+    const double seconds = std::clamp(fade.seconds, 0.0, 3600.0);
+    if (fade.mode == StepFade::Mode::Follow) {
+        m.fade = seconds;
+        return;
+    }
+    double f = 1;
+    if (fade.mode == StepFade::Mode::Scale) {
+        const double stored = snapshotLength(m);
+        if (stored <= 0) {
+            m.fade = seconds;
+            return;
+        }
+        f = seconds / stored;
+        m.fade = std::max(0.0, m.fade) * f;
+    } else {
+        m.fade = seconds;
+    }
+    const bool scale = fade.mode == StepFade::Mode::Scale;
+    forEachTimed(m, [&](QJsonObject &o) {
+        QJsonObject timing = o.value("timing").toObject();
+        QJsonObject delay = o.value("delay").toObject();
+        for (auto it = timing.begin(); it != timing.end(); ++it)
+            if (it.value().isDouble()) {
+                const double t = std::clamp(it.value().toDouble(), 0.0, 600.0);
+                if (t > 0) it.value() = scale ? t * f : seconds;
+            }
+        for (auto it = delay.begin(); it != delay.end(); ++it)
+            if (it.value().isDouble()) it.value() = scale ? std::clamp(it.value().toDouble(), 0.0, 600.0) * f : 0.0;
+        if (!timing.isEmpty()) o["timing"] = timing;
+        if (!delay.isEmpty()) o["delay"] = delay;
+        return true;
+    });
+}
+
+double Engine::snapshotDuration(quint64 id, double fadeOverride) const
+{
+    StepFade fade;
+    fade.seconds = fadeOverride;
+    return snapshotDuration(id, fade);
+}
+
+double Engine::snapshotDuration(quint64 id, const StepFade &fade) const
+{
+    Snapshot m;
+    {
+        Lock lk(&m_mutex);
+        const Snapshot *found = nullptr;
+        for (const Snapshot &x : m_snapshots)
+            if (x.id == id) found = &x;
+        if (!found) return 0;
+        m = *found;
+    }
+    applyStepFade(m, fade);
+    return snapshotLength(m);
 }
 
 // ---------------------------------------------------------------------------

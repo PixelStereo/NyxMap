@@ -1516,9 +1516,16 @@ void SnapshotPanel::store()
 
 void SnapshotPanel::recall(int i, double fadeOverride)
 {
+    StepFade fade;
+    fade.seconds = fadeOverride;
+    recall(i, fade);
+}
+
+void SnapshotPanel::recall(int i, const StepFade &fade)
+{
     if (i < 0 || i >= m_engine->snapshotCount()) return;
-    if (m_engine->sequencer().requestSnapshot(m_engine->snapshot(i).id, fadeOverride)) return;
-    m_undo->push(new cmd::RecallSnapshot(m_engine, i, fadeOverride));
+    if (m_engine->sequencer().requestSnapshot(m_engine->snapshot(i).id, fade)) return;
+    m_undo->push(new cmd::RecallSnapshot(m_engine, i, fade));
     emit recalled();
 }
 

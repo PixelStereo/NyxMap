@@ -1,11 +1,10 @@
 # TouchDesigner components
 
 
-Windows and macOS can import `.tox` files through TouchEngine. The SDK is optional: before downloading it,
-`build.sh` / `build.ps1` ask whether you have accepted the TouchDesigner licence and accept the SDK's
-[Shared Use License](https://github.com/PixelStereo/NyxMap/blob/main/licenses/touchengine.txt). Non-interactive builds leave it disabled unless given
-`--accept-touchengine-license` (or `-DNYXMAP_ACCEPT_TOUCHENGINE_LICENSE=ON` with CMake).
-Use `--no-touchengine` to decline without a prompt. Changing the flag reconfigures an existing build.
+Windows and macOS can import `.tox` files through TouchEngine. The SDK is optional: `build.sh` / `build.ps1` include it
+by default, which means you have accepted the TouchDesigner licence and accept the SDK's
+[Shared Use License](https://github.com/PixelStereo/NyxMap/blob/main/licenses/touchengine.txt); `--no-touchengine` leaves it out.
+With CMake directly it is off unless `-DNYXMAP_ACCEPT_TOUCHENGINE_LICENSE=ON`. Changing the flag reconfigures an existing build.
 The platform CI builds explicitly enable it and include the SDK and notices in their packages.
 On macOS, CMake stages and ad-hoc signs the SDK and its nested components for local builds, including test
 executables. This requires Apple's command-line tools; no Developer ID is required. Re-running `build.sh`

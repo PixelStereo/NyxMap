@@ -642,7 +642,7 @@ endif()
 # ---------------------------------------------------------------------------
 option(NYXMAP_TESTS "Build the engine tests" ON)
 if(NYXMAP_TESTS)
-  add_executable(nyxmap_tests EXCLUDE_FROM_ALL test/engine_test.cpp test/text_writing.cpp test/operator_state.cpp test/video_test.cpp test/cue_capture.cpp test/cue_lifecycle.cpp test/default_devices.cpp test/show_hold.cpp test/scene3d.cpp test/path3d.cpp test/instance3d.cpp test/output_color.cpp test/golden_render.cpp test/timeline_repeat.cpp test/timeline_events.cpp test/media_playhead.cpp test/show_actions.cpp test/interaction_actions.cpp test/interaction_filters.cpp test/color_animation.cpp test/xy_controls.cpp test/show_control.cpp test/preview_sources.cpp test/recall_delay.cpp test/recall_integrity.cpp test/emergency_stop.cpp test/psd_layers.cpp test/live_inputs.cpp test/clock_generators.cpp test/file_sources.cpp test/tox.cpp src/ui/Commands.cpp src/ui/LogModel.cpp)
+  add_executable(nyxmap_tests EXCLUDE_FROM_ALL test/engine_test.cpp test/text_writing.cpp test/operator_state.cpp test/video_test.cpp test/cue_capture.cpp test/cue_lifecycle.cpp test/default_devices.cpp test/show_hold.cpp test/scene3d.cpp test/path3d.cpp test/instance3d.cpp test/output_color.cpp test/golden_render.cpp test/timeline_repeat.cpp test/timeline_events.cpp test/media_playhead.cpp test/show_actions.cpp test/interaction_actions.cpp test/interaction_filters.cpp test/color_animation.cpp test/xy_controls.cpp test/show_control.cpp test/preview_sources.cpp test/recall_delay.cpp test/step_fade.cpp test/recall_integrity.cpp test/emergency_stop.cpp test/psd_layers.cpp test/live_inputs.cpp test/clock_generators.cpp test/file_sources.cpp test/tox.cpp src/ui/Commands.cpp src/ui/LogModel.cpp)
   target_include_directories(nyxmap_tests PRIVATE src/ui)
   target_link_libraries(nyxmap_tests PRIVATE nyxmap_engine)
   target_compile_options(nyxmap_tests PRIVATE ${NYXMAP_WARNINGS})
@@ -712,6 +712,7 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests output_color_state test/output_color_state.cpp)
   nyxmap_test_main(nyxmap_ui_tests color_timeline_ui test/color_timeline_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_events_ui test/timeline_events_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests timeline_track_targets_ui test/timeline_track_targets_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests audio_interaction_ui test/audio_interaction_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests interaction_actions_ui test/interaction_actions_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests animation_drivers test/animation_drivers.cpp)
@@ -857,7 +858,7 @@ if(NYXMAP_TESTS)
   # Start late in a busy run on a virtual GPU (the device's setup alone takes long under load): not a hang
   set_tests_properties(show_controls fixture_ui PROPERTIES TIMEOUT 120)
   set_tests_properties(remote_server audio_hits PROPERTIES TIMEOUT 120)
-  set_tests_properties(color_timeline_ui timeline_events_ui midi_virtual realtime_timing timeline_activity color_picker_ui
+  set_tests_properties(color_timeline_ui timeline_events_ui timeline_track_targets_ui midi_virtual realtime_timing timeline_activity color_picker_ui
     PROPERTIES TIMEOUT 30)
   set_tests_properties(show_clock decoder_alpha PROPERTIES TIMEOUT 15)
 
@@ -867,7 +868,7 @@ if(NYXMAP_TESTS)
     set_tests_properties(preset_actions cue_dispatch PROPERTIES RUN_SERIAL TRUE)
   endif()
 
-  foreach(area scene3d path3d instance3d show_control xy_controls color_animation output_color show_hold recall_integrity operator_state preview_sources emergency_stop cue_capture cue_lifecycle default_devices golden timeline_repeat timeline_events media_playhead show_actions interaction_actions interaction_filters recall_delay isf_safe video project playback undo structure compositing osc snapshots masks rendering thread publishing
+  foreach(area scene3d path3d instance3d show_control xy_controls color_animation output_color show_hold recall_integrity operator_state preview_sources emergency_stop cue_capture cue_lifecycle default_devices golden timeline_repeat timeline_events media_playhead show_actions interaction_actions interaction_filters recall_delay step_fade isf_safe video project playback undo structure compositing osc snapshots masks rendering thread publishing
           media sound layersource timecode interactions psd live_inputs clocks text_writing file_sources tox)
     add_test(NAME ${area} COMMAND nyxmap_tests --area ${area})
   endforeach()

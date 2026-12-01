@@ -3,10 +3,8 @@
 #
 #   --no-install            do not install anything (the requirements are there)
 #   --no-run                build only
-#   --accept-ndi-license    include NDI: you accept the NDI SDK License Agreement (https://ndi.video/sdk/)
-#   --no-ndi                without NDI, without asking
-#   --accept-touchengine-license  include TouchEngine: you have accepted its SDK and TouchDesigner terms
-#   --no-touchengine        without TouchEngine, without asking
+#   --no-ndi                without NDI (included by default: you accept the NDI SDK License Agreement, https://ndi.video/sdk/)
+#   --no-touchengine        without TouchEngine (included by default: you have accepted its SDK and TouchDesigner terms)
 #   --clean                 start from an empty build folder
 #   --debug                 a Debug build
 #
@@ -16,8 +14,8 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$Install = $true; $Run = $true; $Clean = $false; $Ndi = ""
-$Tox = ""; $Type = "Release"
+$Install = $true; $Run = $true; $Clean = $false; $Ndi = "ON"
+$Tox = "ON"; $Type = "Release"
 foreach ($a in $args) {
     switch ($a) {
         "--no-install" { $Install = $false }
@@ -28,7 +26,7 @@ foreach ($a in $args) {
         "--no-ndi" { $Ndi = "OFF" }
         "--accept-touchengine-license" { $Tox = "ON" }
         "--no-touchengine" { $Tox = "OFF" }
-        { $_ -in "-h", "--help" } { Get-Content $PSCommandPath -TotalCount 15 | ForEach-Object { $_ -replace '^# ?', '' }; exit 0 }
+        { $_ -in "-h", "--help" } { Get-Content $PSCommandPath -TotalCount 13 | ForEach-Object { $_ -replace '^# ?', '' }; exit 0 }
         default { Write-Host "Unknown option: $a (see build.ps1 --help)" -ForegroundColor Red; exit 2 }
     }
 }
@@ -145,22 +143,6 @@ if (Test-Path .git) {
     git submodule update --init --recursive; Native "git submodule update"
 } elseif (-not (Test-Path third_party\miniaudio\miniaudio.h)) {
     Fail "third_party\ is empty: clone the repository with git (git clone --recurse-submodules https://github.com/PixelStereo/NyxMap.git)"
-}
-
-if (-not $Tox) {
-    if (-not [Console]::IsInputRedirected) {
-        Write-Host "TouchEngine SDK: licenses/touchengine.txt (https://derivative.ca/UserGuide/TouchEngine)"
-        $answer = Read-Host "Have you accepted the TouchDesigner licence and do you accept the SDK terms? [y/N]"
-        $Tox = if ($answer -match '^[Yy]') { "ON" } else { "OFF" }
-    } else { $Tox = "OFF" }
-}
-
-# --- NDI: only with your agreement to the NDI SDK licence
-if (-not $Ndi) {
-    Write-Host "`nNDI (video over the network) comes from the NDI SDK, under the NDI SDK License Agreement:"
-    Write-Host "  https://ndi.video/sdk/"
-    $answer = Read-Host "Do you accept it, to include NDI in NyxMap? [y/N]"
-    $Ndi = if ($answer -match '^[YyOo]') { "ON" } else { "OFF" }
 }
 
 # --- Build

@@ -3,6 +3,8 @@
 #include <QApplication>
 #include <QJsonArray>
 #include <QThread>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QKeyEvent>
@@ -163,6 +165,7 @@ int main(int argc, char **argv)
         // One snapshot, two steps: each step fades it in its own time
         Engine::Snapshot faded = initial;
         faded.fade = 2;
+        faded.composition["timing"] = QJsonObject{{"opacity", 4.0}}; // a value with a longer time of its own: the snapshot lasts 4 s
         const auto shared = engine.snapshot(engine.addSnapshot(faded)).id;
         Sequencer::Sequence twice;
         twice.steps.resize(2);
@@ -185,6 +188,34 @@ int main(int argc, char **argv)
             for (auto *action : menu.actions())
                 if (action->text().startsWith("Use the Snapshot's Fade")) { action->trigger(); reset = true; }
             check(reset && current().steps[1].fadeOverride < 0, "back to the snapshot's fade from the menu");
+            check(steps->item(0, fadeColumn)->data(Qt::UserRole + 5).toDouble() == 4, "the Fade cell tells when its last value ends");
+
+            // Scale, in the step's times: it starts from the snapshot's whole length; the Fade cell names the mode
+            editor.openTimeEditor(1);
+            auto *window = editor.findChild<QFrame *>("stepTimeEditor");
+            auto *own = window ? window->findChild<QCheckBox *>("stepFadeOverride") : nullptr;
+            auto *mode = window ? window->findChild<QComboBox *>("stepFadeMode") : nullptr;
+            auto *seconds = window ? window->findChild<QDoubleSpinBox *>("stepFade") : nullptr;
+            check(own && mode && seconds && !mode->isEnabled(), "the step's mode, beside its own fade");
+            if (own && mode && seconds) {
+                own->setChecked(true);
+                mode->setCurrentIndex(int(StepFade::Mode::Scale));
+                check(seconds->value() == 4, "Scale starts from the snapshot's whole length");
+                seconds->setValue(8);
+                QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(seconds, &down);
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                const auto st = current().steps[1];
+                check(st.fadeMode == StepFade::Mode::Scale && st.fadeOverride == 8, "the step keeps Scale and its time");
+                check(engine.sequencer().stepDuration(st) == 8, "it lasts its time");
+                check(steps->item(1, fadeColumn)->data(Qt::UserRole + 4).toString() == "Scale", "the Fade cell names the mode");
+                QMenu again;
+                editor.fillStepMenu(&again, 1);
+                bool cleared = false;
+                for (auto *action : again.actions())
+                    if (action->text().startsWith("Use the Snapshot's Fade")) { action->trigger(); cleared = true; }
+                check(cleared && current().steps[1].fade().isDefault(), "back to the snapshot's: its mode too");
+            }
         }
     }
     return failures ? 1 : 0;

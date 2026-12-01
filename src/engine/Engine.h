@@ -585,6 +585,8 @@ public:
     int indexOfPreset(quint64 id) const;
     void recallPreset(int i, double fadeOverride = -1);
     double presetDuration(quint64 id, double fadeOverride = -1) const;
+    void recallPreset(int i, const StepFade &fade); // as a step times it (applyStepFade)
+    double presetDuration(quint64 id, const StepFade &fade) const;
     void cancelParameterRecall(quint64 layer, const QString &path); // undo of an outstanding preset recall
     // A value as it is now, to put in a preset (an undefined value: it has none at that address)
     PresetValue presetValue(quint64 layer, const QString &path) const;
@@ -731,14 +733,25 @@ public:
     const Sequencer &sequencer() const { return *m_sequencer; }
     // A snapshot's action: its longest time (the fade, and the times of its own values)
     double snapshotDuration(quint64 id, double fadeOverride = -1) const;
+    // The same, timed by a step (StepFade: its seconds, and how the snapshot's own times take them)
+    double snapshotDuration(quint64 id, const StepFade &fade) const;
+    // A snapshot or a preset as a step times it (StepFade): its fade, and its values' own times and delays, followed
+    // (Follow), stretched together to end at the step's seconds (Scale) or all at them without delay (Uniform). A cut
+    // stays a cut. Its fade and values as they were when the step has no seconds
+    static void applyStepFade(Snapshot &snapshot, const StepFade &fade);
+    static void applyStepFade(Preset &preset, const StepFade &fade);
+    static double snapshotLength(const Snapshot &snapshot); // its longest time, at its own fade
+    static double presetLength(const Preset &preset);
     // A step's action: its snapshot's, or the time its timeline will play (Play on a timeline that ends; else 0;
     double animationRemaining(quint64 id) const; // real seconds a timeline playing has left (infinity: not moving)
     // Real seconds a timeline told to play now will play (0: endless or gone; infinity: frozen, speed 0)
     double animationPlayTime(quint64 id) const;
     void recallSnapshot(int i, double fadeOverride = -1); // with its fade
+    void recallSnapshot(int i, const StepFade &fade);    // as a step times it
     // The same, found by its id: from another thread (the cue clock), where an index may change meanwhile (a snapshot
     // added or removed in the interface). false: gone
     bool recallSnapshotById(quint64 id, double fadeOverride = -1);
+    bool recallSnapshotById(quint64 id, const StepFade &fade);
     bool isFading() const;
     // The snapshot recalled last, and where its fade is (its longest time: values with times of their own included)
     struct RecallProgress {
@@ -1293,6 +1306,7 @@ private:
     void assignLayerAnims(Layer &l, const std::vector<Animation> &anims); // see setLayerAnims (lock held)
     void recallLayerAnims(Layer &l, const QJsonArray &stored);            // a snapshot's (lock held)
     void recallSnapshotCopy(const Snapshot &m, int index);                 // recallSnapshot, its copy taken
+    void recallPresetCopy(Preset p);                                      // recallPreset, its copy taken
     BeatClock m_beatClock;
     std::vector<ShowControl> m_controls;
     quint64 m_nextControlId = 1;
