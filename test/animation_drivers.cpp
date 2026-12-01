@@ -43,7 +43,7 @@ int main(int argc, char **argv)
         auto clamp = InteractionStage::made(InteractionFilter::Clamp);
         clamp.a = 0;
         clamp.b = .7;
-        a.tracks.front().dataFilters = Interaction::filtersToJson({math, clamp});
+        a.tracks.front().filters = {math, clamp};
         e.setLayerAnim(id, "opacity", &a);
         e.advanceFades(1);
         double value = 0;
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
         a.tracks.front().period = 4;
         a.tracks.front().center = .5;
         a.tracks.front().amplitude = .4;
-        a.tracks.front().dataFilters = {};
+        a.tracks.front().filters.clear();
         e.setLayerAnim(id, "opacity", &a);
         auto amplitude = e.makeLayerAnim(id, prefix + "wave/amplitude", -1);
         amplitude.tracks.front().keys = {{0, .1, 0}, {4, .1, 0}};
@@ -79,7 +79,7 @@ int main(int argc, char **argv)
         smooth.tracks.front().keys = {{0, .1, kAnimHold}, {.1, .9, 0}, {4, .9, 0}};
         auto average = InteractionStage::made(InteractionFilter::Average);
         average.a = .5;
-        smooth.tracks.front().dataFilters = Interaction::filtersToJson({average});
+        smooth.tracks.front().filters = {average};
         Interaction config;
         config.filters = {average};
         InteractionProcessor reference;
@@ -105,17 +105,24 @@ int main(int argc, char **argv)
         track.layer = firstTarget;
         track.param = "opacity";
         track.keys = {{0, .2, 0}};
-        track.dataFilters = Interaction::filtersToJson({math});
-        auto branch = math;
-        branch.a = .5;
-        track.targetFilters = Interaction::filtersToJson({branch});
-        branch.a = 1.5;
-        track.additionalTargets = {{secondTarget, "opacity", Interaction::filtersToJson({branch})}};
+        track.filters = {math}; // its own filters: x 2
         timeline.tracks = {track};
         e.addAnimation(timeline);
         e.controlAnimation(timeline.id, AnimAction::Play);
-        check(e.animParamValue(firstTarget, "opacity", &value) && near(value, .2), "primary timeline branch");
-        check(e.animParamValue(secondTarget, "opacity", &value) && near(value, .6), "additional timeline branch");
+        check(e.animParamValue(firstTarget, "opacity", &value) && near(value, .4), "a track drives its destination through its filters");
+        // What it drives beyond its destination is an interaction that follows its value (after its filters), as a source of the show
+        Interaction follow = Interaction::made(InteractionSource::Internal);
+        follow.id = 11;
+        follow.name = "Track follows";
+        follow.sourceParam = "timeline/42/track/1/value";
+        follow.layer = secondTarget;
+        follow.param = "opacity";
+        auto branch = math;
+        branch.a = 1.5;
+        follow.filters = {branch};
+        e.setInteractions({follow});
+        e.renderFrame();
+        check(e.animParamValue(secondTarget, "opacity", &value) && near(value, .6), "a track's value drives another layer through an interaction");
 
         Interaction driver = Interaction::made(InteractionSource::Osc);
         driver.takeover = Takeover::Jump;
@@ -192,18 +199,18 @@ int main(int argc, char **argv)
                 break;
             }
         Animation stored;
-        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().dataFilters.size() == 1,
+        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().filters.size() == 1,
               "adding filter changes engine");
         undo.undo();
-        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().dataFilters.isEmpty(),
+        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().filters.empty(),
               "filter addition undoes");
         undo.redo();
-        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().dataFilters.size() == 1,
+        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().filters.size() == 1,
               "filter addition redoes");
         QTemporaryDir dir;
         check(e.saveProject(dir.filePath("drivers.nyxmap"), {}, &error), "save filtered animation");
         check(e.loadProject(dir.filePath("drivers.nyxmap"), nullptr, &error), "reload filtered animation");
-        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().dataFilters.size() == 1,
+        check(e.layerAnim(id, "opacity", &stored) && stored.tracks.front().filters.size() == 1,
               "filter definitions survive project round trip");
         std::cout << "animation drivers passed\n";
     } catch (const std::exception &x) {

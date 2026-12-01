@@ -178,11 +178,12 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
         // point of the wave
         for (size_t k = 0; k < a.tracks.size(); ++k) {
             const AnimTrack &track = a.tracks[k];
-            if (track.event || track.color || track.isPoint() || track.param.isEmpty()) continue;
-            // The driven number's range and name (not asked of a value of the show itself: its list is being made)
+            if (track.event || track.color || track.isPoint()) continue;
+            // The driven number's range and name (not asked of a value of the show itself: its list is being made). A track with no
+            // destination is there too: its value is its own, for an interaction to follow
             double lo = 0, hi = 1;
-            QString what = track.param;
-            if (!isShowParam(track.param))
+            QString what = track.param.isEmpty() ? (track.name.isEmpty() ? QStringLiteral("(no destination)") : track.name) : track.param;
+            if (!track.param.isEmpty() && !isShowParam(track.param))
                 if (const Parameter *target = findParameter(track.layer, track.param); target && target->isNumber()) {
                     lo = target->info().min;
                     hi = target->info().max;
@@ -192,6 +193,10 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
             const QString tcat = cat + QStringLiteral("Track %1 · %2 › ").arg(k + 1).arg(what);
             add(tbase + "value", tcat + "Value", T::Float).range(lo, hi).limits(-1e9, 1e9).readOnly().animatable(false).bind(
                 [this, id, k] {
+                    // After its filters, as last played (what its destination got); not played yet: its curve where the timeline is
+                    if (const auto kept = m_trackValues.find(id); kept != m_trackValues.end() && k < kept->second.size() &&
+                                                                 std::isfinite(kept->second[k]))
+                        return QVariant(kept->second[k]);
                     for (const Animation &x : m_animations)
                         if (x.id == id && k < x.tracks.size()) {
                             const double v = x.tracks[k].valueAt(x.position(), x.played());

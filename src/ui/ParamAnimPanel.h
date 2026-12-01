@@ -5,6 +5,8 @@
 
 #include "AnimEditor.h"
 
+#include <memory>
+
 #include <QPointer>
 #include <QWidget>
 #include <functional>
@@ -17,6 +19,41 @@ class QToolButton;
 class QUndoStack;
 class QVBoxLayout;
 class FlagBox;
+
+// What the editor of a layer's animation asks: the engine's answers, but a track's filters are kept by the number it animates (a layer
+// has one animation per number, all of them timeline 0), where the editor asks them by the track (AnimPlayer::filterKey)
+class LayerAnimHost : public TimelineHost
+{
+public:
+    LayerAnimHost(Engine *engine, const QString &param) : m_engine(engine), m_param(param) {}
+    std::vector<ParamInfo> animatableParams(quint64 holder) const override { return m_engine->animatableParams(holder); }
+    std::optional<std::pair<double, double>> externalAnimationRange(quint64 holder, const QString &path) const override
+    {
+        return m_engine->externalAnimationRange(holder, path);
+    }
+    bool animParamValue(quint64 holder, const QString &path, double *value) const override { return m_engine->animParamValue(holder, path, value); }
+    std::vector<ParamInfo> animatableColors(quint64 holder) const override { return m_engine->animatableColors(holder); }
+    std::vector<ParamInfo> animatablePoints(quint64 holder) const override { return m_engine->animatablePoints(holder); }
+    bool animColorValue(quint64 holder, const QString &path, std::array<double, 3> *value) const override
+    {
+        return m_engine->animColorValue(holder, path, value);
+    }
+    void waveAround(quint64 holder, const QString &path, double *center, double *amplitude) const override
+    {
+        m_engine->waveAround(holder, path, center, amplitude);
+    }
+    bool parameterInfo(quint64 holder, const QString &path, ParamInfo *info) const override { return m_engine->parameterInfo(holder, path, info); }
+    bool animationFilterSignal(quint64 holder, quint64, const QString &key, double *input, std::vector<double> *stages) const override
+    {
+        // "track/0" is the number itself, "track/0/x" and "track/0/y" a point's axes
+        const QString axis = key.section(QLatin1Char('/'), 2);
+        return m_engine->animationFilterSignal(holder, 0, axis.isEmpty() ? m_param : m_param + QLatin1Char('/') + axis, input, stages);
+    }
+
+private:
+    Engine *m_engine;
+    QString m_param;
+};
 
 // One animation of a layer's number, edited
 class ParamAnimEditor : public AnimEditor
@@ -37,6 +74,10 @@ protected:
     void syncDrivenValues() override;
 
   private:
+    // Its host is made before the editor is (the editor is made with it), then kept
+    ParamAnimEditor(std::unique_ptr<LayerAnimHost> host, Engine *engine, QUndoStack *undo, quint64 layer, const QString &param, Layout layout,
+                    QWidget *parent);
+    std::unique_ptr<LayerAnimHost> m_animHost;
     quint64 m_layer;
     QString m_param;
 };
