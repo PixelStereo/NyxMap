@@ -703,6 +703,25 @@ void ColorEditor::build(const QString &title)
     });
 }
 
+void ColorEditor::setCollapsible(bool folded)
+{
+    if (!m_collapsible) m_swatch->installEventFilter(this);
+    m_collapsible = true;
+    m_swatch->setCursor(Qt::PointingHandCursor);
+    m_swatch->setToolTip(QStringLiteral("Click to show or hide the picker"));
+    m_swatch->setFixedSize(30, 20);
+    m_picker->setVisible(!folded);
+}
+
+bool ColorEditor::eventFilter(QObject *o, QEvent *e)
+{
+    if (m_collapsible && o == m_swatch && e->type() == QEvent::MouseButtonPress && isEnabled()) {
+        m_picker->setVisible(!m_picker->isVisible());
+        return true;
+    }
+    return QWidget::eventFilter(o, e);
+}
+
 void ColorEditor::apply(const QColor &color, bool emitSignal)
 {
     if (!color.isValid()) return;

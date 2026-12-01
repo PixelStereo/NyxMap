@@ -248,7 +248,14 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     layerColumn->setContentsMargins(0, 0, 0, 0);
     layerColumn->setSpacing(0);
     layerColumn->addWidget(m_inspector->pinnedHeader());
-    layerColumn->addWidget(scrolled(m_inspector), 1);
+    { // the categories' rail stays beside the page as it scrolls
+        auto *body = new QHBoxLayout;
+        body->setContentsMargins(0, 0, 0, 0);
+        body->setSpacing(0);
+        body->addWidget(m_inspector->railWidget());
+        body->addWidget(scrolled(m_inspector), 1);
+        layerColumn->addLayout(body, 1);
+    }
     // One inspector: the menu at the top picks a viewport (they come first), a layer or a group; under it, the panel of what is
     // picked. A fixture picked in the list or in the view has its own panel here, with its own menu.
     m_inspectorStack = new QStackedWidget;
@@ -308,7 +315,14 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_viewportInspector->setObjectName(QStringLiteral("viewportInspector"));
     m_viewportInspector->hidePicker(); // the list above picks the viewport
     viewportLayout->addWidget(m_viewportInspector->pinnedHeader());
-    viewportLayout->addWidget(scrolled(m_viewportInspector), 1);
+    {
+        auto *body = new QHBoxLayout;
+        body->setContentsMargins(0, 0, 0, 0);
+        body->setSpacing(0);
+        body->addWidget(m_viewportInspector->railWidget());
+        body->addWidget(scrolled(m_viewportInspector), 1);
+        viewportLayout->addLayout(body, 1);
+    }
     m_tabs->addTab(viewportPage, QStringLiteral("Viewports"));
     m_compositionTab = scrolled(m_composition);
     m_tabs->addTab(m_compositionTab, QStringLiteral("Composition"));

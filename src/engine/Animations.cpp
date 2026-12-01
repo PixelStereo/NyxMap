@@ -211,7 +211,7 @@ void Engine::stepAnimations(double dt)
     for (auto &lp : m_layers) {
         Layer &l = *lp;
         // Modulators run before the animations they control, including nested amplitudes.
-        if (l.anims.empty()) continue;
+        if (l.anims.empty() || !l.animsEnabled) continue; // its animations switched off: their values hold
         std::vector<Animation *> ordered;
         ordered.reserve(l.anims.size());
         for (auto &a : l.anims)

@@ -2,7 +2,7 @@
 // Masks tab of a layer, a group or a viewport (Masks.h): tools that add a shape (drawn point by point in the
 // preview, a rectangle, a triangle, an ellipse), the list of masks (combined in its order, dragged to reorder,
 // each with the sign of its mode), and the selected one's settings: how it combines (as DaVinci), invert,
-// feathering and where the soft edge goes, what it is attached to (its picture, or the composition), SVG
+// feathering and where the soft edge goes, its space (its picture, or the composition), SVG
 // import and export. The preview edits the selected mask's points.
 
 #include "Masks.h"
@@ -18,6 +18,7 @@ class QPushButton;
 class QComboBox;
 class QLabel;
 class SliderField;
+class SegmentedControl;
 
 class MaskPanel : public QWidget
 {
@@ -51,18 +52,11 @@ private:
     QListWidget *m_list = nullptr;
     QPushButton *m_invert = nullptr, *m_remove = nullptr;
     SliderField *m_feather = nullptr;
-    QComboBox *m_mode = nullptr, *m_attach = nullptr;
-    QComboBox *m_combine = nullptr; // how it combines with the masks above (Add, Subtract…)
+    SegmentedControl *m_mode = nullptr, *m_attach = nullptr;
+    SegmentedControl *m_combine = nullptr; // how it combines with the masks above (Add, Subtract…)
     void reordered();               // the list dragged into a new order
     QWidget *m_settings = nullptr;
     QLabel *m_empty = nullptr;
-    // Its matte: another layer's picture (Layer.h), set with an undo step
-    void buildMatte(class QVBoxLayout *v);
-    void showMatte();
-    void setMatte(const struct LayerMatte &m);
-    QComboBox *m_matteLayer = nullptr, *m_matteChannel = nullptr, *m_matteSpace = nullptr;
-    QPushButton *m_matteInvert = nullptr;
-    QLabel *m_matteNote = nullptr;
     std::vector<Mask> m_liveBefore;
     bool m_live = false, m_syncing = false;
 };

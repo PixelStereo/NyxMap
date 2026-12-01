@@ -360,6 +360,12 @@ AnimateMenu::AnimateMenu(Engine *e, QUndoStack *undo, quint64 layer, std::functi
     for (const Engine::AnimParam &p : e->animatableParams(layer)) m_animatable << p.path;
     for (const Animation &a : e->layerAnims(layer))
         if (!a.tracks.empty()) m_animated << a.tracks.front().param;
+    for (const Animation &a : e->captureAnimationTargets(layer).timelines)
+        for (const AnimTrack &t : a.tracks) {
+            if (t.layer == layer) m_timelined << t.param;
+            for (const AnimTarget &x : t.additionalTargets)
+                if (x.layer == layer) m_timelined << x.param;
+        }
 }
 
 void AnimateMenu::attach(QWidget *w, const QStringList &paths)
@@ -395,10 +401,17 @@ void AnimateMenu::attach(QWidget *w, const QStringList &paths)
     if (!label || (offered.isEmpty() && colorPath.isEmpty())) return;
     QString tip = label->toolTip();
     if (!colorPath.isEmpty()) offered.prepend(colorPath);
+    // Its state by its name, one sign each: ∿ (violet) its own animation, ▸ (blue) a timeline drives it
     for (const QString &p : offered)
         if (m_animated.contains(p)) {
-            label->setText(label->text() + QStringLiteral(" <span style='color:%1'>∿</span>").arg(theme::css()));
+            label->setText(label->text() + QStringLiteral(" <span style='color:#a598cf'>∿</span>"));
             tip += QStringLiteral("\nAnimated (Anim tab)");
+            break;
+        }
+    for (const QString &p : offered)
+        if (m_timelined.contains(p)) {
+            label->setText(label->text() + QStringLiteral(" <span style='color:#7ba2d8'>▸</span>"));
+            tip += QStringLiteral("\nDriven by a timeline");
             break;
         }
     label->setToolTip(tip + QStringLiteral("\nRight-click: animate, presets"));

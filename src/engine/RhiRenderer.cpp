@@ -589,9 +589,9 @@ struct RhiRenderer::Impl {
     {
         r.raw = tex;
         const int w = size.width(), h = size.height();
-        QRectF c = l.roi.normalized() & Layer::fullRoi();
+        QRectF c = l.spatialEnabled || l.isViewport ? l.roi.normalized() & Layer::fullRoi() : Layer::fullRoi(); // Spatial off: uncropped
         if (c.width() < 1e-4 || c.height() < 1e-4) c = Layer::fullRoi();
-        int roiMode = l.roiMode;
+        int roiMode = l.spatialEnabled || l.isViewport ? l.roiMode : 0;
         double cropWidth = w * c.width(), cropHeight = h * c.height();
         const auto &points = l.roiPoints;
         Homography quad;
@@ -850,7 +850,7 @@ struct RhiRenderer::Impl {
     // Its surface masks: the picture through their alpha (a viewport's color too, as its screen shows it opaque)
     QRhiTexture *applySurfaceMasks(Layer &l, RLayer &r, QRhiTexture *tex)
     {
-        if (!tex || !masks::any(l.masks, Mask::Attach::Surface)) {
+        if (!tex || !l.masksEnabled || !masks::any(l.masks, Mask::Attach::Surface)) {
             r.shapeMasked.release();
             r.surfaceMask.reset();
             return tex;
@@ -867,7 +867,7 @@ struct RhiRenderer::Impl {
     // masks). A matte layer with no picture: nothing shows (or all, inverted).
     QRhiTexture *applyPictureMatte(Layer &l, RLayer &r, QRhiTexture *tex)
     {
-        if (!l.matte.layer || l.matte.space != LayerMatte::Space::Picture) {
+        if (!l.matteShown() || l.matte.space != LayerMatte::Space::Picture) {
             r.mattePicture.release();
             return tex;
         }
@@ -942,14 +942,14 @@ struct RhiRenderer::Impl {
         std::copy(shared, shared + 16, u);
         u[10] = opacity;
         QRhiTexture *mask = nullptr;
-        if (!l.isViewport && masks::any(l.masks, Mask::Attach::Composition)) {
+        if (!l.isViewport && l.masksEnabled && masks::any(l.masks, Mask::Attach::Composition)) {
             mask = maskTexture(r.compositionMask, r.compositionMaskRev, r.compositionMaskSize, l, Mask::Attach::Composition,
                                maskRasterSize(e.m_compSize));
             if (!mask) return false; // a mask that cannot be drawn never lets the picture through
             u[11] = 1;
         }
         QRhiTexture *matte = nullptr;
-        if (withMatte && l.matte.layer && l.matte.space == LayerMatte::Space::Composition && r.matteTarget.ready()) {
+        if (withMatte && l.matteShown() && l.matte.space == LayerMatte::Space::Composition && r.matteTarget.ready()) {
             matte = r.matteTarget.texture();
             u[12] = float(Engine::matteMode(l.matte));
         }
@@ -1056,7 +1056,7 @@ struct RhiRenderer::Impl {
             auto found = layers.find(l.id);
             if (l.isMappingZone || !l.enabled || l.soloHidden || opacity <= 0.0f || found == layers.end() || !found->second.final) continue;
             RLayer &r = found->second;
-            BlendMode blend = l.blend;
+            BlendMode blend = l.shownBlend();
             QRhiTexture *dst = nullptr;
             if (blend == BlendMode::Difference) {
                 flush(); // what is drawn so far, copied
@@ -1085,7 +1085,7 @@ struct RhiRenderer::Impl {
     // layer is switched off (a matte is usually hidden). A matte layer with no picture: nothing shows (or all, inverted).
     void prepareMatte(Layer &l, RLayer &r)
     {
-        if (!l.matte.layer || l.matte.space != LayerMatte::Space::Composition) {
+        if (!l.matteShown() || l.matte.space != LayerMatte::Space::Composition) {
             r.matteTarget.release();
             return;
         }

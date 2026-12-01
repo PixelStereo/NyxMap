@@ -628,12 +628,20 @@ void PresetEditor::fillCategoryMenu(QMenu *menu, quint64 layer, const QString &c
                     return m_engine->parameterInfo(layer, p, &info) && info.action;
                 }),
                 paths.end());
-    if (category == QLatin1String("Spatial")) paths << QStringLiteral("geometry/mesh");
+    if (category == QLatin1String("Spatial")) { // its crop (ROI) is in the Spatial tab too
+        paths << QStringLiteral("geometry/mesh");
+        for (const auto &group : layerValues(m_engine, layer))
+            if (group.first == QLatin1String("ROI")) paths += group.second;
+    }
+    if (category == QLatin1String("Composite")) // opacity and blend mode, then the viewports it appears in
+        for (const auto &group : layerValues(m_engine, layer))
+            for (const auto &path : group.second)
+                if (path == QLatin1String("opacity") || path == QLatin1String("blend_mode")) paths << path;
     int part = 0;
     if (category == QLatin1String("Source")) part = Engine::PartSource;
     if (category == QLatin1String("FX")) part = Engine::PartEffects;
     if (category == QLatin1String("Masks")) part = Engine::PartMasks;
-    if (category == QLatin1String("Viewports")) part = Engine::PartViewports;
+    if (category == QLatin1String("Viewports") || category == QLatin1String("Composite")) part = Engine::PartViewports;
     if (part) paths << QStringLiteral("category/%1").arg(part);
     if (category == QLatin1String("Source"))
         for (const auto &group : layerValues(m_engine, layer))

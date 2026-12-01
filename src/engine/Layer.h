@@ -337,6 +337,12 @@ struct Layer {
     QRectF roi{0, 0, 1, 1};      // part of the source picture used (normalized, origin top left)
     ColorAdjust color;
     bool effectsEnabled = true;   // general switch of the effect chain
+    // The other categories' switches (the inspector's on / off by each page): off, every value is kept but not applied.
+    // Composite off: drawn Normal, without its matte · Spatial off: full frame, uncropped · Masks off: the whole picture
+    // shows · Animations off: its own animations hold (a timeline still drives it)
+    bool compositeEnabled = true, spatialEnabled = true, masksEnabled = true, animsEnabled = true;
+    BlendMode shownBlend() const { return compositeEnabled ? blend : BlendMode::Normal; }
+    bool matteShown() const { return compositeEnabled && matte.layer; }
 
     SourceType type = SourceType::None;
     QString sourcePath;

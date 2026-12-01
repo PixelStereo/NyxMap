@@ -2006,7 +2006,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
               e.effectiveRender().frameRate == Engine::RenderSettings::UncappedFrameRate);
         CHECK(e.frameTimingJson().value("pace_hz").toDouble(-1) == 0);
         e.setRenderSettings(Engine::RenderSettings());
-        // Hierarchy, lowercase, and an "enable" child for every switch, over the whole tree
+        // Hierarchy, lowercase, and an "enable" child for every switch, over the whole tree (the words are the
+        // interface's, singular or plural: "masks" as the inspector's page)
         {
             int bad = 0, nodes = 0;
             std::function<void(const QJsonObject &, const QString &)> walk = [&](const QJsonObject &n, const QString &parent) {
@@ -2016,7 +2017,6 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                     const QString seg = it.key();
                     const bool userName = parent == "layer" || parent == "viewport" || parent == "fx" || parent == "param"; // names: layers, viewports, effects, shader parameters
                     if (!userName && seg != seg.toLower()) { ++bad; qWarning("not lowercase: %s", qPrintable(it.value().toObject().value("FULL_PATH").toString())); }
-                    if (!userName && seg.endsWith("s") && seg != "fps") { ++bad; qWarning("plural: %s", qPrintable(it.value().toObject().value("FULL_PATH").toString())); }
                     if (!userName && (seg.endsWith("enabled") || seg.endsWith("Enabled") || seg.endsWith("On") || seg == "master")) {
                         ++bad;
                         qWarning("switch not named enable: %s", qPrintable(it.value().toObject().value("FULL_PATH").toString()));
