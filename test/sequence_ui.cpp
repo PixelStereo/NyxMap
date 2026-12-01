@@ -160,6 +160,32 @@ int main(int argc, char **argv)
                   convertedPreset.indexOf(0, "opacity") >= 0 && engine.indexOfSnapshot(secondSnapshot) >= 0,
               "the snapshot cue becomes a delta preset and the library snapshot is preserved");
 
+        // One snapshot, two steps: each step fades it in its own time
+        Engine::Snapshot faded = initial;
+        faded.fade = 2;
+        const auto shared = engine.snapshot(engine.addSnapshot(faded)).id;
+        Sequencer::Sequence twice;
+        twice.steps.resize(2);
+        twice.steps[0].snapshot = twice.steps[1].snapshot = shared;
+        engine.sequencer().setCurrent(engine.sequencer().add(twice));
+        int fadeColumn = -1;
+        for (int c = 0; c < steps->columnCount(); ++c)
+            if (steps->horizontalHeaderItem(c)->text() == "Fade") fadeColumn = c;
+        check(fadeColumn >= 0, "a Fade column");
+        if (fadeColumn >= 0) {
+            check(steps->item(0, fadeColumn)->data(Qt::EditRole).toDouble() == 2 &&
+                      (steps->item(0, fadeColumn)->flags() & Qt::ItemIsEditable),
+                  "the step shows the snapshot's fade, editable");
+            steps->item(1, fadeColumn)->setData(Qt::EditRole, 5.0);
+            check(current().steps[1].fadeOverride == 5 && current().steps[0].fadeOverride < 0,
+                  "the second step has its own fade, the first keeps the snapshot's");
+            bool reset = false;
+            QMenu menu;
+            editor.fillStepMenu(&menu, 1);
+            for (auto *action : menu.actions())
+                if (action->text().startsWith("Use the Snapshot's Fade")) { action->trigger(); reset = true; }
+            check(reset && current().steps[1].fadeOverride < 0, "back to the snapshot's fade from the menu");
+        }
     }
     return failures ? 1 : 0;
 }

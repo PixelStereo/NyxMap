@@ -300,7 +300,22 @@ static void normalizeFolders(Sequencer::Sequence &s)
 }
 
 constexpr Qt::ItemFlags kRowFlags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
-enum StepCol { ColNum, ColSnapshot, ColPre, ColAction, ColPost, ColQuantize, ColNext, ColDescription, ColAt, ColTime, ColCount };
+enum StepCol { ColNum, ColSnapshot, ColPre, ColAction, ColPost, ColQuantize, ColNext, ColDescription, ColAt, ColTime, ColFade, ColCount };
+
+// The fade a snapshot or preset step uses unless it has its own: its target's (-1: a step without one)
+static double stepDefaultFade(Engine *engine, const Sequencer::Step &st)
+{
+    if (!st.actions.empty() || st.timeline || st.sequence) return -1;
+    if (st.preset) {
+        const int index = engine->indexOfPreset(st.preset);
+        return index >= 0 ? engine->preset(index).fade : -1;
+    }
+    if (st.snapshot) {
+        const int index = engine->indexOfSnapshot(st.snapshot);
+        return index >= 0 ? engine->snapshot(index).fade : -1;
+    }
+    return -1;
+}
 constexpr int kStepKindRole = Qt::UserRole + 1;
 constexpr int kStepDepthRole = Qt::UserRole + 2;
 constexpr int kStepExpandedRole = Qt::UserRole + 3;
@@ -341,6 +356,8 @@ public:
             const double beats = idx.data(Qt::EditRole).toDouble();
             option->text = beats > 0 ? QStringLiteral("%1 beat%2").arg(beats, 0, 'g', 4).arg(beats == 1 ? "" : "s") : QStringLiteral("off");
         }
+        if (idx.column() == ColFade && idx.data(Qt::EditRole).isValid())
+            option->text = QStringLiteral("%1 s").arg(idx.data(Qt::EditRole).toDouble(), 0, 'g', 4);
     }
 
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
@@ -352,6 +369,14 @@ public:
             b->setSingleStep(1);
             b->setSpecialValueText(QStringLiteral("off"));
             b->setSuffix(QStringLiteral(" beats"));
+            return b;
+        }
+        if (idx.column() == ColFade) {
+            auto *b = new NumberBox(parent);
+            b->setRange(0, 3600);
+            b->setDecimals(2);
+            b->setSingleStep(0.1);
+            b->setSuffix(QStringLiteral(" s"));
             return b;
         }
         if (idx.column() == ColAt) { // a time offered, selected: typed over, or kept
@@ -822,7 +847,11 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_steps->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_steps->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Target"), QStringLiteral("Pre"),
                                         QStringLiteral("Action"), QStringLiteral("Post"), QStringLiteral("Quantize"),
-                                        QStringLiteral("Next"), QStringLiteral("Description"), QStringLiteral("Timecode"), QStringLiteral("Time")});
+                                        QStringLiteral("Next"), QStringLiteral("Description"), QStringLiteral("Timecode"), QStringLiteral("Time"),
+                                        QStringLiteral("Fade")});
+    m_steps->horizontalHeaderItem(ColFade)->setToolTip(
+        QStringLiteral("The fade of the snapshot or preset at this step. Grey: the snapshot's own; double-click to give "
+                       "this step its own (the same snapshot can fade differently at each step). Right-click: back to the snapshot's"));
     m_steps->horizontalHeaderItem(ColTime)->setToolTip(
         QStringLiteral("The step's times on one bar: pre-wait (yellow), action (green), post-wait (blue, with AUTO); at the end, "
                        "the whole time, or the time gone by while it plays\n"
@@ -843,8 +872,10 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     for (int c : {ColPre, ColAction, ColPost}) m_steps->setColumnHidden(c, true);
     m_steps->setColumnWidth(ColNext, 56);
     m_steps->setColumnWidth(ColTime, 150);
+    m_steps->setColumnWidth(ColFade, 64);
     m_steps->horizontalHeader()->moveSection(ColNext, 2); // beside the target, before the times
     m_steps->horizontalHeader()->moveSection(m_steps->horizontalHeader()->visualIndex(ColTime), 3);
+    m_steps->horizontalHeader()->moveSection(m_steps->horizontalHeader()->visualIndex(ColFade), 4); // beside its time
     // First, when it plays: one column, its timecode on a sequence with a clock and its quantize without
     m_steps->horizontalHeader()->moveSection(m_steps->horizontalHeader()->visualIndex(ColQuantize), 1);
     m_steps->horizontalHeader()->moveSection(m_steps->horizontalHeader()->visualIndex(ColAt), 1);
@@ -1035,6 +1066,10 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         case ColPre: st.preWait = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 3600.0); break;
         case ColPost: st.postWait = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 3600.0); break;
         case ColQuantize: st.quantize = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 64.0); break;
+        case ColFade:
+            if (stepDefaultFade(m_engine, st) < 0) return;
+            st.fadeOverride = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 3600.0);
+            break;
         case ColNext: {
             st.next = Sequencer::StepContinue(std::clamp(it->data(Qt::EditRole).toInt(), 0, 1));
             const QSignalBlocker blocker(m_steps);
@@ -1152,16 +1187,7 @@ void SequenceWindow::openTimeEditor(int row, bool post)
     if (!found) return;
     const Sequencer::Step &st = *found;
     const double length = m_engine->sequencer().stepDuration(st, s.beats ? m_engine->beatClock().secondsPerBeat() : 1.0);
-    double defaultFade = -1;
-    if (st.actions.empty() && !st.timeline && !st.sequence) {
-        if (st.preset) {
-            const int index = m_engine->indexOfPreset(st.preset);
-            if (index >= 0) defaultFade = m_engine->preset(index).fade;
-        } else if (st.snapshot) {
-            const int index = m_engine->indexOfSnapshot(st.snapshot);
-            if (index >= 0) defaultFade = m_engine->snapshot(index).fade;
-        }
-    }
+    const double defaultFade = stepDefaultFade(m_engine, st);
     auto *editor = new StepTimeEditor(this, s.beats ? QStringLiteral(" beats") : QStringLiteral(" s"), st.preWait,
                                       QStringLiteral("%1 s").arg(seconds(length)), st.postWait,
                                       actionOfRow(row) >= 0 || st.next != Sequencer::StepContinue::Wait,
@@ -1258,6 +1284,16 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
     Sequencer::Sequence shown = cs;
     if (const Sequencer::Step *st = stepAt(shown, row); st && st->timeline)
         fillActionMenu(menu->addMenu(QStringLiteral("Timeline action")), row);
+    if (const auto *step = stepAt(shown, row); step && step->fadeOverride >= 0 && stepDefaultFade(m_engine, *step) >= 0)
+        menu->addAction(QStringLiteral("Use the Snapshot's Fade (%1 s)").arg(stepDefaultFade(m_engine, *step), 0, 'g', 4), this, [this, row] {
+            const int cur = m_engine->sequencer().current();
+            Sequencer::Sequence edited = m_engine->sequencer().sequence(cur);
+            if (Sequencer::Step *target = stepAt(edited, row)) {
+                target->fadeOverride = -1;
+                applySequence(cur, edited);
+                emit this->edited();
+            }
+        });
     if (const auto *step = stepAt(shown, row); step && (step->snapshot || step->preset)) {
         auto *simplify = menu->addAction(QStringLiteral("Simplify Against Previous Cue"), this,
                                          [this, row] { simplifyStep(row); });
@@ -1700,6 +1736,22 @@ void SequenceWindow::refresh()
         time->setToolTip(times);
         time->setData(Qt::AccessibleTextRole, times);
         m_steps->setItem(row, ColTime, time);
+        auto *fade = new QTableWidgetItem;
+        if (const double byDefault = stepDefaultFade(m_engine, st); byDefault >= 0) {
+            const bool own = st.fadeOverride >= 0;
+            fade->setData(Qt::EditRole, own ? st.fadeOverride : byDefault);
+            fade->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
+            if (!own) {
+                QFont italic = fade->font();
+                italic.setItalic(true);
+                fade->setFont(italic);
+                fade->setForeground(QColor(140, 140, 140));
+            }
+            fade->setToolTip(own ? QStringLiteral("This step's own fade (the snapshot's: %1 s)").arg(byDefault, 0, 'g', 4)
+                                 : QStringLiteral("The snapshot's fade: double-click to give this step its own"));
+        } else
+            fade->setFlags(kRowFlags); // a timeline, a sequence, a group: no fade of its own
+        m_steps->setItem(row, ColFade, fade);
         auto *at = new QTableWidgetItem(timecodeText(st.at));
         at->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
         m_steps->setItem(row, ColAt, at);
