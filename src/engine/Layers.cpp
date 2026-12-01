@@ -152,6 +152,8 @@ const Layer *Engine::mappingZoneFor(const Layer &layer) const
 
 const Mapping &Engine::effectiveMapping(const Layer &layer) const
 {
+    static const Mapping fullFrame; // Spatial switched off: drawn full frame
+    if (!layer.spatialEnabled && !layer.isViewport) return fullFrame;
     if (const auto *zone = mappingZoneFor(layer)) return zone->mapping;
     return layer.mapping;
 }
@@ -1235,8 +1237,11 @@ int Engine::partOf(const QString &path)
     if (path == "rotation" || path == "width" || path == "height" || under("pivot/") || under("position/") ||
         under("scale/") || under("corner/"))
         return PartSpatial;
+    if (path == "spatial/enable") return PartSpatial;
+    if (path == "masks/enable") return PartMasks;
+    if (path == "anim/enable") return PartAnimations;
     if (under("fx/")) return PartEffects;
-    if (path == "opacity" || path == "blend_mode" || under("output/")) return PartCompositing;
+    if (path == "opacity" || path == "blend_mode" || path == "composite/enable" || under("output/")) return PartCompositing;
     if (path == "speed" || path == "play_mode" || path == "in" || path == "out" || path == "play" || path == "rewind" ||
         path == "volume" || path == "mute")
         return PartTransport;

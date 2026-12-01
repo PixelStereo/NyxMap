@@ -76,6 +76,7 @@ private:
     quint64 m_layer;
     std::function<void(const QString &)> m_edit;
     QStringList m_animatable, m_animated;
+    QStringList m_timelined; // driven by a timeline (its ▸ by the name)
     std::vector<Engine::AnimParam> m_colors;
     std::vector<Engine::AnimParam> m_points;
 };

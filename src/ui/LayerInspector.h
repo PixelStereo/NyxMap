@@ -44,13 +44,18 @@ class NumberBox;
 class LevelMeter;
 class ViewportOutputPanel;
 
-// Inspector for the selected layer, group or viewport: at the top, always shown, its source (drop zone, transport,
-// sound, generator parameters) and its compositing (opacity, blend, the viewports it appears in); below, in sub-tabs:
-// ROI, Color (added / removed), Spatial (mapping), FX (ISF chain), Anim (the animations of its parameters), and for a
-// viewport, Output (size, screen, publishing).
+// Inspector for the selected layer, group or viewport. Pinned at the top: the picker, its picture, name and switches,
+// and the Composite strip (its opacity, and what blends it: blend mode, track matte, viewports; a click opens the
+// Composite tab). Below, in sub-tabs: Source (drop zone, color space, transport, speed, transition, sound, generator
+// parameters), Composite (blend mode, track matte, the viewports it appears in: everything that decides how it lands
+// on the others), Color (added / removed), Spatial (mapping, then its crop: the ROI), Masks (vector shapes only), FX
+// (ISF chain), Anim (the animations of its parameters), and for a viewport, Output (size, screen, publishing).
 // All edits go through the undo stack. A locked layer shows its settings without allowing edits
 // (the transport stays available). A click on a parameter's name resets it; a right-click animates it.
 class MaskPanel;
+class MattePanel;
+class IconRail;
+class Switch;
 
 class LayerInspector : public QWidget
 {
@@ -115,11 +120,33 @@ private:
     QPointer<QLabel> m_sonificationSwatch; // the color a Video Sonification instrument sees
     QPointer<LevelMeter> m_audioSourceMeter, m_audioOutputMeter, m_audioFxMeter;
     QWidget *buildSourceTab(const LayerValues &s); // the Source tab
-    QWidget *buildViewports(const LayerValues &s); // the Viewports tab: how much of it each one shows
+    QWidget *buildViewports(const LayerValues &s); // in the Composite tab: how much of it each viewport shows
     void useLayer(int row, const std::vector<std::pair<quint64, QString>> &candidates); // a layer dropped on the source
     QWidget *buildRoi(const LayerValues &s);
     QWidget *buildColor(const LayerValues &s);
-    QWidget *buildCompositing(const LayerValues &s);
+    QWidget *buildStrip(const LayerValues &s);       // the Composite strip, pinned under the header
+    QWidget *buildCompositing(const LayerValues &s); // the Composite tab
+    void refreshStrip();                             // its chips follow the blend, the matte, the viewports
+    void showComposite();                            // a chip of the strip clicked: the Composite tab
+    QWidget *m_strip = nullptr;                      // made again with the rest, as m_head
+    // The categories: a rail of icons (the tab bar, hidden, keeps the names: m_subTab, presets, tests), and above the
+    // page shown its title with its on / off switch, and a note when it is off
+    IconRail *m_rail = nullptr;
+    class QHBoxLayout *m_bodyRow = nullptr; // the rail, then m_content (when the window does not take the rail)
+    QPointer<QWidget> m_pageHead;
+    QPointer<QLabel> m_pageTitle, m_offNote;
+    QPointer<Switch> m_pageSwitch;
+    QPointer<QWidget> m_offBanner;
+    static QString switchOf(const QString &category); // its on / off parameter ("color/enable"…), or none
+    bool categoryOn(const QString &category, bool *has = nullptr) const;
+    void switchCategory(int tab);                    // on ↔ off, staying where one is
+    void refreshRail(bool items);                    // its items (after a rebuild) or only their on / off
+    void refreshPageHead();
+    void categoryMenu(int tab, const QPoint &global); // right-click on a category: presets, 3D categories
+    void decorateLayerChoices();                      // the menus that pick a layer: with their pictures
+    QPointer<QToolButton> m_stripBlend, m_stripMatte, m_stripRoutes;
+    QPointer<QButtonGroup> m_blendButtons;
+    QPointer<MattePanel> m_matte;
     QWidget *buildMapping(const LayerValues &s);
     QPointer<QLabel> m_toxStatus;
     std::vector<std::pair<QPointer<QWidget>, QString>> m_toxFields;
@@ -174,6 +201,8 @@ private:
     void applySearch();
 public:
     QWidget *pinnedHeader() const { return m_pinned; } // laid out by the window above the inspector's scroll area
+    // The categories' rail: laid out by the window left of the inspector's scroll area (it stays when a page scrolls)
+    QWidget *railWidget() const;
 private:
 
     QPointer<QWidget> m_fxDetail;

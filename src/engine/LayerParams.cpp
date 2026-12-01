@@ -113,6 +113,8 @@ const std::vector<Parameter *> &Layer::parameters()
     // snapshot or a preset (a snapshot shows and hides its layers itself, with its fades)
     flag("enable", "Layer › Visible", true, &enabled).ramp(Parameter::Ramp::Cut).transient();
     flag("solo", "Layer › Solo", false, &solo).ramp(Parameter::Ramp::Cut).transient();
+    // Its own animations, all at once (off: their values hold); not itself animated
+    flag("anim/enable", "Anim › Enable", true, &animsEnabled).ramp(Parameter::Ramp::Cut).animatable(false);
 
     if (picture) {
         num("opacity", "Opacity", 0, 1, 1.0, [self] { return double(self->opacity); },
@@ -253,6 +255,11 @@ const std::vector<Parameter *> &Layer::parameters()
         }
         flag("mask/invert", "Color › Invert Mask", false, &color.maskInvert);
         flag("fx/enable", "FX › Enable", true, &effectsEnabled);
+        flag("masks/enable", "Masks › Enable", true, &masksEnabled);
+        if (!isViewport) {
+            flag("composite/enable", "Composite › Enable", true, &compositeEnabled);
+            flag("spatial/enable", "Spatial › Enable", true, &spatialEnabled);
+        }
     }
 
     if (!isViewport && !isGroup && type != SourceType::Layer && picture) {

@@ -10,6 +10,8 @@
 #include "LayerTable.h"
 #include "LiveInput.h"
 #include "MaskPanel.h"
+#include "MattePanel.h"
+#include "InspectorWidgets.h"
 #include <pxs/Midi.h>
 #include "ParamAnimPanel.h"
 #include "ParamPanel.h"
@@ -54,6 +56,8 @@
 #include <QStyleOptionGroupBox>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGraphicsOpacityEffect>
+#include <QStyle>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -514,6 +518,17 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
     m_pinnedLayout->setContentsMargins(8, 8, 8, 4);
     m_pinnedLayout->setSpacing(6);
     m_layout->addWidget(m_pinned); // on its own, at its top; the main window lays it above its scroll area
+    m_bodyRow = new QHBoxLayout;
+    m_bodyRow->setContentsMargins(0, 0, 0, 0);
+    m_bodyRow->setSpacing(8);
+    m_rail = new IconRail;
+    m_bodyRow->addWidget(m_rail, 0, Qt::AlignTop); // the main window lays it left of its scroll area
+    m_layout->addLayout(m_bodyRow, 1);
+    connect(m_rail, &IconRail::picked, this, [this](int tab) {
+        if (m_tabs && tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
+    });
+    connect(m_rail, &IconRail::switchRequested, this, &LayerInspector::switchCategory);
+    connect(m_rail, &IconRail::menuRequested, this, &LayerInspector::categoryMenu);
     buildPicker();
     m_multiNote = new QLabel;
     m_multiNote->setObjectName(QStringLiteral("multiSelectionNote"));
@@ -858,6 +873,21 @@ static QString layerNameOf(Engine *e, int i)
     return l ? l->name : QString();
 }
 
+static void polishPages(QWidget *root); // the pages' look (below)
+
+// An axis's letter before its field, in that axis's color (X / W red, Y / H green, Z blue), as the 3D views draw them
+static QLabel *axisLabel(const QString &axis)
+{
+    auto *l = new QLabel(axis);
+    l->setAlignment(Qt::AlignCenter);
+    l->setFixedSize(18, 22);
+    const bool x = axis == QLatin1String("X") || axis == QLatin1String("W"), y = axis == QLatin1String("Y") || axis == QLatin1String("H");
+    l->setStyleSheet(x   ? QStringLiteral("color:#ff8f82; background:#2e2226; border-radius:4px; font-size:10px; font-weight:600;")
+                     : y ? QStringLiteral("color:#62ad80; background:#1f2b24; border-radius:4px; font-size:10px; font-weight:600;")
+                         : QStringLiteral("color:#7ba2d8; background:#1f2530; border-radius:4px; font-size:10px; font-weight:600;"));
+    return l;
+}
+
 void LayerInspector::rebuild()
 {
     m_layoutKey = layoutKey();
@@ -875,6 +905,15 @@ void LayerInspector::rebuild()
         m_head->deleteLater();
         m_head = nullptr;
     }
+    if (m_strip) {
+        m_strip->hide();
+        m_strip->deleteLater();
+        m_strip = nullptr;
+    }
+    m_stripBlend = m_stripMatte = m_stripRoutes = nullptr; // their widgets go with the old strip (later)
+    m_blendButtons = nullptr;
+    m_matte = nullptr;
+    m_opacity = nullptr;
     m_content = new QWidget;
     m_textColors.clear();
     m_3dFields.clear();
@@ -885,10 +924,12 @@ void LayerInspector::rebuild()
     auto *v = new QVBoxLayout(m_content);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(10);
-    m_layout->addWidget(m_content);
+    m_bodyRow->addWidget(m_content, 1);
 
     const LayerValues s = LayerValues::take(m_engine, m_layer);
     if (!s.valid) {
+        m_tabs = nullptr;
+        refreshRail(true);
         emit kindChanged(QStringLiteral("Layer"));
         auto *empty = new QLabel(QStringLiteral("No layer selected.\n\nCreate a layer with the + button,\n"
                                                 "then drop a video, image, sound\nor ISF generator onto it."));
@@ -996,56 +1037,21 @@ void LayerInspector::rebuild()
         emit layerChanged();
     });
 
-    // At the top, always shown: its source (media, transport, sound, generator) and how it is composited (opacity,
-    // blend, the viewports it appears in)
-    auto *top = new QWidget;
-    {
-        auto *tv = new QVBoxLayout(top);
-        tv->setContentsMargins(0, 0, 0, 0);
-        tv->setSpacing(8);
-        tv->addWidget(buildSource(s));
-        if (s.type != SourceType::Audio && s.type != SourceType::Model && s.type != SourceType::Light && s.type != SourceType::Path && s.type != SourceType::Camera && !s.merge3d) { // a sound, a 3D
-                                                                                                           // object: no picture
-            tv->addWidget(separator());
-            tv->addWidget(buildCompositing(s));
-        }
-        lockInputs(top, m_locked);
+    // Pinned under the header, always in sight: how it is composited (its opacity, then its blend mode, track matte and
+    // viewports, each a click away from the Composite tab). A sound, a 3D object: no picture, nothing to composite
+    const bool hasPicture = s.type != SourceType::Audio && s.type != SourceType::Model && s.type != SourceType::Light &&
+                            s.type != SourceType::Path && s.type != SourceType::Camera && !s.merge3d;
+    if (hasPicture) {
+        m_strip = buildStrip(s);
+        lockInputs(m_strip, m_locked);
+        m_pinnedLayout->insertWidget(m_pinnedLayout->indexOf(m_searchBox), m_strip);
     }
-    v->addWidget(top);
 
     // Below, in sub-tabs; the current one is kept from one layer to the next
     auto *tabs = new QTabWidget;
     tabs->setObjectName(QStringLiteral("layerCategoryTabs"));
     tabs->setDocumentMode(true);
-    tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(tabs->tabBar(), &QWidget::customContextMenuRequested, this, [this, tabs, id = s.id](const QPoint &point) {
-        const int tab = tabs->tabBar()->tabAt(point);
-        if (tab < 0) return;
-        const QString title = tabs->tabText(tab);
-        QStringList paths;
-        for (const ParamInfo &param : m_engine->parameters(id)) {
-            const auto &path = param.path;
-            if ((title == QLatin1String("3D") && (path.startsWith("merge/") || path.startsWith("light/"))) ||
-                (title == QLatin1String("Scene") && (path.startsWith("camera/") || path.startsWith("scene/"))) ||
-                (title == QLatin1String("Source") && (path == QLatin1String("model/detail") || path == QLatin1String("model/shading"))) ||
-                (title == QLatin1String("Material") && (path.startsWith("model/material/") || path == QLatin1String("model/unlit"))) ||
-                (title == QLatin1String("Spatial") && (path.startsWith("model/position/") || path.startsWith("model/rotation/") ||
-                                                        path.startsWith("model/scale/") || path == QLatin1String("model/fit"))) ||
-                (title == QLatin1String("FX") && (path.startsWith("model/displace/") || path.startsWith("model/transform_fx/") ||
-                                                   path == QLatin1String("model/bend"))))
-                paths << path;
-        }
-        if (!paths.isEmpty()) {
-            show3dCategoryMenu(id, paths, tabs->tabBar()->mapToGlobal(point));
-            return;
-        }
-        if (PresetEditor *editor = PresetEditor::instance()) {
-            QMenu menu(this);
-            const QString category = tabs->tabText(tab).section(' ', 0, 0);
-            editor->fillCategoryMenu(&menu, id, category);
-            if (!menu.isEmpty()) menu.exec(tabs->tabBar()->mapToGlobal(point));
-        }
-    });
+    tabs->tabBar()->hide(); // the rail picks the page (it keeps the tabs' names)
     // Tabs that read as tabs (as the ones above): the current one lighter, underlined with the accent
     bool scene3d = false, merge3d = false;
     quint64 instanceOf = 0; // an Instance: its original
@@ -1085,8 +1091,25 @@ void LayerInspector::rebuild()
         }
     }
     const bool hasSource = !s.isGroup && !s.isViewport && (!object3d || s.type == SourceType::Model);
-    if (hasSource && instanceOf) tabs->addTab(page(buildInstanceSource()), QStringLiteral("Source"));
-    else if (hasSource) tabs->addTab(page(buildSourceTab(s)), QStringLiteral("Source"));
+    // What it is without a Source tab (a viewport, a group, a 3D object): above the tabs
+    QWidget *about = nullptr;
+    if (!hasSource) {
+        about = buildSource(s);
+        lockInputs(about, m_locked);
+        v->addWidget(about);
+    } else { // the Source tab: the media (drop zone, color space), then how it plays
+        auto *source = new QWidget;
+        auto *sv = new QVBoxLayout(source);
+        sv->setContentsMargins(0, 0, 0, 0);
+        sv->setSpacing(10);
+        sv->addWidget(buildSource(s));
+        sv->addWidget(instanceOf ? buildInstanceSource() : buildSourceTab(s));
+        tabs->addTab(page(source), QStringLiteral("Source"));
+    }
+    if (hasPicture && !s.isViewport) { // a viewport is drawn onto nothing: its opacity (above) is all
+        const int t = tabs->addTab(page(buildCompositing(s)), QStringLiteral("Composite"));
+        tabs->setTabToolTip(t, QStringLiteral("How it lands on the layers below: blend mode, track matte, the viewports it appears in"));
+    }
     if (s.type == SourceType::Model && instanceOf) { // an Instance: its own place, colours (with Own Material) and 3D FX
         tabs->addTab(page(build3d({QStringLiteral("model/instance/"), QStringLiteral("model/material/")})), QStringLiteral("Material"));
         tabs->addTab(page(build3d({QStringLiteral("model/position/"), QStringLiteral("model/rotation/"), QStringLiteral("model/scale/")})),
@@ -1104,9 +1127,17 @@ void LayerInspector::rebuild()
                                    QStringLiteral("model/fit")})), QStringLiteral("Spatial"));
         tabs->addTab(page(build3dFxChain()), QStringLiteral("FX"));
     }
-    tabs->addTab(page(buildRoi(s)), QStringLiteral("ROI"));
     tabs->addTab(page(buildColor(s)), QStringLiteral("Color"));
-    if (s.type != SourceType::Model) tabs->addTab(page(buildMapping(s)), QStringLiteral("Spatial"));
+    if (s.type != SourceType::Model) { // where it goes, then the part of its picture it takes (its crop)
+        auto *spatial = new QWidget;
+        auto *sv = new QVBoxLayout(spatial);
+        sv->setContentsMargins(0, 0, 0, 0);
+        sv->setSpacing(10);
+        sv->addWidget(buildMapping(s));
+        sv->addWidget(separator());
+        sv->addWidget(buildRoi(s));
+        tabs->addTab(page(spatial), QStringLiteral("Spatial"));
+    }
     {
         m_maskPanel = new MaskPanel(m_engine, m_undo, s.id, s.isViewport, m_locked);
         int count = 0;
@@ -1130,7 +1161,6 @@ void LayerInspector::rebuild()
         const int t = tabs->addTab(page(buildAudioEffects()), QStringLiteral("Audio FX"));
         tabs->setTabToolTip(t, QStringLiteral("Real-time Faust effects on the sound of this layer, before its volume"));
     }
-    if (!s.isViewport) tabs->addTab(page(buildViewports(s)), QStringLiteral("Viewports"));
     m_anims = new ParamAnimPanel(m_engine, m_undo, s.id);
     connect(m_anims, &ParamAnimPanel::projectEdited, this, &LayerInspector::projectEdited);
     {
@@ -1163,7 +1193,10 @@ void LayerInspector::rebuild()
         }
     }
     m_tabs = tabs;
-    // The tab shown last, by its name (the tabs differ from one kind of layer to the next)
+    // The tab shown last, by its name (the tabs differ from one kind of layer to the next); the tabs that were merged
+    // into others: the one that holds them now
+    if (m_subTab == QLatin1String("ROI")) m_subTab = QStringLiteral("Spatial");
+    if (m_subTab == QLatin1String("Viewports")) m_subTab = QStringLiteral("Composite");
     int current = -1;
     for (int t = 0; t < tabs->count(); ++t)
         if (tabs->tabText(t).section(' ', 0, 0) == m_subTab && tabs->isTabEnabled(t)) current = t;
@@ -1177,9 +1210,62 @@ void LayerInspector::rebuild()
     tabs->setCurrentIndex(current);
     connect(tabs, &QTabWidget::currentChanged, this, [this, tabs](int i) {
         if (tabs->isTabEnabled(i)) m_subTab = tabs->tabText(i).section(' ', 0, 0);
+        if (m_rail) m_rail->setCurrentTab(i);
+        refreshPageHead();
     });
-    v->addWidget(separator()); // above the tabs
+    if (about) v->addWidget(separator()); // above the tabs
+    {
+        m_pageHead = new QWidget;
+        m_pageHead->setObjectName(QStringLiteral("inspectorPageHead"));
+        auto *hv = new QVBoxLayout(m_pageHead);
+        hv->setContentsMargins(0, 2, 0, 0);
+        hv->setSpacing(6);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(8);
+        m_pageSwitch = new Switch;
+        m_pageSwitch->setObjectName(QStringLiteral("inspectorPageSwitch"));
+        m_pageSwitch->setProperty("allowLocked", false);
+        m_pageTitle = new QLabel;
+        m_pageTitle->setObjectName(QStringLiteral("inspectorPageTitle"));
+        auto *more = new QToolButton;
+        more->setText(QStringLiteral("···"));
+        more->setAutoRaise(true);
+        more->setToolTip(QStringLiteral("Store or update this category in a preset"));
+        more->setProperty("allowLocked", true);
+        row->addWidget(m_pageSwitch);
+        row->addWidget(m_pageTitle, 1);
+        row->addWidget(more);
+        hv->addLayout(row);
+        m_offBanner = new QWidget;
+        m_offBanner->setObjectName(QStringLiteral("inspectorOffBanner"));
+        m_offBanner->setAttribute(Qt::WA_StyledBackground);
+        m_offBanner->setStyleSheet(QStringLiteral("#inspectorOffBanner { background:#2a2226; border-radius:5px; } QLabel { color:#ffb4a8; }"
+                                                  " QToolButton { color:#ffb4a8; border:0; text-decoration:underline; background:transparent; }"));
+        auto *bh = new QHBoxLayout(m_offBanner);
+        bh->setContentsMargins(8, 5, 8, 5);
+        m_offNote = new QLabel;
+        m_offNote->setWordWrap(true);
+        auto *turnOn = new QToolButton;
+        turnOn->setText(QStringLiteral("Turn on"));
+        turnOn->setCursor(Qt::PointingHandCursor);
+        bh->addWidget(m_offNote, 1);
+        bh->addWidget(turnOn);
+        m_offBanner->hide();
+        hv->addWidget(m_offBanner);
+        connect(m_pageSwitch, &QAbstractButton::clicked, this, [this] { if (m_tabs) switchCategory(m_tabs->currentIndex()); });
+        connect(turnOn, &QToolButton::clicked, this, [this] { if (m_tabs) switchCategory(m_tabs->currentIndex()); });
+        connect(more, &QToolButton::clicked, this, [this, more] {
+            if (m_tabs) categoryMenu(m_tabs->currentIndex(), more->mapToGlobal(QPoint(0, more->height())));
+        });
+        m_pageSwitch->setEnabled(!m_locked);
+        turnOn->setEnabled(!m_locked);
+        v->addWidget(m_pageHead);
+    }
     v->addWidget(tabs, 1);
+    refreshRail(true);
+    refreshPageHead();
+    polishPages(m_content);
+    decorateLayerChoices();
     if (!m_revealAnim.isEmpty()) {
         m_anims->reveal(m_revealAnim);
         m_revealAnim.clear();
@@ -1188,11 +1274,192 @@ void LayerInspector::rebuild()
     applySearch();
 }
 
+// Right-click on a category (its icon in the rail, the ⋯ of its page): its values in a preset, or a 3D category's
+void LayerInspector::categoryMenu(int tab, const QPoint &global)
+{
+    if (!m_tabs || tab < 0 || tab >= m_tabs->count()) return;
+    const QString title = m_tabs->tabText(tab);
+    QStringList paths;
+    for (const ParamInfo &param : m_engine->parameters(m_layerId)) {
+        const auto &path = param.path;
+        if ((title == QLatin1String("3D") && (path.startsWith("merge/") || path.startsWith("light/"))) ||
+            (title == QLatin1String("Scene") && (path.startsWith("camera/") || path.startsWith("scene/"))) ||
+            (title == QLatin1String("Source") && (path == QLatin1String("model/detail") || path == QLatin1String("model/shading"))) ||
+            (title == QLatin1String("Material") && (path.startsWith("model/material/") || path == QLatin1String("model/unlit"))) ||
+            (title == QLatin1String("Spatial") && (path.startsWith("model/position/") || path.startsWith("model/rotation/") ||
+                                                    path.startsWith("model/scale/") || path == QLatin1String("model/fit"))) ||
+            (title == QLatin1String("FX") && (path.startsWith("model/displace/") || path.startsWith("model/transform_fx/") ||
+                                               path == QLatin1String("model/bend"))))
+            paths << path;
+    }
+    if (!paths.isEmpty()) {
+        show3dCategoryMenu(m_layerId, paths, global);
+        return;
+    }
+    if (PresetEditor *editor = PresetEditor::instance()) {
+        QMenu menu(this);
+        const QString category = m_tabs->tabText(tab).section(' ', 0, 0);
+        editor->fillCategoryMenu(&menu, m_layerId, category);
+        if (!menu.isEmpty()) menu.exec(global);
+    }
+}
+
+QWidget *LayerInspector::railWidget() const { return m_rail; }
+
+// The menus that pick a layer (track matte, a section's mask, a source): each layer with its small picture, as the
+// layer list shows it (none yet: a dark swatch); "None" with an empty dashed one
+void LayerInspector::decorateLayerChoices()
+{
+    if (!m_content) return;
+    auto swatch = [](const QPixmap &pm) {
+        const qreal dpr = 2;
+        QPixmap out(QSize(24, 16) * dpr);
+        out.setDevicePixelRatio(dpr);
+        out.fill(Qt::transparent);
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(0.5, 0.5, 23, 15), 3, 3);
+        if (pm.isNull()) {
+            p.setPen(QPen(QColor(0x4a, 0x4a, 0x52), 1, Qt::DashLine));
+            p.drawPath(clip);
+        } else {
+            p.setClipPath(clip);
+            const QSize fitted = pm.size().scaled(QSize(24, 16), Qt::KeepAspectRatioByExpanding);
+            p.drawPixmap(QRect(QPoint((24 - fitted.width()) / 2, (16 - fitted.height()) / 2), fitted), pm);
+        }
+        return QIcon(out);
+    };
+    QList<QComboBox *> combos = m_content->findChildren<QComboBox *>();
+    if (QComboBox *matte = m_content->findChild<QComboBox *>(QStringLiteral("matteLayer"))) matte->setProperty("layerChoice", true);
+    for (QComboBox *c : combos) {
+        if (!c->property("layerChoice").toBool()) continue;
+        c->setIconSize(QSize(24, 16));
+        for (int i = 0; i < c->count(); ++i) {
+            const quint64 id = c->itemData(i).toULongLong();
+            c->setItemIcon(i, swatch(id ? m_pictures.value(id) : QPixmap()));
+        }
+    }
+}
+
+// A category's on / off parameter: off, its values are kept and not applied
+QString LayerInspector::switchOf(const QString &category)
+{
+    static const QHash<QString, QString> paths{{QStringLiteral("Composite"), QStringLiteral("composite/enable")},
+                                               {QStringLiteral("Color"), QStringLiteral("color/enable")},
+                                               {QStringLiteral("Spatial"), QStringLiteral("spatial/enable")},
+                                               {QStringLiteral("Masks"), QStringLiteral("masks/enable")},
+                                               {QStringLiteral("FX"), QStringLiteral("fx/enable")},
+                                               {QStringLiteral("Audio FX"), QStringLiteral("audio_fx/enable")},
+                                               {QStringLiteral("Anim"), QStringLiteral("anim/enable")}};
+    return paths.value(category);
+}
+
+bool LayerInspector::categoryOn(const QString &category, bool *has) const
+{
+    const QString path = switchOf(category);
+    ParamInfo info;
+    const bool exists = !path.isEmpty() && m_layerId && m_engine->parameterInfo(m_layerId, path, &info);
+    if (has) *has = exists;
+    return !exists || m_engine->parameterValue(m_layerId, path).toBool(true);
+}
+
+static QString categoryOfTab(const QTabWidget *tabs, int tab)
+{
+    const QString text = tabs->tabText(tab);
+    return text.startsWith(QLatin1String("Audio FX")) ? QStringLiteral("Audio FX") : text.section(' ', 0, 0);
+}
+
+void LayerInspector::switchCategory(int tab)
+{
+    if (!m_tabs || tab < 0 || tab >= m_tabs->count() || m_locked) return;
+    const QString category = categoryOfTab(m_tabs, tab);
+    bool has = false;
+    const bool on = categoryOn(category, &has);
+    if (!has) return;
+    setValue(switchOf(category), !on, on ? QStringLiteral("Switch %1 Off").arg(category) : QStringLiteral("Switch %1 On").arg(category));
+    emit layerChanged();
+    // The pages follow (a page's own fields may depend on it): made again, the page shown kept
+    QMetaObject::invokeMethod(this, &LayerInspector::rebuild, Qt::QueuedConnection);
+}
+
+void LayerInspector::refreshRail(bool items)
+{
+    if (!m_rail) return;
+    if (!m_tabs) {
+        if (items) m_rail->setItems({});
+        return;
+    }
+    if (items) {
+        std::vector<IconRail::Item> list;
+        for (int t = 0; t < m_tabs->count(); ++t) {
+            if (!m_tabs->isTabVisible(t) || !m_tabs->isTabEnabled(t)) continue;
+            IconRail::Item it;
+            it.tab = t;
+            it.name = categoryOfTab(m_tabs, t);
+            const QString text = m_tabs->tabText(t);
+            if (const int open = text.indexOf('('); open > 0) it.badge = text.mid(open + 1).section(')', 0, 0).toInt();
+            bool has = false;
+            it.off = !categoryOn(it.name, &has);
+            it.switchable = has;
+            list.push_back(it);
+        }
+        m_rail->setItems(list);
+    } else {
+        for (int t = 0; t < m_tabs->count(); ++t) m_rail->setOff(t, !categoryOn(categoryOfTab(m_tabs, t)));
+    }
+    m_rail->setCurrentTab(m_tabs->currentIndex());
+}
+
+// Above the page: its name, its switch, its menu; a note when it is off (its fields dimmed, still editable)
+void LayerInspector::refreshPageHead()
+{
+    if (!m_tabs || !m_pageHead) return;
+    const int tab = m_tabs->currentIndex();
+    if (tab < 0) return;
+    const QString category = categoryOfTab(m_tabs, tab);
+    bool has = false;
+    const bool on = categoryOn(category, &has);
+    m_pageTitle->setText(category);
+    m_pageTitle->setStyleSheet(on ? QStringLiteral("font-size:15px; font-weight:600; color:#ececf0;")
+                                  : QStringLiteral("font-size:15px; font-weight:600; color:#8a8a90;"));
+    m_pageSwitch->setVisible(has);
+    {
+        const QSignalBlocker block(m_pageSwitch);
+        m_pageSwitch->setChecked(on);
+    }
+    m_pageSwitch->setToolTip(QStringLiteral("%1 on / off — every value is kept\n⌥-click (Alt) its icon in the rail to switch it from any page")
+                                 .arg(category));
+    static const QHash<QString, QString> notes{
+        {QStringLiteral("Composite"), QStringLiteral("Composite off — drawn Normal, without its matte; every value kept")},
+        {QStringLiteral("Color"), QStringLiteral("Color off — every value kept, the picture left alone")},
+        {QStringLiteral("Spatial"), QStringLiteral("Spatial off — drawn full frame, uncropped; the mapping is kept")},
+        {QStringLiteral("Masks"), QStringLiteral("Masks off — the whole picture shows; the shapes are kept")},
+        {QStringLiteral("FX"), QStringLiteral("FX off — the chain is bypassed, each FX kept as it is")},
+        {QStringLiteral("Audio FX"), QStringLiteral("Audio FX off — the sound goes through untouched")},
+        {QStringLiteral("Anim"), QStringLiteral("Animations off — the values hold where they are")}};
+    m_offNote->setText(notes.value(category));
+    m_offBanner->setVisible(has && !on);
+    for (int t = 0; t < m_tabs->count(); ++t) {
+        QWidget *page = m_tabs->widget(t);
+        const bool dim = t == tab && has && !on;
+        auto *effect = qobject_cast<QGraphicsOpacityEffect *>(page->graphicsEffect());
+        if (dim && !effect) {
+            effect = new QGraphicsOpacityEffect(page);
+            effect->setOpacity(0.42);
+            page->setGraphicsEffect(effect);
+        } else if (!dim && effect) {
+            page->setGraphicsEffect(nullptr);
+        }
+    }
+}
+
 void LayerInspector::setLayerPicture(quint64 id, const QImage &picture)
 {
     if (!id || picture.isNull()) return;
     m_pictures.insert(id, QPixmap::fromImage(picture.scaled(128, 76, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
     if (id == m_layerId) showHeadPicture();
+    decorateLayerChoices(); // that layer's picture in the menus that offer it
 }
 
 // The inspected layer's picture, the 64 × 38 of the header filled (cropped to it); none yet: its initial on a dark ground
@@ -1606,7 +1873,7 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
         pick->setEnabled(!m_locked);
         pick->setToolTip(QStringLiteral("Interpret the source RGB in this space, then convert to sRGB before Color, FX and compositing. "
                                        "This changes pixels; it does not edit the file's profile. SDR only."));
-        auto *label = new ResetLabel(QStringLiteral("Source color space"), [this] {
+        auto *label = new ResetLabel(QStringLiteral("Color space"), [this] {
             setValue("source/color_space", "auto", "Reset Source Color Space");
             rebuild();
         });
@@ -1618,6 +1885,7 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
         status->setObjectName(QStringLiteral("sourceColorStatus"));
         status->setWordWrap(true);
         status->setTextFormat(Qt::PlainText);
+        status->setStyleSheet(QStringLiteral("color:#8d939b; font-size:11px;"));
         v->addWidget(status);
         connect(pick, &QComboBox::activated, this, [this, pick](int i) {
             setValue("source/color_space", pick->itemData(i).toString(), "Change Source Color Space");
@@ -1825,6 +2093,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
         auto *pick = new QComboBox;
         pick->setObjectName(QStringLiteral("sourceLayer"));
+        pick->setProperty("layerChoice", true);
         pick->addItem(s.type == SourceType::Layer ? QStringLiteral("(choose a layer)") : QStringLiteral("None (its own source)"),
                       QVariant::fromValue<qulonglong>(0));
         for (const auto &c : s.candidates) pick->addItem(c.second, QVariant::fromValue<qulonglong>(c.first));
@@ -3811,6 +4080,7 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
     m_animate->attach(colorOn, {QStringLiteral("color/enable")});
     colorOn->setChecked(s.color.enabled);
     colorOn->setStyleSheet("font-weight:bold;");
+    colorOn->hide(); // switched by the page's title (and ⌥-click on its icon)
     colorOn->setToolTip(QStringLiteral("Apply the color of this layer.\nOff: every value is kept, the picture is left alone."));
     outer->addWidget(colorOn);
     auto *body = new QWidget; // everything the switch above turns off
@@ -3838,6 +4108,7 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
         auto *row = new QHBoxLayout;
         auto *label = new ResetLabel(QStringLiteral("Mask"), [this] { setProp(cmd::SetLayerProp::ColorMask, QVariant(qulonglong(0))); });
         auto *pick = new QComboBox;
+        pick->setProperty("layerChoice", true); // its layers shown with their picture
         pick->addItem(QStringLiteral("None — everywhere"), QVariant(qulonglong(0)));
         int current = 0;
         for (const auto &[id, n] : masks) {
@@ -3933,10 +4204,15 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
     m_colorRemove->setSettingsKey(QStringLiteral("ui/colorPickerMode/layer/%1/remove").arg(m_layerId));
     m_colorRemove->setColor(toColor(s.color.remove));
     m_colorRemove->setToolTip(QStringLiteral("Color removed from the picture, as a filter (black: nothing removed)"));
-    for (ColorEditor *ed : {m_colorAdd.data(), m_colorRemove.data()}) {
-        auto *frame = new QGroupBox;
+    { // a row each (switch, name, swatch, hexadecimal); a click on the swatch opens its picker
+        auto *frame = new QGroupBox(QStringLiteral("Filter && Light"));
+        frame->setToolTip(QStringLiteral("out = in × (1 − remove) + add"));
         auto *fv = new QVBoxLayout(frame);
-        fv->addWidget(ed);
+        fv->setSpacing(6);
+        for (ColorEditor *ed : {m_colorRemove.data(), m_colorAdd.data()}) {
+            ed->setCollapsible(true);
+            fv->addWidget(ed);
+        }
         v->addWidget(frame);
     }
     m_animate->attach(m_colorAdd, {"add/r", "add/g", "add/b"});
@@ -3957,10 +4233,86 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
     return g;
 }
 
-QWidget *LayerInspector::buildCompositing(const LayerValues &s)
+// The pages' look: flat sections (a rule and a title, no frame), names in the secondary color, one aligned column of
+// names in every form. Applied to the pages each time they are made (a panel's own style, set after, still wins)
+static void polishPages(QWidget *root)
 {
-    auto *g = new QWidget; // titled by its sub-tab
-    auto *form = new QFormLayout(g);
+    root->setStyleSheet(QStringLiteral(
+        "QGroupBox { font-weight:600; border:0; border-top:1px solid #2a2a31; border-radius:0; margin-top:26px; padding-top:4px; }"
+        "QGroupBox::title { subcontrol-origin:margin; subcontrol-position:top left; left:0px; top:7px; padding:0; color:#ececf0; }"
+        "QGroupBox[title=\"\"] { margin-top:4px; border-top:0; padding-top:0; }"
+        "QTabWidget::pane { border:0; top:0; }"
+        "QLabel[resetLabel=\"true\"] { color:#a4a4ae; }"));
+    for (QFormLayout *form : root->findChildren<QFormLayout *>()) {
+        form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setHorizontalSpacing(10);
+        form->setVerticalSpacing(5);
+        for (int r = 0; r < form->rowCount(); ++r)
+            if (QLayoutItem *item = form->itemAt(r, QFormLayout::LabelRole); item && item->widget())
+                item->widget()->setMinimumWidth(88);
+    }
+}
+
+// A blend mode's icon: a warm disc under a cool one, their overlap as that mode makes it (the layer, cool, on the one below)
+static QIcon blendIcon(BlendMode mode)
+{
+    const qreal dpr = 2;
+    QPixmap pm(QSize(30, 18) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor below(224, 138, 60), layer(60, 179, 196);
+    QPainterPath a, b;
+    a.addEllipse(QRectF(1, 1, 16, 16));
+    b.addEllipse(QRectF(13, 1, 16, 16));
+    auto mix = [&](auto f) {
+        return QColor(f(below.red(), layer.red()), f(below.green(), layer.green()), f(below.blue(), layer.blue()));
+    };
+    QColor both;
+    switch (mode) {
+    case BlendMode::Normal: both = layer; break;
+    case BlendMode::Add: both = mix([](int x, int y) { return std::min(255, x + y); }); break;
+    case BlendMode::Screen: both = mix([](int x, int y) { return 255 - (255 - x) * (255 - y) / 255; }); break;
+    case BlendMode::Multiply: both = mix([](int x, int y) { return x * y / 255; }); break;
+    case BlendMode::Subtract: both = mix([](int x, int y) { return std::max(0, x - y); }); break;
+    case BlendMode::Difference: both = mix([](int x, int y) { return std::abs(x - y); }); break;
+    }
+    p.fillPath(a.subtracted(b), below);
+    p.fillPath(b.subtracted(a), layer);
+    p.fillPath(a.intersected(b), both);
+    p.end();
+    return QIcon(pm);
+}
+
+// A pill of the Composite strip: what it says, a click opens the Composite tab
+static QToolButton *stripChip(const QString &objectName, const QString &tip)
+{
+    auto *chip = new QToolButton;
+    chip->setObjectName(objectName);
+    chip->setToolTip(tip);
+    chip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    chip->setIconSize(QSize(20, 12));
+    chip->setCursor(Qt::PointingHandCursor);
+    chip->setProperty("allowLocked", true); // it only opens a tab
+    chip->setStyleSheet(QStringLiteral("QToolButton { border:1px solid #3a3d42; border-radius:10px; padding:1px 8px; "
+                                       "background:#26282c; color:#d6dade; font-size:11px; }"
+                                       "QToolButton:hover { border-color:#2fa8b6; }"
+                                       "QToolButton[active=\"true\"] { border-color:#2fa8b6; color:#bfeef3; }"));
+    return chip;
+}
+
+// The Composite strip, pinned under the header: its opacity (a viewport: that alone), then what blends it, each a click
+// away from the Composite tab
+QWidget *LayerInspector::buildStrip(const LayerValues &s)
+{
+    auto *strip = new QFrame;
+    strip->setObjectName(QStringLiteral("compositeStrip"));
+    strip->setStyleSheet(QStringLiteral("#compositeStrip { background:#16161b; border:1px solid #2a2a31; border-radius:6px; }"));
+    auto *v = new QVBoxLayout(strip);
+    v->setContentsMargins(8, 6, 8, 6);
+    v->setSpacing(5);
 
     auto *opacity = new SliderField;
     opacity->setObjectName(QStringLiteral("inspectorOpacity"));
@@ -3976,23 +4328,158 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
         opacity->setValue(100);
         setValue(QStringLiteral("opacity"), 1.0, QStringLiteral("Change Opacity"));
     });
-    form->addRow(opacityLabel, opacity);
+    opacityLabel->setMinimumWidth(56);
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(opacityLabel);
+    row->addWidget(opacity, 1);
+    v->addLayout(row);
     m_animate->attach({opacityLabel, opacity}, {QStringLiteral("opacity")});
-    connect(opacity, &SliderField::valueEdited, this, [this](double v) { setValue(QStringLiteral("opacity"), v / 100.0, QStringLiteral("Change Opacity")); });
-    if (s.isViewport) return g; // drawn onto nothing: no blend, no routing
+    connect(opacity, &SliderField::valueEdited, this, [this](double x) { setValue(QStringLiteral("opacity"), x / 100.0, QStringLiteral("Change Opacity")); });
+    if (s.isViewport) return strip; // drawn onto nothing: no blend, no matte, no routing
 
-    auto *blend = new QComboBox;
-    for (BlendMode m : kBlendModes) blend->addItem(blendModeName(m), int(m));
-    blend->setCurrentIndex(blend->findData(int(s.blend)));
-    auto *blendLabel = new ResetLabel(QStringLiteral("Blend Mode"), [blend] { blend->setCurrentIndex(0); });
-    form->addRow(blendLabel, blend);
-    m_animate->attach({blendLabel, blend}, {QStringLiteral("blend_mode")});
-    connect(blend, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this, blend](int i) {
-                setValue(QStringLiteral("blend_mode"), blendModeKey(BlendMode(blend->itemData(i).toInt())),
-                         QStringLiteral("Change Blend Mode"));
-            });
+    auto *chips = new QHBoxLayout;
+    chips->setContentsMargins(0, 0, 0, 0);
+    chips->setSpacing(5);
+    m_stripBlend = stripChip(QStringLiteral("stripBlend"), QStringLiteral("Blend mode — click to change it (Composite tab)"));
+    m_stripMatte = stripChip(QStringLiteral("stripMatte"), QStringLiteral("Track matte: another layer that sets where this one shows (Composite tab)"));
+    m_stripRoutes = stripChip(QStringLiteral("stripRoutes"), QStringLiteral("The viewports it appears in (Composite tab)"));
+    for (QToolButton *chip : {m_stripBlend.data(), m_stripMatte.data(), m_stripRoutes.data()}) {
+        chip->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); // a narrow inspector clips them: never wider than it
+        chip->setMinimumWidth(24);
+        chips->addWidget(chip, chip == m_stripMatte ? 3 : 2);
+        connect(chip, &QToolButton::clicked, this, &LayerInspector::showComposite);
+    }
+    v->addLayout(chips);
+    refreshStrip();
+    return strip;
+}
 
+void LayerInspector::showComposite()
+{
+    if (!m_tabs) return;
+    for (int t = 0; t < m_tabs->count(); ++t)
+        if (m_tabs->tabText(t) == QLatin1String("Composite")) m_tabs->setCurrentIndex(t);
+}
+
+// The strip's chips and the blend buttons follow the layer (edited here, undone, recalled, driven)
+void LayerInspector::refreshStrip()
+{
+    if (!m_stripBlend && !m_blendButtons) return;
+    BlendMode blend = BlendMode::Normal;
+    LayerMatte matte;
+    QString matteName;
+    int shown = 0, viewports = 0;
+    {
+        Engine::Lock lk(&m_engine->mutex());
+        const Layer *l = m_engine->layer(m_layer);
+        if (!l) return;
+        blend = l->blend;
+        matte = l->matte;
+        if (const Layer *m = matte.layer ? m_engine->layer(m_engine->indexOfId(matte.layer)) : nullptr) matteName = m->name;
+        const Layer *top = l; // a layer in a group appears where its group does
+        while (top->parent) {
+            const Layer *g = m_engine->layer(m_engine->indexOfId(top->parent));
+            if (!g) break;
+            top = g;
+        }
+        for (int k : m_engine->viewports())
+            if (const Layer *vp = m_engine->layer(k)) {
+                ++viewports;
+                if (top->opacityIn(vp->id) > 0) ++shown;
+            }
+    }
+    if (m_blendButtons)
+        if (QAbstractButton *b = m_blendButtons->button(int(blend)); b && !b->isChecked()) b->setChecked(true);
+    if (!m_stripBlend) return;
+    m_stripBlend->setIcon(blendIcon(blend));
+    m_stripBlend->setText(blendModeName(blend));
+    const bool hasMatte = matte.layer && !matteName.isEmpty();
+    QString m = QStringLiteral("No matte");
+    if (hasMatte) {
+        const QString shortName = matteName.size() > 14 ? matteName.left(13) + QChar(0x2026) : matteName;
+        m = QStringLiteral("Matte: %1 · %2").arg(shortName, matte.channel == LayerMatte::Channel::Luma ? QStringLiteral("Luma")
+                                                                                                    : QStringLiteral("Alpha"));
+        if (matte.invert) m += QStringLiteral(" · inv");
+    }
+    m_stripMatte->setText(m);
+    m_stripRoutes->setText(viewports ? QStringLiteral("%1 / %2 viewports").arg(shown).arg(viewports) : QStringLiteral("No viewport"));
+    // Lit when it says something worth seeing: a matte, a viewport that does not show it
+    for (auto [chip, on] : {std::pair{m_stripMatte.data(), hasMatte}, std::pair{m_stripRoutes.data(), viewports && shown < viewports}}) {
+        if (chip->property("active").toBool() == on) continue;
+        chip->setProperty("active", on);
+        chip->style()->unpolish(chip);
+        chip->style()->polish(chip);
+    }
+}
+
+// The Composite tab: everything that decides how it lands on the layers below — its blend mode, its track matte (another
+// layer's picture), the viewports it appears in. Its opacity is in the strip above the tabs, always in sight
+QWidget *LayerInspector::buildCompositing(const LayerValues &s)
+{
+    auto *g = new QWidget;
+    auto *v = new QVBoxLayout(g);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(10);
+
+    auto *mix = new QGroupBox(QStringLiteral("Blend Mode"));
+    auto *mixForm = new QFormLayout(mix);
+    auto *grid = new QWidget;
+    grid->setObjectName(QStringLiteral("blendModes"));
+    auto *gl = new QGridLayout(grid);
+    gl->setContentsMargins(0, 0, 0, 0);
+    gl->setSpacing(4);
+    m_blendButtons = new QButtonGroup(grid);
+    m_blendButtons->setExclusive(true);
+    int k = 0;
+    for (BlendMode m : kBlendModes) {
+        auto *b = new QToolButton;
+        b->setText(blendModeName(m));
+        b->setIcon(blendIcon(m));
+        b->setIconSize(QSize(30, 18));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setCheckable(true);
+        b->setChecked(m == s.blend);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setStyleSheet(QStringLiteral("QToolButton { border:1px solid #34373c; border-radius:5px; padding:3px 6px; background:#222428; "
+                                        "color:#c9ced4; text-align:left; }"
+                                        "QToolButton:checked { background:#0b5c69; border-color:#2fa8b6; color:white; }"));
+        m_blendButtons->addButton(b, int(m));
+        gl->addWidget(b, k / 3, k % 3);
+        ++k;
+    }
+    auto *blendLabel = new ResetLabel(QStringLiteral("Mode"), [this] {
+        if (QAbstractButton *b = m_blendButtons ? m_blendButtons->button(int(BlendMode::Normal)) : nullptr) b->click();
+    });
+    mixForm->addRow(blendLabel, grid);
+    m_animate->attach({blendLabel, grid}, {QStringLiteral("blend_mode")});
+    // Toggled, not clicked: a keyboard or accessibility press sets it too. The layer's own mode (a refresh) is no edit
+    connect(m_blendButtons, &QButtonGroup::idToggled, this, [this](int id, bool on) {
+        if (!on) return;
+        {
+            Engine::Lock lk(&m_engine->mutex());
+            const Layer *l = m_engine->layer(m_layer);
+            if (!l || int(l->blend) == id) return;
+        }
+        setValue(QStringLiteral("blend_mode"), blendModeKey(BlendMode(id)), QStringLiteral("Change Blend Mode"));
+        refreshStrip();
+    });
+    v->addWidget(mix);
+
+    auto *matteBox = new QGroupBox(QStringLiteral("Track Matte"));
+    auto *mv = new QVBoxLayout(matteBox);
+    m_matte = new MattePanel(m_engine, m_undo, s.id, m_locked);
+    connect(m_matte, &MattePanel::edited, this, [this] {
+        refreshStrip();
+        emit mappingChanged(); // the preview redraws
+    });
+    mv->addWidget(m_matte);
+    v->addWidget(matteBox);
+
+    auto *routes = new QGroupBox(QStringLiteral("Appears In"));
+    auto *rv = new QVBoxLayout(routes);
+    rv->addWidget(buildViewports(s));
+    v->addWidget(routes);
     return g;
 }
 
@@ -4046,9 +4533,9 @@ QWidget *LayerInspector::buildViewports(const LayerValues &s)
             m_undo->push(new cmd::SetOpacityIn(m_engine, m_layerId, vp, *current, after,
                                                QStringLiteral("Opacity in %1").arg(vname)));
             *current = after;
+            refreshStrip();
         });
     }
-    rv->addStretch();
     return routes;
 }
 
@@ -4127,15 +4614,15 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
             m_scaleLinked = linked;
         });
         grid->addWidget(posLabel, 0, 0);
-        grid->addWidget(new QLabel(QStringLiteral("X")), 0, 1);
+        grid->addWidget(axisLabel(QStringLiteral("X")), 0, 1);
         grid->addWidget(m_posX, 0, 2);
-        grid->addWidget(new QLabel(QStringLiteral("Y")), 0, 4);
+        grid->addWidget(axisLabel(QStringLiteral("Y")), 0, 4);
         grid->addWidget(m_posY, 0, 5);
         grid->addWidget(scaleLabel, 1, 0);
-        grid->addWidget(new QLabel(m_sizePx ? QStringLiteral("W") : QStringLiteral("X")), 1, 1);
+        grid->addWidget(axisLabel(m_sizePx ? QStringLiteral("W") : QStringLiteral("X")), 1, 1);
         grid->addWidget(m_scaleX, 1, 2);
         grid->addWidget(link, 1, 3);
-        grid->addWidget(new QLabel(m_sizePx ? QStringLiteral("H") : QStringLiteral("Y")), 1, 4);
+        grid->addWidget(axisLabel(m_sizePx ? QStringLiteral("H") : QStringLiteral("Y")), 1, 4);
         grid->addWidget(m_scaleY, 1, 5);
         {
             m_rotation->setWrapping(true);
@@ -4157,9 +4644,9 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
             refreshSpatial();
         });
         grid->addWidget(pivotLabel, 3, 0);
-        grid->addWidget(new QLabel(QStringLiteral("X")), 3, 1);
+        grid->addWidget(axisLabel(QStringLiteral("X")), 3, 1);
         grid->addWidget(m_pivotX, 3, 2);
-        grid->addWidget(new QLabel(QStringLiteral("Y")), 3, 4);
+        grid->addWidget(axisLabel(QStringLiteral("Y")), 3, 4);
         grid->addWidget(m_pivotY, 3, 5);
         {
             const QString sx = m_sizePx ? QStringLiteral("width") : QStringLiteral("scale/x");
@@ -4522,15 +5009,20 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
     actions->addWidget(resetMesh);
     v->addLayout(actions);
 
-    auto *hint = new QLabel(QStringLiteral("Drag: move · Shift: fine · Arrows: 1 px (Shift: 10 px) · "
-                                           "Tab: next handle · Esc: deselect\n"
-                                           "Several points: Ctrl/⌘+click to add, Ctrl/⌘+drag a rectangle, "
-                                           "Ctrl/⌘+A for all; they move together.\n"
-                                           "Preview: mouse wheel or pinch to zoom (finer moves), middle button or "
-                                           "Alt/⌥ + drag to pan, Fit to see everything."));
-    hint->setWordWrap(true);
-    hint->setStyleSheet("color:#888; font-size:11px;");
-    v->addWidget(hint);
+    // The view's keys: behind a "?" (its tip), no longer a paragraph always shown
+    auto *hint = new QLabel(QStringLiteral("?"));
+    hint->setObjectName(QStringLiteral("spatialHelp"));
+    hint->setAlignment(Qt::AlignCenter);
+    hint->setFixedSize(18, 18);
+    hint->setCursor(Qt::WhatsThisCursor);
+    hint->setStyleSheet("color:#a4a4ae; border:1px solid #4a4a52; border-radius:9px; font-size:10px;");
+    hint->setToolTip(QStringLiteral("Drag: move · Shift: fine · Arrows: 1 px (Shift: 10 px) · Tab: next handle · Esc: deselect\n"
+                                    "Several points: Ctrl/⌘+click to add, Ctrl/⌘+drag a rectangle, Ctrl/⌘+A for all; "
+                                    "they move together.\n"
+                                    "Preview: mouse wheel or pinch to zoom (finer moves), middle button or Alt/⌥ + drag to pan, "
+                                    "Fit to see everything."));
+    actions->addStretch();
+    actions->addWidget(hint);
 
     connect(modes, &QButtonGroup::idClicked, this, [this](int id) {
         editMapping(id == 1 ? QStringLiteral("Mesh Mode") : QStringLiteral("Corners Mode"),
@@ -4582,6 +5074,7 @@ QWidget *LayerInspector::buildEffects(const LayerValues &s)
 
     // General switch of the chain
     auto *all = panel->masterSwitch();
+    all->hide(); // switched by the page's title (and ⌥-click on its icon)
     m_animate->attach(all, {QStringLiteral("fx/enable")});
     all->setChecked(s.effectsEnabled);
     connect(all, &QCheckBox::toggled, this, [this](bool on) {
@@ -4867,6 +5360,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
         auto *f = new QFormLayout(pop);
         auto *pick = new QComboBox;
         pick->setObjectName(QStringLiteral("fxMaskLayer"));
+        pick->setProperty("layerChoice", true); // its layers shown with their picture
         pick->addItem(QStringLiteral("None — everywhere"), QVariant(qulonglong(0)));
         pick->addItem(QStringLiteral("This layer"), QVariant(qulonglong(selfId)));
         int current = maskId == selfId ? 1 : 0;
@@ -5020,6 +5514,9 @@ void LayerInspector::refreshSpatial()
 void LayerInspector::refreshMasks()
 {
     if (m_maskPanel) m_maskPanel->refresh();
+    if (m_matte) m_matte->refresh();
+    decorateLayerChoices(); // the matte's menu, made again
+    refreshStrip();
 }
 
 void LayerInspector::selectMask(int index)
@@ -5812,6 +6309,9 @@ void LayerInspector::refreshDynamic()
         m_modelTriangles->setText(QStringLiteral("%L1 triangles").arg(triangles));
     }
     refreshPicker(); // a layer renamed or moved by something else
+    refreshStrip();  // its blend, matte and viewports changed by a recall, an undo, OSC
+    refreshRail(false); // a category switched by a recall, an undo, OSC
+    refreshPageHead();
     for (const auto &[field, path] : m_3dFields) { // animated, recalled, driven
         if (!field || field->hasFocus() || field->isAncestorOf(QApplication::focusWidget())) continue;
         const QJsonValue value = m_engine->parameterValue(m_layerId, path);
@@ -6211,6 +6711,7 @@ QWidget *LayerInspector::buildAudioEffects()
     }
 
     auto *master = panel->masterSwitch();
+    master->hide(); // switched by the page's title (and ⌥-click on its icon)
     master->setChecked(chainOn);
     m_animate->attach(master, {QStringLiteral("audio_fx/enable")});
     m_audioFXFields.push_back({master, QStringLiteral("audio_fx/enable")});

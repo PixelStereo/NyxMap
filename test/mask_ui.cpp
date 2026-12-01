@@ -1,6 +1,7 @@
 #include "Engine.h"
 #include "MappingView.h"
 #include "MaskPanel.h"
+#include "MattePanel.h"
 #include <QComboBox>
 #include <QPushButton>
 #include <QApplication>
@@ -120,14 +121,16 @@ int main(int argc, char **argv)
         view.hide();
     }
     {
-        // The Layer Matte section: another layer chosen, its channel, invert, undone in steps
+        // The Track Matte (Composite tab): another layer chosen, its channel, invert, undone in steps
         QUndoStack undo;
         const quint64 matteId = engine.layerId(engine.addLayer("Matte source"));
-        MaskPanel panel(&engine, &undo, id, false, false);
+        MattePanel panel(&engine, &undo, id, false);
         panel.show();
         app.processEvents();
+        check(!MaskPanel(&engine, &undo, id, false, false).findChild<QComboBox *>("matteLayer"),
+              "the Masks tab holds only shapes: the matte is in the Composite tab");
         auto *layer = panel.findChild<QComboBox *>("matteLayer");
-        auto *channel = panel.findChild<QComboBox *>("matteChannel");
+        auto *channel = panel.findChild<QWidget *>("matteChannel");
         auto *invert = panel.findChild<QPushButton *>("matteInvert");
         check(layer && channel && invert, "matte controls present");
         if (layer && channel && invert) {

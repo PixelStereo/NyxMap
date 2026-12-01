@@ -1074,7 +1074,7 @@ int main(int argc, char **argv)
         check(inspector && inspector->layerIndex() >= 0 &&
                   inspector->layerId() == engine.layerId(inspector->layerIndex()),
               "inspector edits the layer it shows after a project is opened");
-        if (auto *opacity = inspector ? inspector->findChild<SliderField *>("inspectorOpacity") : nullptr) {
+        if (auto *opacity = inspector ? inspector->pinnedHeader()->findChild<SliderField *>("inspectorOpacity") : nullptr) {
             emit opacity->valueEdited(30);
             check(std::abs(engine.parameterValue(engine.layerId(inspector->layerIndex()), "opacity").toDouble() - .3) < 1e-6,
                   "inspector edit after opening a project reaches the layer");
@@ -1167,7 +1167,7 @@ int main(int argc, char **argv)
                 app.processEvents();
                 undo->clear(); // the next scenario starts with no redo branch
             }
-            auto *opacity = inspector->findChild<SliderField *>("inspectorOpacity");
+            auto *opacity = inspector->pinnedHeader()->findChild<SliderField *>("inspectorOpacity");
             check(opacity != nullptr, "inspector opacity field present");
             if (opacity) {
                 const int steps = undo->count();
@@ -1273,7 +1273,7 @@ int main(int argc, char **argv)
                 pasteAll->trigger();
                 check(std::abs(opacityOf(v2) - .3) < 1e-6 && std::abs(opacityOf(v3) - .3) < 1e-6,
                       "paste reaches every selected viewport");
-                if (auto *vo = viewportInspector->findChild<SliderField *>("inspectorOpacity")) {
+                if (auto *vo = viewportInspector->pinnedHeader()->findChild<SliderField *>("inspectorOpacity")) {
                     emit vo->valueEdited(70);
                     check(std::abs(opacityOf(v2) - .7) < 1e-6 && std::abs(opacityOf(v3) - .7) < 1e-6 &&
                               std::abs(opacityOf(v1) - .3) < 1e-6,

@@ -384,6 +384,8 @@ set(UI_SOURCES
   src/ui/FixturePanel.cpp
   src/ui/FixtureInspector.cpp
   src/ui/MaskPanel.cpp
+  src/ui/MattePanel.cpp
+  src/ui/InspectorWidgets.cpp
   src/ui/OutputWindow.cpp
   src/ui/RhiDraw.cpp
   src/ui/Commands.cpp

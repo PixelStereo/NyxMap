@@ -240,6 +240,8 @@ public:
     ColorEditor(const QString &title, const QColor &defaultColor, QWidget *parent = nullptr);
     void setSettingsKey(const QString &key);
     void setSwitch(bool shown, bool on, const QString &tip = QString());
+    // Compact: its row alone (name, swatch, hexadecimal); a click on the swatch shows or hides the picker
+    void setCollapsible(bool folded);
     void setColor(const QColor &c);
     QColor color() const { return m_color; }
 
@@ -251,6 +253,8 @@ private:
     void build(const QString &title);
     void sync();
     void apply(const QColor &c, bool emitSignal);
+    bool eventFilter(QObject *o, QEvent *e) override;
+    bool m_collapsible = false;
 
     QColor m_color, m_default;
     QCheckBox *m_switch = nullptr;

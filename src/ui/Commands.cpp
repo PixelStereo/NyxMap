@@ -123,7 +123,7 @@ static QString propText(SetLayerProp::Prop p)
     case SetLayerProp::Locked: return QStringLiteral("Lock / Unlock Layer");
     case SetLayerProp::Transition: return QStringLiteral("Change Transition");
     case SetLayerProp::ColorMask: return QStringLiteral("Change Color Mask");
-    case SetLayerProp::Matte: return QStringLiteral("Change Layer Matte");
+    case SetLayerProp::Matte: return QStringLiteral("Change Track Matte");
     }
     return {};
 }

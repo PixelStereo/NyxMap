@@ -3,6 +3,7 @@
 // only what it hid. The fold boxes say what they hold on their title row. The preview's toolbar: the size on the left,
 // Fit / Snap / Test card on the right.
 #include "Engine.h"
+#include "InspectorWidgets.h"
 #include "LayerInspector.h"
 #include "MappingView.h"
 #include "PreviewWorkspace.h"
@@ -14,6 +15,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QUndoStack>
@@ -94,22 +96,23 @@ int main(int argc, char **argv)
         // A row hidden by the inspector itself (not by the search) stays hidden when the search is cleared
         std::vector<Row> rows = namedRows(&inspector);
         check(rows.size() > 6, "the inspector has named parameter rows");
-        auto opacity = std::find_if(rows.begin(), rows.end(), [](const Row &r) { return r.name.contains("Opacity", Qt::CaseInsensitive); });
-        check(opacity != rows.end(), "one of them is the opacity");
+        // (the opacity is in the Composite strip, always shown: the search goes through the tabs, the matte's channel here)
+        auto opacity = std::find_if(rows.begin(), rows.end(), [](const Row &r) { return r.name.contains("Channel", Qt::CaseInsensitive); });
+        check(opacity != rows.end(), "one of them is the track matte's channel");
         if (rows.size() < 2 || opacity == rows.end()) return 1;
         const Row hiddenByCode = rows.front().form == opacity->form && rows.front().row == opacity->row ? rows.back() : rows.front();
         hiddenByCode.form->setRowVisible(hiddenByCode.row, false);
         int shownBefore = 0;
         for (const Row &r : rows) shownBefore += r.form->isRowVisible(r.row) ? 1 : 0;
 
-        search->setText("opac");
+        search->setText("chan");
         pump();
         int shown = 0;
         bool others = false;
         for (const Row &r : namedRows(&inspector))
             if (r.form->isRowVisible(r.row)) {
                 ++shown;
-                others |= !kept(r, "opac");
+                others |= !kept(r, "chan");
             }
         check(shown >= 1 && !others, "searching shows only the rows whose name holds the text");
         auto *tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
@@ -130,7 +133,7 @@ int main(int argc, char **argv)
         check(tabs && visibleTabs == tabs->count(), "cleared, every tab is back");
 
         // The search stays when the inspector is made again (a lock, an animation, a shader's new inputs)
-        search->setText("opac");
+        search->setText("chan");
         pump();
         inspector.rebuild();
         pump();
@@ -139,9 +142,9 @@ int main(int argc, char **argv)
         for (const Row &r : namedRows(&inspector))
             if (r.form->isRowVisible(r.row)) {
                 ++afterRebuild;
-                wrong += kept(r, "opac") ? 0 : 1;
+                wrong += kept(r, "chan") ? 0 : 1;
             }
-        check(search && search->text() == "opac" && afterRebuild >= 1 && wrong == 0,
+        check(search && search->text() == "chan" && afterRebuild >= 1 && wrong == 0,
               "the search stays through a rebuild of the inspector");
         search->clear();
         pump();
@@ -247,6 +250,73 @@ int main(int argc, char **argv)
         if (!shots.isEmpty()) previews.grab().save(QString::fromLocal8Bit(shots) + "/preview-toolbar.png");
         card->click();
         magnet::setEnabled(magnetWas);
+    }
+
+    // --- The categories: a rail of icons, each page's on / off switch, ⌥-click switching without leaving the page
+    {
+        QUndoStack undo;
+        const int row = engine.addLayer("Switched");
+        const quint64 id = engine.layerId(row);
+        LayerInspector inspector(&engine, &undo);
+        inspector.resize(420, 1200);
+        inspector.setLayer(row);
+        inspector.show();
+        pump();
+        auto *tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
+        auto *rail = qobject_cast<IconRail *>(inspector.railWidget());
+        check(tabs && rail && tabs->tabBar()->isHidden(), "a rail of icons picks the page (the tab bar is hidden)");
+        auto *pageSwitch = inspector.findChild<Switch *>("inspectorPageSwitch");
+        auto *title = inspector.findChild<QLabel *>("inspectorPageTitle");
+        auto tabNamed = [&](const QString &name) {
+            for (int t = 0; tabs && t < tabs->count(); ++t)
+                if (tabs->tabText(t).section(' ', 0, 0) == name) return t;
+            return -1;
+        };
+        const int colorTab = tabNamed("Color"), fxTab = tabNamed("FX"), spatialTab = tabNamed("Spatial");
+        check(colorTab >= 0 && fxTab >= 0 && spatialTab >= 0 && pageSwitch && title, "Color, FX and Spatial pages, a page title with a switch");
+        if (tabs && rail && pageSwitch && title && colorTab >= 0 && fxTab >= 0 && spatialTab >= 0) {
+            emit rail->picked(colorTab);
+            pump();
+            check(tabs->currentIndex() == colorTab && title->text() == "Color" && pageSwitch->isVisible() && pageSwitch->isChecked(),
+                  "a click on its icon shows the page, its title and its switch, on");
+            pageSwitch->click();
+            pump();
+            check(!engine.layer(engine.indexOfId(id))->color.enabled, "the page's switch turns its category off");
+            undo.undo();
+            pump();
+            check(engine.layer(engine.indexOfId(id))->color.enabled, "one undo turns it on again");
+            tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
+            const int shown = tabs ? tabs->currentIndex() : -1;
+            emit rail->switchRequested(tabNamed("FX"));
+            pump();
+            tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
+            check(!engine.layer(engine.indexOfId(id))->effectsEnabled, "⌥-click on the FX icon switches the FX off");
+            check(tabs && tabs->currentIndex() == shown, "… and the page shown stays");
+            emit rail->switchRequested(tabNamed("Spatial"));
+            pump();
+            const Layer *l = engine.layer(engine.indexOfId(id));
+            check(!l->spatialEnabled && engine.effectiveMapping(*l).isIdentity(), "Spatial off: drawn full frame");
+            engine.setParameter(id, "composite/enable", false);
+            engine.setParameter(id, "blend_mode", "screen");
+            l = engine.layer(engine.indexOfId(id));
+            check(!l->compositeEnabled && l->shownBlend() == BlendMode::Normal && l->blend == BlendMode::Screen,
+                  "Composite off: drawn Normal, its blend mode kept");
+            engine.setParameter(id, "masks/enable", false);
+            engine.setParameter(id, "anim/enable", false);
+            l = engine.layer(engine.indexOfId(id));
+            check(!l->masksEnabled && !l->animsEnabled, "Masks and Anim have their switches");
+            if (!shots.isEmpty()) { // each page, as it looks
+                inspector.rebuild();
+                pump();
+                tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
+                for (int t = 0; tabs && t < tabs->count(); ++t) {
+                    if (!tabs->isTabVisible(t)) continue;
+                    tabs->setCurrentIndex(t);
+                    pump();
+                    inspector.grab().save(QString::fromLocal8Bit(shots) + "/inspector-" + tabs->tabText(t).section(' ', 0, 0) + ".png");
+                }
+            }
+        }
     }
     if (!failures) std::printf("OK inspector_search_ui\n");
     return failures ? 1 : 0;
