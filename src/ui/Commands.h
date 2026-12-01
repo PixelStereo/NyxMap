@@ -267,6 +267,7 @@ class RecallSnapshot : public QUndoCommand
 {
 public:
     RecallSnapshot(Engine *e, int snapshot, double fadeOverride = -1);
+    RecallSnapshot(Engine *e, int snapshot, const StepFade &fade); // as a step times it
     // Already recalled elsewhere (the cue clock), with the state it replaced: the first redo does nothing
     RecallSnapshot(Engine *e, int snapshot, const QJsonArray &before, const QJsonObject &beforeComposition,
                    const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures = {});
@@ -282,7 +283,7 @@ public:
 private:
     Engine *m_e;
     quint64 m_snapshot;
-    double m_fadeOverride = -1;
+    StepFade m_fade;
     QJsonArray m_before;
     QJsonObject m_beforeComposition;
     QJsonArray m_beforeInteractions;
@@ -405,13 +406,14 @@ class RecallPreset : public QUndoCommand
 {
 public:
     RecallPreset(Engine *e, quint64 preset, double fadeOverride = -1);
+    RecallPreset(Engine *e, quint64 preset, const StepFade &fade); // as a step times it
     void undo() override;
     void redo() override;
 
 private:
     Engine *m_e;
     quint64 m_preset;
-    double m_fadeOverride = -1;
+    StepFade m_fade;
     std::vector<Engine::PresetValue> m_before;
     std::map<quint64, int> m_parts;
     std::map<quint64, QJsonObject> m_layers;

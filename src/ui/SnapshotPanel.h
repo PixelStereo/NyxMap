@@ -54,6 +54,7 @@ public:
     void refresh(); // snapshots changed (project opened…)
     void setMode(int mode); // 0 Snapshots, 1 Presets; the main bottom tab controls which list/inspector is shown
     void recall(int i, double fadeOverride = -1);
+    void recall(int i, const StepFade &fade); // as a step times it
     int activeSnapshot() const { return m_active; } // last recalled (-1: none)
     void clearActive(); // another project: nothing recalled yet
 
