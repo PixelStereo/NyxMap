@@ -301,7 +301,7 @@ int main(int argc, char **argv)
             l = engine.layer(engine.indexOfId(id));
             check(!l->compositeEnabled && l->shownBlend() == BlendMode::Normal && l->blend == BlendMode::Screen,
                   "Composite off: drawn Normal, its blend mode kept");
-            engine.setParameter(id, "shape/enable", false);
+            engine.setParameter(id, "masks/enable", false);
             engine.setParameter(id, "anim/enable", false);
             l = engine.layer(engine.indexOfId(id));
             check(!l->masksEnabled && !l->animsEnabled, "Masks and Anim have their switches");

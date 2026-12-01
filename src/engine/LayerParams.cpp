@@ -255,7 +255,7 @@ const std::vector<Parameter *> &Layer::parameters()
         }
         flag("mask/invert", "Color › Invert Mask", false, &color.maskInvert);
         flag("fx/enable", "FX › Enable", true, &effectsEnabled);
-        flag("shape/enable", "Masks › Enable", true, &masksEnabled);
+        flag("masks/enable", "Masks › Enable", true, &masksEnabled);
         if (!isViewport) {
             flag("composite/enable", "Composite › Enable", true, &compositeEnabled);
             flag("spatial/enable", "Spatial › Enable", true, &spatialEnabled);

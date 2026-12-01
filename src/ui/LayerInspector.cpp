@@ -1348,7 +1348,7 @@ QString LayerInspector::switchOf(const QString &category)
     static const QHash<QString, QString> paths{{QStringLiteral("Composite"), QStringLiteral("composite/enable")},
                                                {QStringLiteral("Color"), QStringLiteral("color/enable")},
                                                {QStringLiteral("Spatial"), QStringLiteral("spatial/enable")},
-                                               {QStringLiteral("Masks"), QStringLiteral("shape/enable")},
+                                               {QStringLiteral("Masks"), QStringLiteral("masks/enable")},
                                                {QStringLiteral("FX"), QStringLiteral("fx/enable")},
                                                {QStringLiteral("Audio FX"), QStringLiteral("audio_fx/enable")},
                                                {QStringLiteral("Anim"), QStringLiteral("anim/enable")}};
