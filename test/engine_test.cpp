@@ -6108,14 +6108,26 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         const auto outputs = e.dmxOutputs();
         CHECK(outputs.size() == 2 && outputs[0].protocol == pxs::dmx::Protocol::ArtNet && outputs[0].enabled &&
               outputs[1].protocol == pxs::dmx::Protocol::Sacn && outputs[1].enabled);
-        const auto devices = e.devices().all();
-        CHECK(devices.size() == 1 && devices.front()->kind == pxs::devices::Kind::Midi);
-        if (!devices.empty()) e.devices().remove(devices.front()->id);
+        // The devices made by hand: an OSC device and a MIDI device NyxMap (see default_devices.cpp); the ones found on the
+        // network (OSCQuery, Bonjour) depend on the machine
+        auto ownDevices = [&] {
+            std::vector<const pxs::devices::Device *> own;
+            for (const auto *d : e.devices().all())
+                if (d->manual) own.push_back(d);
+            return own;
+        };
+        const auto devices = ownDevices();
+        CHECK(devices.size() == 2 &&
+              std::any_of(devices.begin(), devices.end(), [](const auto *d) { return d->kind == pxs::devices::Kind::Osc; }) &&
+              std::any_of(devices.begin(), devices.end(), [](const auto *d) { return d->kind == pxs::devices::Kind::Midi; }));
+        std::vector<quint64> ids;
+        for (const auto *d : devices) ids.push_back(d->id);
+        for (const quint64 id : ids) e.devices().remove(id);
         e.devices().setDmxOutputs({});
         const QString project = tmp + "/device-defaults.nyxmap";
         CHECK(e.saveProject(project, {}, &err));
         CHECK(e.loadProject(project, nullptr, &err));
-        CHECK(e.dmxOutputs().empty() && e.devices().all().empty());
+        CHECK(e.dmxOutputs().empty() && ownDevices().empty());
         e.newProject();
     }
     // Timecode: numbers and drop frame, LTC frames through audio (each rate, two sample rates, inverted, quieter), MTC
@@ -6430,6 +6442,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
     // by the destination; the transport in the layer's values (snapshots); saved and opened again; sent by the router
     {
         e.newProject();
+        for (const MidiOutput &m : e.midiOutputs()) e.removeMidiOutput(m.id); // the new project's own port, NyxMap: not this test's
         CHECK(e.timecodeOutputs().empty() && e.midiOutputs().empty());
         const quint64 o1 = e.addTimecodeOutput(), o2 = e.addTimecodeOutput();
         const quint64 m1 = e.addMidiOutput(), m2 = e.addMidiOutput("Desk");
