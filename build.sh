@@ -5,9 +5,9 @@
 #   ./build.sh                 install what is missing, build, open NyxMap
 #   ./build.sh --no-install    do not install anything (the requirements are there)
 #   ./build.sh --no-run        build only
-#   ./build.sh --accept-touchengine-license | --no-touchengine  (macOS/Windows; see licenses/touchengine.txt)
-#   ./build.sh --accept-ndi-license | --no-ndi
-#                              include NDI (you accept the NDI SDK License Agreement) or not, without asking
+#   ./build.sh --no-ndi        without NDI (included by default: you accept the NDI SDK License Agreement, https://ndi.video/sdk/)
+#   ./build.sh --no-touchengine  without TouchEngine (macOS/Windows; included by default: you have accepted the
+#                              TouchDesigner licence and accept the SDK terms, licenses/touchengine.txt)
 #   ./build.sh --clean         start from an empty build folder
 #   ./build.sh --debug         a Debug build
 #   ./build.sh --tests         also build the tests (off by default: much slower; CI runs them)
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-INSTALL=1 RUN=1 CLEAN=0 NDI="" TOX="" TYPE=Release TESTS=OFF
+INSTALL=1 RUN=1 CLEAN=0 NDI=ON TOX=ON TYPE=Release TESTS=OFF
 for arg in "$@"; do
   case "$arg" in
     --no-install) INSTALL=0 ;;
@@ -108,27 +108,8 @@ elif [[ ! -f third_party/miniaudio/miniaudio.h ]]; then
   fail "third_party/ is empty: clone the repository with git (git clone --recurse-submodules https://github.com/PixelStereo/NyxMap.git)"
 fi
 
-# --- NDI: only with your agreement to the NDI SDK licence
-if [[ -z $NDI ]]; then
-  if [[ -t 0 ]]; then
-    echo
-    echo "NDI (video over the network) comes from the NDI SDK, under the NDI SDK License Agreement:"
-    echo "  https://ndi.video/sdk/"
-    read -r -p "Do you accept it, to include NDI in NyxMap? [y/N] " answer
-    if [[ $answer =~ ^[YyOo] ]]; then NDI=ON; else NDI=OFF; fi
-  else
-    NDI=OFF
-  fi
-fi
-CMAKE_ARGS+=(-DNYXMAP_BUNDLE_RUNTIMES=ON -DNYXMAP_ACCEPT_NDI_SDK_LICENSE="$NDI")
-
-# TouchEngine's Shared Use License requires that the builder has accepted the TouchDesigner licence.
-if [[ $OS == Darwin && -z $TOX && -t 0 ]]; then
-  echo "TouchEngine SDK: licenses/touchengine.txt (https://derivative.ca/UserGuide/TouchEngine)"
-  read -r -p "Have you accepted the TouchDesigner licence and do you accept the SDK terms? [y/N] " answer
-  if [[ $answer =~ ^[Yy] ]]; then TOX=ON; else TOX=OFF; fi
-fi
-CMAKE_ARGS+=(-DNYXMAP_ACCEPT_TOUCHENGINE_LICENSE="${TOX:-OFF}")
+# --- NDI and TouchEngine: included unless --no-ndi / --no-touchengine (their licences: see the header)
+CMAKE_ARGS+=(-DNYXMAP_BUNDLE_RUNTIMES=ON -DNYXMAP_ACCEPT_NDI_SDK_LICENSE="$NDI" -DNYXMAP_ACCEPT_TOUCHENGINE_LICENSE="$TOX")
 
 # --- Build
 if [[ $CLEAN == 1 ]]; then rm -rf build; fi
