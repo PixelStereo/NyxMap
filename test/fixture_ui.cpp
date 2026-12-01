@@ -152,8 +152,8 @@ int main(int argc, char **argv)
     const double width = engine.fixturePatch().fixtures[0].size.width();
     inspector.findChild<QSpinBox *>("fixtureCols")->setValue(4);
     p = engine.fixturePatch();
-    check(p.resolvedType(p.fixtures[0])->pixelCount() == 4 && std::abs(p.fixtures[0].size.width() - 4 * width) < 1e-9,
-          "an RGB fixture given 4 pixels across, each keeping its size");
+    check(p.resolvedType(p.fixtures[0])->pixelCount() == 4 && std::abs(p.fixtures[0].size.width() - width) < 1e-9,
+          "an RGB fixture given 4 pixels across keeps its size: its pixels get smaller");
     wait(100);
     check(table->item(0, 4)->text() == "1 · 1-12", "its address spans its pixels");
     emit panel.fixtureSelected(p.fixtures[1].id);

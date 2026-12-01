@@ -302,7 +302,7 @@ int runShowControlUiTests(Engine &engine)
             for (int tab = 0; tab < tabsBar->count(); ++tab) {
                 tabsBar->setCurrentIndex(tab);
                 qApp->processEvents();
-                check(tabsBar->tabRect(tab).right() <= library->width(), "the tabs fit");
+                check(tabsBar->tabRect(tab).right() <= tabsBar->parentWidget()->width(), "the tabs fit the workspace");
                 for (auto *b : library->findChildren<QPushButton *>())
                     if (b->isVisible()) {
                         const QRect r(b->mapTo(library, QPoint(0, 0)), b->size());

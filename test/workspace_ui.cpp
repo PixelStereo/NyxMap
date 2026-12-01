@@ -711,8 +711,8 @@ int main(int argc, char **argv)
         if (tabs && pages && lists && inspector && sequences && timelines) {
             check(!sequences->isWindow() && !timelines->isWindow(), "editors embedded rather than floating");
             check(tabs->count() == 4 && tabs->tabText(0) == "Sequences" && tabs->tabText(1) == "Snapshots" && tabs->tabText(2) == "Presets" && tabs->tabText(3) == "Timelines", "four named workspace tabs");
-            auto *library = window.findChild<QWidget *>("showLibraryColumn");
-            check(library && tabs->parentWidget() == library, "tabs belong only to the library column");
+            auto *workspace = window.findChild<QWidget *>("showWorkspace");
+            check(workspace && tabs->parentWidget() == workspace, "the tabs span the bottom workspace, above its pages");
             auto *sequencePage = window.findChild<QScrollArea *>("sequenceEditorScroll");
             auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
             check(sequencePage && bottomPages && bottomPages->indexOf(sequencePage) == 0, "the sequence editor lives in the bottom workspace");
