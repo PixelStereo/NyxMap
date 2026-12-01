@@ -34,7 +34,8 @@ enum Role {
     RKind = Qt::UserRole + 1, // 0 a layer (or the composition…), 1 a category, 2 a value
     RKey, ROwner, RCat,
     RTime, RDelay, RCurve, RFollow, RTimeSrc, RDelaySrc, RCurveSrc,
-    RColor, RHasRule, RSpanStart, RSpanEnd, RTimeText, RDelayText
+    RColor, RHasRule, RSpanStart, RSpanEnd, RTimeText, RDelayText,
+    RMoment, RAnchor // a value that does not fade: a diamond at its delay; its anchor (0 start, 1 middle, 2 end)
 };
 enum Col { ColValue, ColDelay, ColTime, ColCurve, ColTrack, ColCount };
 using Source = Engine::TimingSource;
@@ -98,6 +99,12 @@ QString secondsText(double s)
     if (s >= 10) return QString::number(s, 'f', 0);
     const QString t = QString::number(s, 'f', 2);
     return t.endsWith(QLatin1String("0")) ? t.chopped(1) : t;
+}
+
+QString anchorText(int anchor, double offset)
+{
+    const QString name = anchor == 2 ? QStringLiteral("End") : anchor == 1 ? QStringLiteral("Middle") : QStringLiteral("Start");
+    return offset == 0 ? name : name + (offset > 0 ? QStringLiteral(" +") : QStringLiteral(" ")) + secondsText(offset);
 }
 
 QString shortKey(const QString &key)
@@ -175,6 +182,7 @@ public:
             const bool time = index.column() == ColTime;
             paintNumber(p, opt.rect, lineData(index, time ? RTimeText : RDelayText).toString(), Source(lineData(index, time ? RTimeSrc : RDelaySrc).toInt()));
         } else if (index.column() == ColCurve) {
+            if (lineData(index, RMoment).toBool()) { p->restore(); return; } // no curve: it does not fade
             const Source src = Source(lineData(index, RCurveSrc).toInt());
             const QRectF chip = QRectF(opt.rect).adjusted(4, 4, -4, -4);
             p->setBrush(QColor(0x13, 0x13, 0x17));
@@ -197,6 +205,7 @@ public:
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &, const QModelIndex &index) const override
     {
         if (!canEdit || lineData(index, RKind).toInt() == 0 || (index.column() != ColDelay && index.column() != ColTime)) return nullptr;
+        if (lineData(index, RMoment).toBool() && index.column() == ColTime) return nullptr; // its anchor is chosen from a menu
         auto *box = new NumberBox(parent);
         box->setRange(0, 600);
         box->setDecimals(2);
@@ -262,6 +271,23 @@ private:
             p->drawLine(QPointF(x, track.top()), QPointF(x, track.bottom()));
         }
         const QColor color = lineData(index, RColor).value<QColor>();
+        if (lineData(index, RMoment).toBool()) { // a diamond at its moment, and the wait before it
+            const double at = lineData(index, RDelay).toDouble();
+            const double x = track.left() + std::clamp(at / scale, 0.0, 1.0) * track.width();
+            if (x > track.left() + 1) {
+                p->setPen(Qt::NoPen);
+                p->setBrush(QBrush(QColor(0x4a, 0x4a, 0x52), Qt::BDiagPattern));
+                p->drawRect(QRectF(track.left(), track.center().y() - 2, x - track.left(), 4));
+            }
+            p->setPen(QPen(QColor(0x1a, 0x1a, 0x1f), 1.5));
+            p->setBrush(color);
+            p->save();
+            p->translate(x, track.center().y());
+            p->rotate(45);
+            p->drawRoundedRect(QRectF(-4.5, -4.5, 9, 9), 1.5, 1.5);
+            p->restore();
+            return;
+        }
         const double start = kind == 1 ? lineData(index, RSpanStart).toDouble() : lineData(index, RDelay).toDouble();
         const double end = kind == 1 ? lineData(index, RSpanEnd).toDouble() : start + lineData(index, RTime).toDouble();
         const double x0 = track.left() + std::clamp(start / scale, 0.0, 1.0) * track.width();
@@ -439,7 +465,8 @@ void StepInspector::build()
     secondsLabel->setProperty("dim", true);
     m_seconds = new NumberBox;
     m_seconds->setObjectName(QStringLiteral("stepInspectorTime"));
-    m_seconds->setRange(0, 3600);
+    m_seconds->setRange(-0.01, 3600); // below 0: the times of several steps that differ, shown as a dash
+    m_seconds->setSpecialValueText(QStringLiteral("—"));
     m_seconds->setDecimals(2);
     m_seconds->setSingleStep(0.5);
     m_seconds->setSuffix(QStringLiteral(" s"));
@@ -519,6 +546,14 @@ void StepInspector::build()
     delegate->commit = [this](const QModelIndex &index, double value) { commitCell(index, value); };
     m_lanes->setItemDelegate(delegate);
     m_lanes->setMinimumHeight(110);
+    m_multiNote = new QLabel;
+    m_multiNote->setObjectName(QStringLiteral("stepInspectorMultiNote"));
+    m_multiNote->setWordWrap(true);
+    m_multiNote->setAlignment(Qt::AlignCenter);
+    m_multiNote->setMargin(24);
+    m_multiNote->setStyleSheet(QStringLiteral("color:#8a8a90;"));
+    m_multiNote->hide();
+    tv->addWidget(m_multiNote, 1);
     tv->addWidget(m_lanes, 1);
 
     m_bulk = new QFrame;
@@ -564,6 +599,23 @@ void StepInspector::build()
     }
     tiles->addStretch();
     bv->addWidget(m_curveTiles);
+    m_anchorRow = new QWidget;
+    auto *anchors = new QHBoxLayout(m_anchorRow);
+    anchors->setContentsMargins(0, 0, 0, 0);
+    anchors->setSpacing(6);
+    auto *anchorLabel = new QLabel(QStringLiteral("Moment"));
+    anchorLabel->setProperty("dim", true);
+    anchors->addWidget(anchorLabel);
+    const QStringList anchorNames{QStringLiteral("Start"), QStringLiteral("Middle"), QStringLiteral("End")};
+    for (int i = 0; i < anchorNames.size(); ++i) {
+        auto *button = new QPushButton(anchorNames[i]);
+        button->setObjectName(QStringLiteral("stepBulkAnchor%1").arg(i));
+        button->setToolTip(QStringLiteral("Where the selected switches happen, in the step's fade"));
+        anchors->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, i] { setRule(selectedKeys(), [i](StepFade::Rule &r) { r.anchor = i; }); });
+    }
+    anchors->addStretch();
+    bv->addWidget(m_anchorRow);
     tv->addWidget(m_bulk);
 
     auto *legend = new QLabel(QStringLiteral(
@@ -597,17 +649,18 @@ void StepInspector::build()
     });
     connect(m_modes, &SegmentedControl::activated, this, [this](int mode) {
         if (!editable() || m_filling) return;
-        edit([&](StepFade &f) {
+        editEach([&](StepFade &f, bool preset, quint64 id) {
             f.mode = StepFade::Mode(mode);
             // Scale and Uniform say nothing without a time: it starts from the content's whole length
-            if (mode != 0 && f.seconds < 0) f.seconds = mode == 1 ? m_storedLength : m_storedFade;
+            if (mode != 0 && f.seconds < 0) f.seconds = mode == 1 ? storedLengthOf(preset, id) : storedFadeOf(preset, id);
         });
     });
     connect(m_seconds, &QAbstractSpinBox::editingFinished, this, [this] {
         if (!editable() || m_filling) return;
         m_seconds->interpretText();
         const double v = m_seconds->value();
-        if (m_fade.seconds < 0 && std::abs(v - m_storedFade) < 1e-9) return; // untouched: still the content's
+        if (v < 0) return; // the dash: several times that differ, left as they are
+        if (!m_multi && m_fade.seconds < 0 && std::abs(v - m_storedFade) < 1e-9) return; // untouched: still the content's
         edit([&](StepFade &f) { f.seconds = v; });
     });
     connect(m_reset, &QPushButton::clicked, this, [this] { edit([](StepFade &f) { f = StepFade(); }); });
@@ -648,10 +701,13 @@ void StepInspector::build()
     });
     connect(m_lanes, &QTreeWidget::itemSelectionChanged, this, [this] { updateBulk(); });
     connect(m_lanes, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *it, int column) {
-        if (column != ColCurve || !editable() || it->data(0, RKind).toInt() == 0) return;
+        if (!editable() || it->data(0, RKind).toInt() == 0 || (column != ColCurve && column != ColTime)) return;
+        const bool moment = it->data(0, RMoment).toBool();
+        if ((column == ColCurve) == moment) return; // a moment has an anchor to choose, not a curve; a value, a curve, not an anchor
         const QString key = it->data(0, RKind).toInt() == 1 ? it->data(0, ROwner).toString() + "/cat:" + it->data(0, RCat).toString()
                                                               : it->data(0, RKey).toString();
-        chooseCurve({key}, QCursor::pos());
+        if (column == ColTime) chooseAnchor({key}, QCursor::pos());
+        else chooseCurve({key}, QCursor::pos());
     });
     connect(m_lanes, &QWidget::customContextMenuRequested, this, [this](const QPoint &at) {
         if (!editable()) return;
@@ -709,7 +765,19 @@ void StepInspector::showContent(bool preset, quint64 id)
 void StepInspector::load()
 {
     m_valid = false;
+    m_multi = false;
     if (m_mode == Mode::Step) {
+        m_selected = m_sequences->selectedFadeSteps();
+        if (m_selected.size() > 1) { // several: what they share is set together, their lines are per step
+            m_multi = true;
+            m_valid = true;
+            m_fade = m_selected.front().fade;
+            m_report = Engine::StepTimingReport();
+            m_name = QStringLiteral("Several steps");
+            m_chip = QStringLiteral("×%1").arg(m_selected.size());
+            m_number.clear();
+            return;
+        }
         const SequenceWindow::CurrentStep cs = m_sequences->currentStep();
         if (!cs.valid) return;
         m_preset = cs.preset != 0;
@@ -754,6 +822,13 @@ void StepInspector::refresh()
         m_placeholder->setText(m_mode == Mode::Step ? QStringLiteral("The step selected in the list does not recall a snapshot or a preset.")
                                                      : QStringLiteral("Select a step in the list, or a snapshot or a preset in the library."));
         m_pages->setCurrentWidget(m_placeholder);
+    } else if (m_multi) {
+        m_tabs->setCurrentIndex(0);
+        fillCard();
+        fillUsage();
+        m_pages->setCurrentWidget(m_timing);
+        if (auto *top = findChild<QScrollArea *>(QStringLiteral("stepInspectorTop")))
+            top->setFixedHeight(std::min(std::max(120, height() * 45 / 100), m_top->sizeHint().height() + 2));
     } else if (m_tabs->currentIndex() == 1) {
         fillContentTab();
         m_pages->setCurrentWidget(m_content);
@@ -780,18 +855,19 @@ void StepInspector::fillHeader()
         m_tabs->setEnabled(false);
         return;
     }
-    m_tabs->setEnabled(true);
+    m_tabs->setEnabled(!m_multi);
     const auto current = m_engine->sequencer().sequence(m_engine->sequencer().current());
-    m_crumb->setText(step ? QStringLiteral("STEP %1 · %2").arg(m_number, current.name.toUpper())
+    m_crumb->setText(m_multi ? QStringLiteral("%1 STEPS · %2").arg(m_selected.size()).arg(current.name.toUpper())
+                     : step ? QStringLiteral("STEP %1 · %2").arg(m_number, current.name.toUpper())
                           : (m_preset ? QStringLiteral("PRESET") : QStringLiteral("SNAPSHOT")) + QStringLiteral(" · IN THE LIBRARY"));
-    const QColor c = theme::cueColor(m_preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
+    const QColor c = m_multi ? QColor(0x7b, 0xa2, 0xd8) : theme::cueColor(m_preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
     m_chipLabel->setText(m_chip);
     m_chipLabel->setStyleSheet(QStringLiteral("font-size:10px; font-weight:600; color:%1; background:rgba(%2,%3,%4,40); border-radius:4px; padding:1px 5px;")
                                    .arg(c.lighter(150).name()).arg(c.red()).arg(c.green()).arg(c.blue()));
     m_chipLabel->show();
     m_nameLabel->setText(m_name);
-    const size_t uses = usagesOf(m_preset, m_id).size();
-    m_usedIn->setVisible(step && uses > 1);
+    const size_t uses = m_multi ? 0 : usagesOf(m_preset, m_id).size();
+    m_usedIn->setVisible(step && !m_multi && uses > 1);
     m_usedIn->setText(QStringLiteral("Used in %1 steps").arg(uses));
 }
 
@@ -822,7 +898,7 @@ std::vector<StepInspector::Usage> StepInspector::usagesOf(bool preset, quint64 i
 
 void StepInspector::fillUsage()
 {
-    const bool content = m_mode == Mode::Content;
+    const bool content = m_mode == Mode::Content && !m_multi;
     m_usage->setVisible(content);
     if (!content) return;
     m_usage->clear();
@@ -840,8 +916,41 @@ void StepInspector::fillCard()
 {
     const bool step = editable();
     m_card->setVisible(step);
-    m_banner->setVisible(step && !m_report.orphans.isEmpty());
+    m_banner->setVisible(step && !m_multi && !m_report.orphans.isEmpty());
+    const bool lines = !m_multi; // several steps: no lines, they differ from one content to another
+    m_lanes->setVisible(lines);
+    m_filter->setVisible(lines);
+    m_setHere->setVisible(lines && step);
+    m_unfold->setVisible(lines);
+    m_multiNote->setVisible(m_multi);
+    m_total->setVisible(lines);
     if (!step) return;
+    if (m_multi) {
+        bool sameMode = true, sameSeconds = true, sameCurve = true;
+        for (const auto &c : m_selected) {
+            sameMode = sameMode && c.fade.mode == m_fade.mode;
+            sameSeconds = sameSeconds && std::abs(c.fade.seconds - m_fade.seconds) < 1e-9;
+            sameCurve = sameCurve && c.fade.curve == m_fade.curve;
+        }
+        {
+            QSignalBlocker b1(m_modes), b2(m_seconds);
+            if (sameMode) m_modes->setCurrentIndex(int(m_fade.mode)); else m_modes->clearCurrent();
+            m_seconds->setValue(!sameSeconds ? -0.01 : m_fade.seconds >= 0 ? m_fade.seconds : storedFadeOf(m_selected.front().preset != 0, m_selected.front().preset ? m_selected.front().preset : m_selected.front().snapshot));
+        }
+        m_seconds->setStyleSheet(QString());
+        const QStringList names = Engine::easingNames();
+        m_curve->setText(!sameCurve ? QStringLiteral("—") : m_fade.curve >= 0 && m_fade.curve < names.size() ? names[m_fade.curve] : QStringLiteral("As stored"));
+        m_curve->setIcon(sameCurve && m_fade.curve >= 0 ? curveIcon(m_fade.curve) : QIcon());
+        m_secondsDot->setText(sameSeconds && m_fade.seconds >= 0 ? QStringLiteral("●") : QStringLiteral("○"));
+        m_curveDot->setText(sameCurve && m_fade.curve >= 0 ? QStringLiteral("●") : QStringLiteral("○"));
+        bool any = false;
+        for (const auto &c : m_selected) any = any || !c.fade.isDefault();
+        m_reset->setVisible(any);
+        m_help->setText(QStringLiteral("%1 steps selected — “—” where they differ. A mode, a time or a curve chosen here is set on each one; "
+                                       "their lines are per step: open one step to set them.").arg(m_selected.size()));
+        m_multiNote->setText(QStringLiteral("The values of each step differ: select a single step to see and set its lines."));
+        return;
+    }
     {
         QSignalBlocker b1(m_modes), b2(m_seconds);
         m_modes->setCurrentIndex(int(m_fade.mode));
@@ -879,6 +988,7 @@ double StepInspector::scaleSeconds() const
 
 void StepInspector::fillLanes()
 {
+    if (m_multi) return;
     const bool step = editable();
     const double scale = scaleSeconds();
     auto *ruler = static_cast<RulerHeader *>(m_lanes->header());
@@ -976,11 +1086,29 @@ void StepInspector::fillLanes()
             QString timeText, delayText;
             Source ts, ds, cs;
             int curve;
-            numberTexts(shown, &timeText, &delayText, &ts, &ds, &curve, &cs);
+            std::vector<const Engine::StepTimingRow *> fading;
+            for (const auto *r : shown) if (!r->moment) fading.push_back(r);
+            const bool momentsOnly = fading.empty();
+            if (momentsOnly) { // a category of switches: its first moment stands for it
+                const auto *first = shown.front();
+                bool same = true;
+                for (const auto *r : shown) same = same && std::abs(r->delay - first->delay) < 1e-6 && r->delaySource == first->delaySource;
+                timeText = anchorText(first->anchor, first->offset);
+                delayText = same ? secondsText(first->delay) : QStringLiteral("…");
+                ts = ds = same ? first->delaySource : Source::Stored;
+                cs = Source::Stored;
+                curve = -2;
+            } else {
+                numberTexts(fading, &timeText, &delayText, &ts, &ds, &curve, &cs);
+            }
             double spanStart = 1e9, spanEnd = 0, timeValue = 0, delayValue = 0;
-            for (const auto *r : shown) { spanStart = std::min(spanStart, r->delay); spanEnd = std::max(spanEnd, r->delay + r->time); }
+            for (const auto *r : shown) {
+                spanStart = std::min(spanStart, r->delay);
+                spanEnd = std::max(spanEnd, r->moment ? r->delay : r->delay + r->time);
+            }
             timeValue = shown.front()->time;
             delayValue = shown.front()->delay;
+            cat->setData(0, RMoment, momentsOnly);
             cat->setData(0, RTimeText, timeText);
             cat->setData(0, RDelayText, delayText);
             cat->setData(0, RTimeSrc, int(ts));
@@ -1008,6 +1136,13 @@ void StepInspector::fillLanes()
                 line->setData(0, RHasRule, r->hasRule);
                 line->setData(0, RTimeText, r->follow ? QStringLiteral("Follow") : r->time == 0 ? QStringLiteral("Cut") : secondsText(r->time));
                 line->setData(0, RDelayText, secondsText(r->delay));
+                if (r->moment) { // what does not fade: where it happens, in place of a time and a curve
+                    line->setData(0, RMoment, true);
+                    line->setData(0, RAnchor, r->anchor);
+                    line->setData(0, RTimeText, anchorText(r->anchor, r->offset));
+                    line->setData(0, RTimeSrc, int(r->delaySource));
+                    line->setData(0, RCurve, -2);
+                }
                 line->setToolTip(0, r->paths.join(QStringLiteral(", ")));
                 line->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | (step ? Qt::ItemIsEditable : Qt::ItemFlags()));
                 if (r->hasRule) {
@@ -1056,11 +1191,42 @@ void StepInspector::fillContentTab()
 
 void StepInspector::edit(const std::function<void(StepFade &)> &change)
 {
+    editEach([&](StepFade &f, bool, quint64) { change(f); });
+}
+
+void StepInspector::editEach(const std::function<void(StepFade &, bool, quint64)> &change)
+{
     if (!editable()) return;
+    if (m_multi) {
+        m_sequences->changeSelectedFades([&](StepFade &f, const SequenceWindow::CurrentStep &c) {
+            change(f, c.preset != 0, c.preset ? c.preset : c.snapshot);
+        });
+        return;
+    }
     StepFade f = m_fade;
-    change(f);
+    change(f, m_preset, m_id);
     for (auto it = f.rules.begin(); it != f.rules.end();) it = it->second.isEmpty() ? f.rules.erase(it) : std::next(it);
     m_sequences->setCurrentStepFade(f);
+}
+
+double StepInspector::storedFadeOf(bool preset, quint64 id) const
+{
+    if (preset) {
+        const int i = m_engine->indexOfPreset(id);
+        return i < 0 ? 0 : m_engine->preset(i).fade;
+    }
+    const int i = m_engine->indexOfSnapshot(id);
+    return i < 0 ? 0 : m_engine->snapshot(i).fade;
+}
+
+double StepInspector::storedLengthOf(bool preset, quint64 id) const
+{
+    if (preset) {
+        const int i = m_engine->indexOfPreset(id);
+        return i < 0 ? 0 : Engine::presetLength(m_engine->preset(i));
+    }
+    const int i = m_engine->indexOfSnapshot(id);
+    return i < 0 ? 0 : Engine::snapshotLength(m_engine->snapshot(i));
 }
 
 QList<QTreeWidgetItem *> StepInspector::selectedValues() const
@@ -1113,6 +1279,13 @@ void StepInspector::commitCell(const QModelIndex &index, double value)
     if (!editable() || kind == 0) return;
     const QString key = kind == 1 ? lineData(index, ROwner).toString() + "/cat:" + lineData(index, RCat).toString() : lineData(index, RKey).toString();
     const bool time = index.column() == ColTime;
+    if (lineData(index, RMoment).toBool()) { // a moment's delay typed: that long after the start of the step's fade
+        setRule({key}, [&](StepFade::Rule &r) {
+            r.anchor = 0;
+            r.offset = value;
+        });
+        return;
+    }
     setRule({key}, [&](StepFade::Rule &r) { (time ? r.time : r.delay) = value; });
 }
 
@@ -1129,9 +1302,24 @@ void StepInspector::chooseCurve(const QStringList &keys, const QPoint &at)
     }
 }
 
+void StepInspector::chooseAnchor(const QStringList &keys, const QPoint &at)
+{
+    QMenu menu;
+    menu.addAction(QStringLiteral("Start of the fade"))->setData(0);
+    menu.addAction(QStringLiteral("Middle of the fade"))->setData(1);
+    menu.addAction(QStringLiteral("End of the fade"))->setData(2);
+    if (QAction *chosen = menu.exec(at)) {
+        const int anchor = chosen->data().toInt();
+        setRule(keys, [anchor](StepFade::Rule &r) { r.anchor = anchor; });
+    }
+}
+
 void StepInspector::updateBulk()
 {
-    const int n = int(selectedKeys().size());
-    m_bulk->setVisible(editable() && n > 0);
+    const int n = m_multi ? 0 : int(selectedKeys().size());
+    m_bulk->setVisible(editable() && !m_multi && n > 0);
+    bool moments = false; // an anchor to choose for the switches among them
+    for (QTreeWidgetItem *it : m_lanes->selectedItems()) moments = moments || it->data(0, RMoment).toBool();
+    m_anchorRow->setVisible(moments);
     m_bulkCount->setText(n == 1 ? QStringLiteral("1 line selected") : QStringLiteral("%1 lines selected").arg(n));
 }

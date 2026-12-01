@@ -140,6 +140,37 @@ int runStepFadeTests(Engine &e)
           "the rules that match nothing in the content are told");
     check(e.stepTiming(content, ruled).orphans.isEmpty(), "and none for rules that match");
 
+    // Moments: what does not fade is set at its delay, from the start, the middle or the end of the step's fade
+    Engine::Snapshot withSwitches = content;
+    {
+        QJsonObject l = withSwitches.layers[0].toObject();
+        QJsonObject params = l["params"].toObject();
+        params["blend_mode"] = "screen";
+        params["color/enable"] = true;
+        l["params"] = params;
+        withSwitches.layers[0] = l;
+    }
+    StepFade moments;
+    moments.rules["layer:7/blend_mode"].anchor = 2;     // the end of the fade, then half a second
+    moments.rules["layer:7/blend_mode"].offset = 0.5;
+    moments.rules["layer:7/cat:color"].anchor = 1;      // its middle
+    Engine::Snapshot moved = withSwitches;
+    Engine::applyStepFade(moved, moments);
+    const QJsonObject md = moved.layers[0].toObject()["delay"].toObject(), mt = moved.layers[0].toObject()["timing"].toObject();
+    check(near(md["blend_mode"].toDouble(), 3.5), "a moment at the end of the fade (3 s) plus its offset");
+    check(near(md["color/enable"].toDouble(), 1.5), "a moment at the middle of the fade, by its category");
+    check(mt["blend_mode"].toDouble() == 0 && !md.contains("text/content"), "a moment takes no time; what has no rule is left as it was");
+    check(near(Engine::snapshotLength(moved), 3.5), "the step ends at its last moment, not a fade later");
+    const Engine::StepTimingReport momentReport = e.stepTiming(withSwitches, moments);
+    const Engine::StepTimingRow *blend = nullptr;
+    for (const auto &r : momentReport.rows) if (r.key == "layer:7/blend_mode") blend = &r;
+    check(blend && blend->moment && blend->anchor == 2 && near(blend->offset, 0.5) && near(blend->delay, 3.5)
+              && blend->delaySource == Engine::TimingSource::Value && blend->hasRule, "the lines: a moment, where it falls and from which rule");
+    check(momentReport.orphans.isEmpty() && near(momentReport.length, 3.5), "moments are not orphans; the length counts them");
+    Engine::Snapshot untouched = withSwitches;
+    Engine::applyStepFade(untouched, StepFade());
+    check(!untouched.layers[0].toObject()["delay"].toObject().contains("blend_mode"), "with no rule: set at the start, as before");
+
     Engine::Preset content2;
     content2.fade = 1;
     Engine::PresetValue a1, a2;

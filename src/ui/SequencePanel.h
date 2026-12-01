@@ -72,6 +72,10 @@ public:
     };
     CurrentStep currentStep() const;
     void setCurrentStepFade(const StepFade &fade); // one undo step
+    // Every selected step that recalls a snapshot or a preset (the list's selection), and a change made to each one's timing
+    // in one undo step
+    std::vector<CurrentStep> selectedFadeSteps() const;
+    void changeSelectedFades(const std::function<void(StepFade &, const CurrentStep &)> &change);
     bool showStep(int sequence, int step, int action = -1); // that step of that sequence, selected in the list
     void refresh();
     void setModified(bool on); // something changed since the current step was played

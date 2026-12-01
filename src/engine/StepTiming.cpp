@@ -31,6 +31,9 @@ struct Chosen {
     int curve = -1;
     Source timeFrom = Source::Stored, delayFrom = Source::Stored, curveFrom = Source::Stored;
     bool hasRule = false; // a rule of the value's own
+    int anchor = -1;      // a value that does not fade: its moment (0 start, 1 middle, 2 end of the fade), -1 none said
+    double offset = 0;
+    Source momentFrom = Source::Stored;
 };
 
 // What the rules say of one value: the category of every layer, the layer's category, then the value's own, the most exact
@@ -42,6 +45,11 @@ Chosen chooseRules(const StepFade &fade, const QString &owner, const QString &pa
         if (rule.time >= 0) { c.time = rule.time; c.timeFrom = from; }
         if (rule.delay >= 0) { c.delay = rule.delay; c.delayFrom = from; }
         if (rule.curve >= 0) { c.curve = rule.curve; c.curveFrom = from; }
+        if (rule.anchor >= 0 || rule.offset != 0) {
+            c.anchor = rule.anchor >= 0 ? rule.anchor : std::max(c.anchor, 0);
+            c.offset = rule.offset;
+            c.momentFrom = from;
+        }
     };
     if (const auto it = fade.rules.find(QStringLiteral("*/cat:") + category); it != fade.rules.end()) take(it->second, Source::AllLayers);
     if (const auto it = fade.rules.find(owner + QStringLiteral("/cat:") + category); it != fade.rules.end())
@@ -74,6 +82,53 @@ QStringList numbersOf(const QJsonObject &o, bool composition)
     }
     out.sort();
     return out;
+}
+
+// What does not fade (a switch, a choice): it is set at once, or at its delay. A text typed in fades over its time
+QStringList discreteOf(const QJsonObject &o, bool composition)
+{
+    static const QSet<QString> reserved{QStringLiteral("timing"), QStringLiteral("delay"), QStringLiteral("easing"),
+                                        QStringLiteral("included"), QStringLiteral("id"), QStringLiteral("name")};
+    QStringList out;
+    const QJsonObject params = composition ? o : o.value("params").toObject();
+    for (auto it = params.begin(); it != params.end(); ++it) {
+        if (composition && reserved.contains(it.key())) continue;
+        if (it.value().isBool() || (it.value().isString() && it.key() != QLatin1String("text/content"))) out << it.key();
+    }
+    out.sort();
+    return out;
+}
+
+// Where a moment falls: the start, the middle or the end of the step's fade, then its offset
+double momentDelay(const Chosen &c, double fadeEnd)
+{
+    const double base = c.anchor == 2 ? fadeEnd : c.anchor == 1 ? fadeEnd / 2 : 0;
+    return std::clamp(base + c.offset, 0.0, 600.0);
+}
+
+// A snapshot's timed objects, in turn: each layer (not the viewports), the composition, each interaction and fixture it includes
+template <typename Fn> void forEachTimed(Engine::Snapshot &m, Fn fn)
+{
+    for (int i = 0; i < m.layers.size(); ++i) {
+        QJsonObject o = m.layers[i].toObject();
+        if (!o.value("included").toBool(true) || o.value("viewport").toBool()) continue;
+        fn(o, Engine::layerOwnerKey(o.value("id").toString().toULongLong()), true, false);
+        m.layers[i] = o;
+    }
+    if (!m.composition.isEmpty() && m.composition.value("included").toBool(true))
+        fn(m.composition, QStringLiteral("composition"), false, true);
+    for (int i = 0; i < m.interactions.size(); ++i) {
+        QJsonObject o = m.interactions[i].toObject();
+        if (!o.value("included").toBool(true)) continue;
+        fn(o, QStringLiteral("interaction:%1").arg(o.value("id").toVariant().toString()), false, false);
+        m.interactions[i] = o;
+    }
+    for (int i = 0; i < m.fixtures.size(); ++i) {
+        QJsonObject o = m.fixtures[i].toObject();
+        if (!o.value("included").toBool(true)) continue;
+        fn(o, QStringLiteral("fixture:%1").arg(o.value("id").toVariant().toString()), false, false);
+        m.fixtures[i] = o;
+    }
 }
 
 } // namespace
@@ -116,7 +171,7 @@ void Engine::applyStepRules(Snapshot &m, const StepFade &fade)
     if (fade.curve < 0 && fade.rules.empty()) return;
     const QStringList curves = easingKeys();
     const bool curved = fade.curve >= 0 && fade.curve < curves.size();
-    auto apply = [&](QJsonObject &o, const QString &owner, bool layer, bool composition) {
+    forEachTimed(m, [&](QJsonObject &o, const QString &owner, bool layer, bool composition) {
         QJsonObject timing = o.value("timing").toObject(), delay = o.value("delay").toObject(), easing = o.value("easing").toObject();
         for (const QString &path : numbersOf(o, composition)) {
             if (curved) easing[path] = curves[fade.curve];
@@ -128,27 +183,24 @@ void Engine::applyStepRules(Snapshot &m, const StepFade &fade)
         if (!timing.isEmpty()) o["timing"] = timing;
         if (!delay.isEmpty()) o["delay"] = delay;
         if (!easing.isEmpty()) o["easing"] = easing;
-    };
-    for (int i = 0; i < m.layers.size(); ++i) {
-        QJsonObject o = m.layers[i].toObject();
-        if (!o.value("included").toBool(true) || o.value("viewport").toBool()) continue;
-        apply(o, layerOwnerKey(o.value("id").toString().toULongLong()), true, false);
-        m.layers[i] = o;
-    }
-    if (!m.composition.isEmpty() && m.composition.value("included").toBool(true))
-        apply(m.composition, QStringLiteral("composition"), false, true);
-    for (int i = 0; i < m.interactions.size(); ++i) {
-        QJsonObject o = m.interactions[i].toObject();
-        if (!o.value("included").toBool(true)) continue;
-        apply(o, QStringLiteral("interaction:%1").arg(o.value("id").toVariant().toString()), false, false);
-        m.interactions[i] = o;
-    }
-    for (int i = 0; i < m.fixtures.size(); ++i) {
-        QJsonObject o = m.fixtures[i].toObject();
-        if (!o.value("included").toBool(true)) continue;
-        apply(o, QStringLiteral("fixture:%1").arg(o.value("id").toVariant().toString()), false, false);
-        m.fixtures[i] = o;
-    }
+    });
+    // The moments of what does not fade: relative to where the step's fade ends, so after the numbers
+    const double fadeEnd = snapshotLength(m);
+    forEachTimed(m, [&](QJsonObject &o, const QString &owner, bool layer, bool composition) {
+        QJsonObject delay = o.value("delay").toObject(), timing = o.value("timing").toObject();
+        bool changed = false;
+        for (const QString &path : discreteOf(o, composition)) {
+            const Chosen c = chooseRules(fade, owner, path, layer ? categoryKeyOf(path) : QStringLiteral("values"));
+            if (c.anchor < 0) continue;
+            delay[path] = momentDelay(c, fadeEnd);
+            timing[path] = 0.0; // set at its moment: it takes no time, the step does not wait for a fade that is not there
+            changed = true;
+        }
+        if (changed) {
+            o["delay"] = delay;
+            o["timing"] = timing;
+        }
+    });
 }
 
 void Engine::applyStepRules(Preset &p, const StepFade &fade)
@@ -162,6 +214,16 @@ void Engine::applyStepRules(Preset &p, const StepFade &fade)
         if (c.time >= 0) v.time = std::clamp(c.time, 0.0, 600.0);
         if (c.delay >= 0) v.delay = std::clamp(c.delay, 0.0, 600.0);
         if (c.curve >= 0 && c.curve < curves.size()) v.easing = curves[c.curve];
+    }
+    // The moments of what does not fade: from where the step's fade ends
+    const double fadeEnd = presetLength(p);
+    for (PresetValue &v : p.values) {
+        if (!(v.value.isBool() || (v.value.isString() && v.path != QLatin1String("text/content")))) continue;
+        const QString owner = v.layer ? layerOwnerKey(v.layer) : QStringLiteral("composition");
+        const Chosen c = chooseRules(fade, owner, v.path, v.layer ? categoryKeyOf(v.path) : QStringLiteral("values"));
+        if (c.anchor < 0) continue;
+        v.delay = momentDelay(c, fadeEnd);
+        v.time = 0;
     }
 }
 
@@ -311,6 +373,34 @@ Engine::StepTimingReport Engine::stepTiming(const Snapshot &stored, const StepFa
                     valid.insert(owner + QLatin1Char('/') + member.left(cut));
             }
         }
+        for (const QString &path : discreteOf(now, composition)) { // what does not fade: a moment
+            const QString category = layer ? categoryKeyOf(path) : QStringLiteral("values");
+            categories.insert(category);
+            const Chosen c = chooseRules(fade, owner, path, category);
+            StepTimingRow row;
+            row.owner = owner;
+            row.ownerName = ownerName;
+            row.category = category;
+            row.categoryName = categoryNameOf(category);
+            row.paths = {path};
+            row.key = owner + QLatin1Char('/') + path;
+            const auto label = labels.find(path);
+            if (label != labels.end()) row.label = label->second;
+            else {
+                row.label = path.mid(path.lastIndexOf(QLatin1Char('/')) + 1);
+                if (!row.label.isEmpty()) row.label[0] = row.label[0].toUpper();
+            }
+            row.moment = true;
+            row.anchor = std::max(0, c.anchor);
+            row.offset = c.anchor >= 0 ? c.offset : 0;
+            row.delay = numberAt(delay, path, nullptr);
+            row.hasRule = c.hasRule && c.anchor >= 0;
+            row.delaySource = c.anchor >= 0 ? c.momentFrom : (modeStep && numberAt(storedDelay, path, nullptr) > 0 ? Source::Step : Source::Stored);
+            report.rows.push_back(row);
+            valid.insert(owner + QLatin1Char('/') + path);
+            for (int cut = path.lastIndexOf(QLatin1Char('/')); cut > 0; cut = path.lastIndexOf(QLatin1Char('/'), cut - 1))
+                valid.insert(owner + QLatin1Char('/') + path.left(cut));
+        }
         for (const QString &category : categories) {
             valid.insert(owner + QStringLiteral("/cat:") + category);
             valid.insert(QStringLiteral("*/cat:") + category);
@@ -375,11 +465,13 @@ Engine::StepTimingReport Engine::stepTiming(const Preset &stored, const StepFade
             for (const ParamInfo &info : parameters(layerId)) labels[info.path] = info.name();
             if (const Layer *l = const_cast<Engine *>(this)->layer(indexOfId(layerId))) ownerName = l->name;
         }
-        QStringList paths;
+        QStringList paths, discretePaths;
         std::map<QString, size_t> at;
         for (size_t i : indexes) {
-            paths << played.values[i].path;
-            at[played.values[i].path] = i;
+            const PresetValue &v = played.values[i];
+            const bool discrete = v.value.isBool() || (v.value.isString() && v.path != QLatin1String("text/content"));
+            (discrete ? discretePaths : paths) << v.path;
+            at[v.path] = i;
         }
         QSet<QString> categories;
         auto effective = [&](const QString &p) {
@@ -416,6 +508,33 @@ Engine::StepTimingReport Engine::stepTiming(const Preset &stored, const StepFade
                 for (int cut = member.lastIndexOf(QLatin1Char('/')); cut > 0; cut = member.lastIndexOf(QLatin1Char('/'), cut - 1))
                     valid.insert(owner + QLatin1Char('/') + member.left(cut));
             }
+        }
+        for (const QString &path : discretePaths) { // what does not fade: a moment
+            const PresetValue &now = played.values[at[path]];
+            const QString category = layer ? categoryKeyOf(path) : QStringLiteral("values");
+            categories.insert(category);
+            const Chosen c = chooseRules(fade, owner, path, category);
+            StepTimingRow row;
+            row.owner = owner;
+            row.ownerName = ownerName;
+            row.category = category;
+            row.categoryName = categoryNameOf(category);
+            row.paths = {path};
+            row.key = owner + QLatin1Char('/') + path;
+            const auto label = labels.find(path);
+            if (label != labels.end()) row.label = label->second;
+            else {
+                row.label = path.mid(path.lastIndexOf(QLatin1Char('/')) + 1);
+                if (!row.label.isEmpty()) row.label[0] = row.label[0].toUpper();
+            }
+            row.moment = true;
+            row.anchor = std::max(0, c.anchor);
+            row.offset = c.anchor >= 0 ? c.offset : 0;
+            row.delay = std::max(0.0, now.delay);
+            row.hasRule = c.hasRule && c.anchor >= 0;
+            row.delaySource = c.anchor >= 0 ? c.momentFrom : (modeStep && stored.values[at[path]].delay > 0 ? Source::Step : Source::Stored);
+            report.rows.push_back(row);
+            valid.insert(owner + QLatin1Char('/') + path);
         }
         for (const QString &category : categories) {
             valid.insert(owner + QStringLiteral("/cat:") + category);

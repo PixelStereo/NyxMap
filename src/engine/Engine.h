@@ -760,6 +760,11 @@ public:
         bool follow = false;  // no time of its own: it takes the fade
         TimingSource timeSource = TimingSource::Stored, delaySource = TimingSource::Stored, curveSource = TimingSource::Stored;
         bool hasRule = false; // the step has a rule of this value's own
+        // A value that does not fade (a switch, a choice) has no time: a moment, at its delay. `anchor`: 0 the start of the step's
+        // fade, 1 its middle, 2 its end, then `offset` seconds; `delay` is where that puts it
+        bool moment = false;
+        int anchor = 0;
+        double offset = 0;
     };
     struct StepTimingReport {
         std::vector<StepTimingRow> rows;

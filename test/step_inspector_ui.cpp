@@ -4,6 +4,8 @@
 #include "SequencePanel.h"
 #include "StepInspector.h"
 #include <QApplication>
+#include <QItemSelectionModel>
+#include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
 #include <QTableWidget>
@@ -120,6 +122,29 @@ int main(int argc, char **argv)
         std::sort(delays.begin(), delays.end());
         check(delays.size() == 3 && delays.front() == 0 && std::abs(delays.back() - 1.5) < 1e-6, "Fan: the delays spread from 0 to 1.5 s");
     }
+    // A value that does not fade is a moment: its anchor is chosen from the bulk bar
+    {
+        steps->setCurrentCell(1, 1);
+        QCoreApplication::processEvents();
+        if (lanes) lanes->clearSelection();
+        QTreeWidgetItem *moment = nullptr;
+        for (QTreeWidgetItem *it : valueItems()) if (it->data(0, Qt::UserRole + 18).toBool()) moment = it; // RMoment
+        check(moment != nullptr, "a switch is listed as a moment");
+        if (moment) {
+            moment->parent()->setExpanded(true);
+            moment->setSelected(true);
+            QCoreApplication::processEvents();
+            auto *end = button("stepBulkAnchor2");
+            check(end && !end->isHidden(), "the anchors are offered for a selected moment");
+            if (end) {
+                end->click();
+                QCoreApplication::processEvents();
+                bool atEnd = false;
+                for (const auto &[key, rule] : current(1).fadeRules) atEnd = atEnd || rule.anchor == 2;
+                check(atEnd, "a moment at the end of the step's fade");
+            }
+        }
+    }
     // Reset on the step
     if (auto *reset = button("stepInspectorReset")) {
         reset->click();
@@ -140,6 +165,34 @@ int main(int argc, char **argv)
             QCoreApplication::processEvents();
             check(current(1).fadeRules.empty(), "Clean up removes it");
         }
+    }
+    // Several steps selected: their mode is set together, their lines are left (they differ from one content to another)
+    {
+        steps->clearSelection();
+        steps->selectRow(0);
+        steps->selectionModel()->select(steps->model()->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        QCoreApplication::processEvents();
+        auto *note = inspector.findChild<QLabel *>("stepInspectorMultiNote");
+        check(note && !note->isHidden() && lanes->isHidden(), "several steps: their lines give way to a note");
+        auto *seg = inspector.findChild<SegmentedControl *>();
+        QToolButton *uniform = nullptr;
+        if (seg) for (auto *b : seg->findChildren<QToolButton *>()) if (b->text() == "Uniform") uniform = b;
+        check(uniform != nullptr, "the mode buttons stay");
+        if (uniform) {
+            uniform->click();
+            QCoreApplication::processEvents();
+            check(current(0).fadeMode == StepFade::Mode::Uniform && current(1).fadeMode == StepFade::Mode::Uniform, "the mode is set on each selected step");
+            check(current(0).fadeOverride >= 0 && current(1).fadeOverride >= 0, "each starts from its own content's time");
+        }
+        if (auto *reset = button("stepInspectorReset")) {
+            reset->click();
+            QCoreApplication::processEvents();
+            check(current(0).fade().isDefault() && current(1).fade().isDefault(), "Reset clears each selected step");
+        }
+        steps->clearSelection();
+        steps->selectRow(0);
+        QCoreApplication::processEvents();
+        check(!lanes->isHidden(), "one step again: its lines");
     }
     // The snapshot in the library: the steps that use it
     inspector.showContent(false, stormId);

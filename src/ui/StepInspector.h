@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine.h"
+#include "SequencePanel.h"
 
 #include <QSet>
 #include <QWidget>
@@ -17,7 +18,6 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class NumberBox;
 class SegmentedControl;
-class SequenceWindow;
 
 // The inspector of the bottom workspace, on its right in every tab: the timing of the step the sequence list is on (or of the
 // snapshot or preset chosen in the library, read only). A step times what it recalls over what the content stores: a mode, a
@@ -51,12 +51,17 @@ private:
     void updateBulk();
     std::vector<Usage> usagesOf(bool preset, quint64 id) const;
     void edit(const std::function<void(StepFade &)> &change); // the step's timing changed: one undo step
+    // The same on each selected step, told which snapshot or preset it recalls (to seed a time from the content's length)
+    void editEach(const std::function<void(StepFade &, bool preset, quint64 id)> &change);
+    double storedFadeOf(bool preset, quint64 id) const;
+    double storedLengthOf(bool preset, quint64 id) const;
     QStringList selectedKeys() const;                         // the rule keys of the selected lines (a category's, a value's)
     QList<QTreeWidgetItem *> selectedValues() const;
     void setRule(const QStringList &keys, const std::function<void(StepFade::Rule &)> &change);
     void resetKeys(const QList<QTreeWidgetItem *> &items);
     void commitCell(const QModelIndex &index, double value);
     void chooseCurve(const QStringList &keys, const QPoint &at);
+    void chooseAnchor(const QStringList &keys, const QPoint &at);
     double scaleSeconds() const;
     bool editable() const { return m_mode == Mode::Step && m_valid; }
 
@@ -64,6 +69,8 @@ private:
     SequenceWindow *m_sequences;
     Mode m_mode = Mode::None;
     bool m_valid = false;      // a snapshot or preset step is shown (or a library item)
+    bool m_multi = false;      // several steps selected: their mode, time and curve are set together
+    std::vector<SequenceWindow::CurrentStep> m_selected;
     bool m_preset = false;
     quint64 m_id = 0;
     QString m_number;          // the step's, in the list
@@ -75,6 +82,7 @@ private:
     bool m_unfoldAll = false;
     bool m_filling = false;
 
+    QLabel *m_multiNote = nullptr;
     QLabel *m_crumb = nullptr, *m_chipLabel = nullptr, *m_nameLabel = nullptr, *m_placeholder = nullptr;
     QPushButton *m_usedIn = nullptr;
     QTabBar *m_tabs = nullptr;
@@ -93,5 +101,5 @@ private:
     QTreeWidget *m_lanes = nullptr;
     QFrame *m_bulk = nullptr;
     QLabel *m_bulkCount = nullptr;
-    QWidget *m_curveTiles = nullptr;
+    QWidget *m_curveTiles = nullptr, *m_anchorRow = nullptr;
 };
