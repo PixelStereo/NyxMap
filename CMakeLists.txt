@@ -712,6 +712,7 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests output_color_state test/output_color_state.cpp)
   nyxmap_test_main(nyxmap_ui_tests color_timeline_ui test/color_timeline_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_events_ui test/timeline_events_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests timeline_track_targets_ui test/timeline_track_targets_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests audio_interaction_ui test/audio_interaction_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests interaction_actions_ui test/interaction_actions_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests animation_drivers test/animation_drivers.cpp)
@@ -857,7 +858,7 @@ if(NYXMAP_TESTS)
   # Start late in a busy run on a virtual GPU (the device's setup alone takes long under load): not a hang
   set_tests_properties(show_controls fixture_ui PROPERTIES TIMEOUT 120)
   set_tests_properties(remote_server audio_hits PROPERTIES TIMEOUT 120)
-  set_tests_properties(color_timeline_ui timeline_events_ui midi_virtual realtime_timing timeline_activity color_picker_ui
+  set_tests_properties(color_timeline_ui timeline_events_ui timeline_track_targets_ui midi_virtual realtime_timing timeline_activity color_picker_ui
     PROPERTIES TIMEOUT 30)
   set_tests_properties(show_clock decoder_alpha PROPERTIES TIMEOUT 15)
 
