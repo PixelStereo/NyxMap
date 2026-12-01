@@ -46,7 +46,13 @@ static const Animation *findAnim(const std::vector<Animation> &list, const QStri
 
 ParamAnimEditor::ParamAnimEditor(Engine *engine, QUndoStack *undo, quint64 layer, const QString &param, Layout layout,
                                  QWidget *parent)
-    : AnimEditor(engine, undo, layout, false, parent), m_layer(layer), m_param(param)
+    : ParamAnimEditor(std::make_unique<LayerAnimHost>(engine, param), engine, undo, layer, param, layout, parent)
+{
+}
+
+ParamAnimEditor::ParamAnimEditor(std::unique_ptr<LayerAnimHost> host, Engine *engine, QUndoStack *undo, quint64 layer, const QString &param,
+                                 Layout layout, QWidget *parent)
+    : AnimEditor(engine, undo, layout, false, parent, host.get()), m_animHost(std::move(host)), m_layer(layer), m_param(param)
 {
     connect(engine, &Engine::layerAnimsChanged, this, [this](quint64 l) {
         if (l == m_layer && !m_committing) reload();
@@ -363,8 +369,6 @@ AnimateMenu::AnimateMenu(Engine *e, QUndoStack *undo, quint64 layer, std::functi
     for (const Animation &a : e->captureAnimationTargets(layer).timelines)
         for (const AnimTrack &t : a.tracks) {
             if (t.layer == layer) m_timelined << t.param;
-            for (const AnimTarget &x : t.additionalTargets)
-                if (x.layer == layer) m_timelined << x.param;
         }
 }
 

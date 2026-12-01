@@ -159,7 +159,7 @@ void Engine::controlLocked(Animation *a, AnimAction action, double time, AnimLoo
     if (action == AnimAction::Play) resumeAfterStop();
     TimelineSink sink(*this);
     if (!owner) { // a timeline: the shared transport
-        m_player.control(*a, action, time, loop, repeat, sink);
+        m_player.control(*a, action, time, loop, repeat, sink, &m_trackValues[a->id]);
         return;
     }
     // A layer's own animation: its values are set on the layer, and it fires no events
@@ -240,7 +240,9 @@ void Engine::stepAnimations(double dt)
         }
     }
     TimelineSink sink(*this);
-    for (Animation &a : m_animations) m_player.advance(a, dt, sink); // a timeline not playing holds
+    // A timeline not playing holds; each track's value after its filters is kept (its address: timeline/<id>/track/<n>/value)
+    for (Animation &a : m_animations)
+        if (a.state == AnimState::Playing) m_player.advance(a, dt, sink, &m_trackValues[a.id]);
 }
 
 // ---------------------------------------------------------------------------
@@ -557,10 +559,7 @@ Engine::AnimationTargetState Engine::captureAnimationTargets(quint64 layer) cons
     state.layer = layer;
     for (const auto &l : m_layers) if (l->id == layer) state.layerAnimations = l->anims;
     for (const auto &a : m_animations)
-        if (std::any_of(a.tracks.begin(), a.tracks.end(), [layer](const AnimTrack &t) {
-                return t.layer == layer || std::any_of(t.additionalTargets.begin(), t.additionalTargets.end(),
-                    [layer](const auto &target) { return target.layer == layer; });
-            }))
+        if (std::any_of(a.tracks.begin(), a.tracks.end(), [layer](const AnimTrack &t) { return t.layer == layer; }))
             state.timelines.push_back(a);
     return state;
 }
@@ -617,27 +616,10 @@ void Engine::remapAnimationTargets(quint64 layer, const std::vector<std::pair<QS
         bool changed = false;
         for (auto it = a.tracks.begin(); it != a.tracks.end();) {
             const QString before = it->param;
-            auto &targets = it->additionalTargets;
-            for (auto target = targets.begin(); target != targets.end();) {
-                AnimTrack branch;
-                branch.layer = target->layer;
-                branch.param = target->param;
-                if (remap(branch)) {
-                    target = targets.erase(target);
-                    changed = true;
-                } else {
-                    changed |= target->param != branch.param;
-                    target->param = branch.param;
-                    ++target;
-                }
-            }
-            if (remap(*it)) {
+            if (remap(*it)) { // its destination is gone: the track with it
                 changed = true;
-                if (targets.empty()) { it = a.tracks.erase(it); continue; }
-                it->layer = targets.front().layer;
-                it->param = targets.front().param;
-                it->targetFilters = targets.front().filters;
-                targets.erase(targets.begin());
+                it = a.tracks.erase(it);
+                continue;
             }
             changed |= it->param != before;
             ++it;
@@ -711,7 +693,7 @@ void Engine::applyLayerAnim(Layer &l, Animation &a, double dt)
         std::array<double, 2> v{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
         for (int c = 0; c < 2; ++c) {
             const AnimTrack &axis = t.axes[size_t(c)];
-            if (axis.enabled) v[size_t(c)] = m_player.filter(t.layer, 0, t.param + (c ? "/y" : "/x"), axis.dataFilters,
+            if (axis.enabled) v[size_t(c)] = m_player.filter(t.layer, 0, t.param + (c ? "/y" : "/x"), axis.filters,
                                                              axis.valueAt(a.position(), a.played()), dt, a.played());
         }
         setAnimPoint(t.layer, t.param, v[0], v[1]);
@@ -720,11 +702,11 @@ void Engine::applyLayerAnim(Layer &l, Animation &a, double dt)
     if (t.color) {
         auto rgb = t.colorAt(a.position());
         for (int c = 0; c < 3; ++c)
-            rgb[size_t(c)] = m_player.filter(l.id, 0, t.param + QString("/rgb%1").arg(c), t.dataFilters, rgb[size_t(c)], dt, a.played());
+            rgb[size_t(c)] = m_player.filter(l.id, 0, t.param + QString("/rgb%1").arg(c), t.filters, rgb[size_t(c)], dt, a.played());
         setAnimColor(l.id, t.param, rgb);
         return;
     }
-    const double v = m_player.filter(l.id, 0, t.param, t.dataFilters, t.valueAt(a.position(), a.played()), dt, a.played());
+    const double v = m_player.filter(l.id, 0, t.param, t.filters, t.valueAt(a.position(), a.played()), dt, a.played());
     Parameter *p = l.parameter(t.param);
     if (std::isfinite(v) && p && p->setNumber(v)) releaseFromFades(l.id, t.param);
 }

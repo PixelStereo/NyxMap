@@ -64,9 +64,9 @@ quint64 keyOf(const Layer &l)
             mix(qHash(t.param));
             mix(t.axes.size());
             auto filters = [&](const AnimTrack &track) {
-                mix(track.dataFilters.size());
-                for (const auto &v : track.dataFilters)
-                    mix(qHash(v.toObject().value("type").toString()));
+                mix(track.filters.size());
+                for (const InteractionStage &f : track.filters)
+                    mix(qHash(interactionFilterKey(f.kind)));
             };
             filters(t);
             for (const auto &axis : t.axes)
@@ -1179,26 +1179,23 @@ const std::vector<Parameter *> &Layer::parameters()
                         })
                         .limits(field.member == &AnimTrack::period ? .001 : -1e9, 1e9)
                         .animatable();
-                for (int k = 0; k < track.dataFilters.size(); ++k) {
-                    const auto stage = InteractionStage::fromJson(track.dataFilters[k].toObject());
+                for (size_t k = 0; k < track.filters.size(); ++k) {
+                    const InteractionStage &stage = track.filters[k];
                     const QString fp = prefix + QStringLiteral("filters/%1/").arg(k + 1);
                     const QString label =
                         title + QStringLiteral("Filter %1 %2 › ").arg(k + 1).arg(interactionFilterName(stage.kind));
+                    // The filter as it is now (none: a default one), and an edit of it
                     auto get = [find, k] {
                         auto *t = find();
-                        return t && k < t->dataFilters.size() ? t->dataFilters[k].toObject() : QJsonObject();
+                        return t && k < t->filters.size() ? t->filters[k] : InteractionStage{};
                     };
-                    auto set = [find, k](const QString &key, const QJsonValue &value) {
-                        if (auto *t = find(); t && k < t->dataFilters.size()) {
-                            auto o = t->dataFilters[k].toObject();
-                            o[key] = value;
-                            t->dataFilters[k] = o;
-                        }
+                    auto edit = [find, k](const std::function<void(InteractionStage &)> &change) {
+                        if (auto *t = find(); t && k < t->filters.size()) change(t->filters[k]);
                     };
                     add(fp + "enable", label + "On", T::Bool)
                         .byDefault(true)
-                        .bind([get] { return QVariant(get().value("enabled").toBool(true)); },
-                              [set](const QVariant &v) { set("enabled", v.toBool()); });
+                        .bind([get] { return QVariant(get().enabled); },
+                              [edit](const QVariant &v) { edit([&v](InteractionStage &f) { f.enabled = v.toBool(); }); });
                     if (stage.kind == InteractionFilter::Math) {
                         QStringList ops;
                         for (int n = 0; n < kMathOpCount; ++n)
@@ -1206,14 +1203,10 @@ const std::vector<Parameter *> &Layer::parameters()
                         add(fp + "operation", label + "Operation", T::Choice)
                             .choices(ops)
                             .byDefault(ops[int(MathOp::Multiply)])
-                            .bind([get, ops] { return QVariant(ops[int(InteractionStage::fromJson(get()).op)]); },
-                                  [find, k, ops](const QVariant &value) {
-                                      auto *t = find();
-                                      const int op = ops.indexOf(value.toString());
-                                      if (!t || k >= t->dataFilters.size() || op < 0) return;
-                                      auto f = InteractionStage::fromJson(t->dataFilters[k].toObject());
-                                      f.op = MathOp(op);
-                                      t->dataFilters[k] = f.toJson();
+                            .bind([get, ops] { return QVariant(ops[int(get().op)]); },
+                                  [edit, ops](const QVariant &value) {
+                                      const int op = int(ops.indexOf(value.toString()));
+                                      if (op >= 0) edit([op](InteractionStage &f) { f.op = MathOp(op); });
                                   });
                     }
                     for (int w = 0; w < kFilterSettingCount; ++w) {
@@ -1222,8 +1215,8 @@ const std::vector<Parameter *> &Layer::parameters()
                         const QString key(QChar('a' + w));
                         num(
                             fp + key, label + setting.name, setting.min, setting.max, setting.def,
-                            [get, key, setting] { return get().value(key).toDouble(setting.def); },
-                            [set, key](double v) { set(key, v); })
+                            [get, w] { return get().setting(w); },
+                            [edit, w](double v) { edit([w, v](InteractionStage &f) { f.setting(w) = v; }); })
                             .limits(-1e9, 1e9)
                             .animatable();
                     }

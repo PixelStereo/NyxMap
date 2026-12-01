@@ -1266,6 +1266,7 @@ private:
     // engine is its sink (TimelineSink, Animations.cpp): where the values go, the locks, the fades
     class TimelineSink;
     AnimPlayer m_player;
+    std::map<quint64, std::vector<double>> m_trackValues; // each timeline's tracks, after their filters, as last played (m_mutex)
 public:
     // A filtered animated value's signal, as last computed: what came in, then the value after each filter (an animation
     // of a timeline: its id; a layer's own: 0). false: not computed yet

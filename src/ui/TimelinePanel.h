@@ -39,7 +39,6 @@ protected:
     void store(const Animation &before, const Animation &after, const QString &text, const QString &mergeKey) override;
     void control(AnimAction action, double time) override;
     TrackRow *makeRow(int index) override;
-    std::vector<std::pair<quint64, QString>> targetHolders() const override;
     void showEvent(QShowEvent *e) override;
 
 private:

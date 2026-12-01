@@ -25,8 +25,9 @@ inline std::vector<Engine::AnimParam> animationMenuParams(Engine *engine, quint6
 class AnimEditor : public pxs::timelineview::AnimEditor
 {
 public:
-    AnimEditor(Engine *engine, QUndoStack *undo, Layout layout, bool scrollTracks, QWidget *parent = nullptr)
-        : pxs::timelineview::AnimEditor(engine, undo, layout, scrollTracks, parent), m_engine(engine)
+    // `host`: what the editor asks (the engine, by default)
+    AnimEditor(Engine *engine, QUndoStack *undo, Layout layout, bool scrollTracks, QWidget *parent = nullptr, TimelineHost *host = nullptr)
+        : pxs::timelineview::AnimEditor(host ? host : engine, undo, layout, scrollTracks, parent), m_engine(engine)
     {
     }
     Engine *engine() const { return m_engine; }

@@ -31,12 +31,14 @@ int main(int argc, char **argv)
     QString err;
     check(out.openVirtual(name, &err), qPrintable(QStringLiteral("a virtual port is made (%1)").arg(err)));
     check(err.isEmpty() && out.name() == name, "no error reported, its name kept");
-    bool seen = false;
-    for (int i = 0; i < 50 && !seen; ++i) { // other software sees it as a port to receive from
-        seen = pxs::midi::inputNames().join('\n').contains(name);
-        if (!seen) QThread::msleep(20);
+    // Our own virtual port is never listed as a port of the machine to receive from (pxs-qt 0.64): the interactions' inputs do not hear
+    // what NyxMap itself sends
+    bool listed = false;
+    for (int i = 0; i < 25 && !listed; ++i) {
+        listed = pxs::midi::inputNames().join('\n').contains(name);
+        if (!listed) QThread::msleep(20);
     }
-    check(seen, "other software sees it");
+    check(!listed, "our own virtual port is not one of the machine's inputs");
     out.send({0xF1, 0x00}); // an MTC quarter frame
     std::printf("midi_virtual: %s (%d failure%s)\n", failures ? "FAIL" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
