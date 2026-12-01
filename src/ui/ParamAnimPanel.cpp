@@ -549,6 +549,9 @@ public:
         v->addLayout(head);
         editor = new ParamAnimEditor(e, undo, layer, m_param, AnimEditor::Layout::Stacked, this);
         v->addWidget(editor);
+        auto *filters = editor->filterPanel();
+        v->addWidget(filters);
+        filters->show();
         setFolded(a.folded, false);
         refresh(a);
 
@@ -578,6 +581,7 @@ public:
         m_folded = f;
         m_fold->setText(f ? QStringLiteral("▸") : QStringLiteral("▾"));
         editor->setVisible(!f);
+        editor->filterPanel()->setVisible(!f);
         if (!save) return;
         m_panel->m_engine->setLayerAnimView(m_panel->m_layer, m_param, m_pinned, f);
         emit m_panel->projectEdited();
