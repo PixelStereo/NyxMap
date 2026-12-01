@@ -375,6 +375,9 @@ TimelineEditor::TimelineEditor(Engine *engine, QUndoStack *undo, QWidget *parent
     how->setWordWrap(true);
     how->setStyleSheet("color:#8a8a90; font-size:11px;");
     bottom->addWidget(how, 1);
+    auto *filters = filterPanel();
+    mainLayout()->addWidget(filters);
+    filters->show();
     mainLayout()->addLayout(bottom);
 
     connect(m_addTrack, &QPushButton::clicked, this, [this] {
