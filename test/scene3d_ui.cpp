@@ -820,6 +820,7 @@ int runScene3dUiTests(Engine &engine)
                         return view->grab().toImage();
                     };
                     const QImage bare = shot();
+                    check(engine.setLightLookAt(engine.indexOfId(drawn), layer), "restore the target before drawing the light look-at marker");
                     engine.setParameter(drawn, "light/lookat", true);
                     const QImage looking = shot();
                     engine.setParameter(drawn, "light/lookat", false);
