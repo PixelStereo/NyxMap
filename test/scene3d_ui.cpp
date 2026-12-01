@@ -820,9 +820,12 @@ int runScene3dUiTests(Engine &engine)
                         return view->grab().toImage();
                     };
                     const QImage bare = shot();
+                    check(engine.setLightLookAt(engine.indexOfId(drawn), layer), "restore the target before drawing the light look-at marker");
+                    view->setSelected(drawn); // make the guide stand out in the captured image
                     engine.setParameter(drawn, "light/lookat", true);
                     const QImage looking = shot();
                     engine.setParameter(drawn, "light/lookat", false);
+                    view->setSelected(0);
                     check(different(bare, looking) > 50, "what a light looks at shows in the 3D view");
                     if (const QString captures = qEnvironmentVariable("NYXMAP_UI_CAPTURE_DIR"); !captures.isEmpty()) {
                         looking.save(captures + "/light-looking.png");
