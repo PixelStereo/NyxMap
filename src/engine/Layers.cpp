@@ -1238,7 +1238,7 @@ int Engine::partOf(const QString &path)
         under("scale/") || under("corner/"))
         return PartSpatial;
     if (path == "spatial/enable") return PartSpatial;
-    if (path == "masks/enable") return PartMasks;
+    if (path == "shape/enable") return PartMasks;
     if (path == "anim/enable") return PartAnimations;
     if (under("fx/")) return PartEffects;
     if (path == "opacity" || path == "blend_mode" || path == "composite/enable" || under("output/")) return PartCompositing;
