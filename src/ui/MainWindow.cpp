@@ -83,6 +83,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QLocale>
 #include <QShortcut>
@@ -187,9 +188,28 @@ static QScrollArea *scrolled(QWidget *w)
 
 // A pane may need more room than a tiled window can give it. Keep its controls
 // reachable through scrollbars instead of propagating their minimum to the window.
+namespace {
+// Qt counts the horizontal bar in a scroll area's minimum height even when that bar is never shown: without it, a pane
+// whose horizontal bar is off asks no more height than its vertical bar needs
+class WorkspaceScrollArea final : public QScrollArea
+{
+public:
+    QSize minimumSizeHint() const override
+    {
+        QSize s = QScrollArea::minimumSizeHint();
+        if (horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff) s.rheight() -= horizontalScrollBar()->sizeHint().height();
+        return s;
+    }
+};
+} // namespace
+
 static QScrollArea *workspacePane(QWidget *w, const QString &name)
 {
-    auto *area = scrolled(w);
+    auto *area = new WorkspaceScrollArea;
+    area->setWidget(w);
+    area->setWidgetResizable(true);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    area->setFrameShape(QFrame::NoFrame);
     area->setObjectName(name);
     area->setSizeAdjustPolicy(QAbstractScrollArea::AdjustIgnored);
     return area;
