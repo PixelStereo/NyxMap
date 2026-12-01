@@ -5,6 +5,9 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QInputDialog>
+#include <QUndoStack>
 #include <QCursor>
 #include <QScrollBar>
 #include <QFrame>
@@ -343,6 +346,7 @@ void StepInspector::build()
         "#stepInspector QPushButton:hover { border-color:#4a4a52; background:#26262d; }"
         "#stepInspector QPushButton:checked { background:#17363b; border-color:#3d5c63; }"
         "#stepInspector QPushButton:disabled { color:#5a5a62; }"
+        "#stepInspector QComboBox { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 6px; color:#ececf0; }"
         "#stepInspector QLineEdit { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 6px; color:#ececf0; }"
         "#stepInspector #stepInspectorCurve { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 20px 2px 6px; color:#ececf0; }"
         "#stepInspector #stepInspectorCurve::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:6px; }"
@@ -444,6 +448,28 @@ void StepInspector::build()
     auto *cv = new QVBoxLayout(m_card);
     cv->setContentsMargins(10, 6, 10, 6);
     cv->setSpacing(5);
+    m_profileRow = new QWidget;
+    auto *profileLayout = new QHBoxLayout(m_profileRow);
+    profileLayout->setContentsMargins(0, 0, 0, 0);
+    profileLayout->setSpacing(6);
+    auto *profileLabel = new QLabel(QStringLiteral("Profile"));
+    profileLabel->setProperty("dim", true);
+    m_profileBox = new QComboBox;
+    m_profileBox->setObjectName(QStringLiteral("stepInspectorProfile"));
+    m_profileBox->setToolTip(QStringLiteral("A way to time a recall, kept under a name and shared by the steps that use it. This step says only what it changes"));
+    m_profileEdit = new QPushButton(QStringLiteral("Edit"));
+    m_profileEdit->setObjectName(QStringLiteral("stepInspectorProfileEdit"));
+    m_profileRename = new QPushButton(QStringLiteral("Rename"));
+    m_profileRename->setObjectName(QStringLiteral("stepInspectorProfileRename"));
+    m_profileDelete = new QPushButton(QStringLiteral("Delete"));
+    m_profileDelete->setObjectName(QStringLiteral("stepInspectorProfileDelete"));
+    m_profileDelete->setToolTip(QStringLiteral("Steps that use it go on with the timing they set themselves"));
+    profileLayout->addWidget(profileLabel);
+    profileLayout->addWidget(m_profileBox, 1);
+    profileLayout->addWidget(m_profileEdit);
+    profileLayout->addWidget(m_profileRename);
+    profileLayout->addWidget(m_profileDelete);
+    cv->addWidget(m_profileRow);
     auto *modeRow = new QHBoxLayout;
     auto *modeLabel = new QLabel(QStringLiteral("Mode"));
     modeLabel->setProperty("dim", true);
@@ -651,8 +677,10 @@ void StepInspector::build()
         if (!editable() || m_filling) return;
         editEach([&](StepFade &f, bool preset, quint64 id) {
             f.mode = StepFade::Mode(mode);
+            f.modeSet = mode != 0 || f.profile != 0; // Follow chosen over a profile's Scale is the step's own
             // Scale and Uniform say nothing without a time: it starts from the content's whole length
-            if (mode != 0 && f.seconds < 0) f.seconds = mode == 1 ? storedLengthOf(preset, id) : storedFadeOf(preset, id);
+            if (mode != 0 && id != 0 && m_engine->sequencer().resolvedFade(f).seconds < 0)
+                f.seconds = mode == 1 ? storedLengthOf(preset, id) : storedFadeOf(preset, id);
         });
     });
     connect(m_seconds, &QAbstractSpinBox::editingFinished, this, [this] {
@@ -660,10 +688,38 @@ void StepInspector::build()
         m_seconds->interpretText();
         const double v = m_seconds->value();
         if (v < 0) return; // the dash: several times that differ, left as they are
-        if (!m_multi && m_fade.seconds < 0 && std::abs(v - m_storedFade) < 1e-9) return; // untouched: still the content's
+        const double shown = m_resolved.seconds >= 0 ? m_resolved.seconds : m_storedFade;
+        if (!m_multi && m_mode == Mode::Step && m_fade.seconds < 0 && std::abs(v - shown) < 1e-9) return; // untouched: still the profile's or the content's
         edit([&](StepFade &f) { f.seconds = v; });
     });
-    connect(m_reset, &QPushButton::clicked, this, [this] { edit([](StepFade &f) { f = StepFade(); }); });
+    connect(m_reset, &QPushButton::clicked, this, [this] {
+        edit([](StepFade &f) { // what the step sets itself goes; its profile stays
+            const quint64 profile = f.profile;
+            f = StepFade();
+            f.profile = profile;
+        });
+    });
+    connect(m_profileBox, &QComboBox::activated, this, [this](int index) {
+        if (m_filling || !editable()) return;
+        const QVariant id = m_profileBox->itemData(index);
+        if (id.toLongLong() < 0) newProfileFromStep();
+        else chooseProfile(quint64(id.toULongLong()));
+    });
+    connect(m_profileEdit, &QPushButton::clicked, this, [this] { if (m_fade.profile) showProfile(m_fade.profile); });
+    connect(m_profileRename, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("Timing profile"), QStringLiteral("Name"), QLineEdit::Normal, m_name, &ok).trimmed();
+        if (!ok || name.isEmpty() || name == m_name) return;
+        auto list = m_engine->sequencer().profiles();
+        for (auto &p : list) if (p.id == m_profileId) p.name = name;
+        m_sequences->setProfiles(list, QStringLiteral("Rename Timing Profile"));
+    });
+    connect(m_profileDelete, &QPushButton::clicked, this, [this] {
+        auto list = m_engine->sequencer().profiles();
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const auto &p) { return p.id == m_profileId; }), list.end());
+        m_sequences->setProfiles(list, QStringLiteral("Delete Timing Profile"));
+        showStep();
+    });
     auto *curveMenu = new QMenu(m_curve);
     m_curve->setMenu(curveMenu);
     connect(curveMenu, &QMenu::aboutToShow, this, [this, curveMenu] {
@@ -718,7 +774,7 @@ void StepInspector::build()
         menu.addAction(QStringLiteral("Back to the step's timing"), this, [this, items] { resetKeys(items); });
         bool categories = false;
         for (QTreeWidgetItem *it : items) categories = categories || it->data(0, RKind).toInt() == 1;
-        if (categories)
+        if (categories && m_mode == Mode::Step)
             menu.addAction(QStringLiteral("Same for every layer"), this, [this, items] {
                 edit([&](StepFade &f) {
                     for (QTreeWidgetItem *it : items) {
@@ -754,6 +810,13 @@ void StepInspector::showStep()
     refresh();
 }
 
+void StepInspector::showProfile(quint64 id)
+{
+    m_mode = Mode::Profile;
+    m_profileId = id;
+    refresh();
+}
+
 void StepInspector::showContent(bool preset, quint64 id)
 {
     m_mode = Mode::Content;
@@ -772,6 +835,7 @@ void StepInspector::load()
             m_multi = true;
             m_valid = true;
             m_fade = m_selected.front().fade;
+            m_resolved = m_fade;
             m_report = Engine::StepTimingReport();
             m_name = QStringLiteral("Several steps");
             m_chip = QStringLiteral("×%1").arg(m_selected.size());
@@ -783,10 +847,24 @@ void StepInspector::load()
         m_preset = cs.preset != 0;
         m_id = m_preset ? cs.preset : cs.snapshot;
         m_fade = cs.fade;
+        m_resolved = m_engine->sequencer().resolvedFade(m_fade);
         m_number = cs.number;
     } else if (m_mode == Mode::Content) {
         m_fade = StepFade();
+        m_resolved = StepFade();
         m_number.clear();
+    } else if (m_mode == Mode::Profile) {
+        const auto list = m_engine->sequencer().profiles();
+        const auto found = std::find_if(list.begin(), list.end(), [&](const auto &p) { return p.id == m_profileId; });
+        if (found == list.end()) return;
+        m_name = found->name;
+        m_chip = QStringLiteral("PR");
+        m_fade = found->fade;
+        m_resolved = found->fade;
+        m_report = Engine::StepTimingReport();
+        m_number.clear();
+        m_valid = true;
+        return;
     } else {
         return;
     }
@@ -798,7 +876,7 @@ void StepInspector::load()
         m_chip = QStringLiteral("P%1").arg(i + 1);
         m_storedFade = p.fade;
         m_storedLength = Engine::presetLength(p);
-        m_report = m_engine->stepTiming(p, m_fade);
+        m_report = m_engine->stepTiming(p, m_resolved);
     } else {
         const int i = m_engine->indexOfSnapshot(m_id);
         if (i < 0) return;
@@ -807,7 +885,7 @@ void StepInspector::load()
         m_chip = QStringLiteral("S%1").arg(i + 1);
         m_storedFade = s.fade;
         m_storedLength = Engine::snapshotLength(s);
-        m_report = m_engine->stepTiming(s, m_fade);
+        m_report = m_engine->stepTiming(s, m_resolved);
     }
     m_valid = true;
 }
@@ -820,8 +898,17 @@ void StepInspector::refresh()
     fillHeader();
     if (!m_valid) {
         m_placeholder->setText(m_mode == Mode::Step ? QStringLiteral("The step selected in the list does not recall a snapshot or a preset.")
-                                                     : QStringLiteral("Select a step in the list, or a snapshot or a preset in the library."));
+                               : m_mode == Mode::Profile ? QStringLiteral("This timing profile no longer exists.")
+                                                         : QStringLiteral("Select a step in the list, or a snapshot or a preset in the library."));
         m_pages->setCurrentWidget(m_placeholder);
+    } else if (m_mode == Mode::Profile) {
+        m_tabs->setCurrentIndex(0);
+        fillCard();
+        fillUsage();
+        fillProfileLines();
+        m_pages->setCurrentWidget(m_timing);
+        if (auto *top = findChild<QScrollArea *>(QStringLiteral("stepInspectorTop")))
+            top->setFixedHeight(std::min(std::max(120, height() * 45 / 100), m_top->sizeHint().height() + 2));
     } else if (m_multi) {
         m_tabs->setCurrentIndex(0);
         fillCard();
@@ -851,6 +938,16 @@ void StepInspector::fillHeader()
         m_crumb->setText(QStringLiteral("TIMING"));
         m_chipLabel->hide();
         m_nameLabel->setText(QString());
+        m_usedIn->hide();
+        m_tabs->setEnabled(false);
+        return;
+    }
+    if (m_mode == Mode::Profile) {
+        m_crumb->setText(QStringLiteral("TIMING PROFILE"));
+        m_chipLabel->setText(m_chip);
+        m_chipLabel->setStyleSheet(QStringLiteral("font-size:10px; font-weight:600; color:#ffc8b8; background:#3a2320; border-radius:4px; padding:1px 5px;"));
+        m_chipLabel->show();
+        m_nameLabel->setText(m_name);
         m_usedIn->hide();
         m_tabs->setEnabled(false);
         return;
@@ -896,13 +993,35 @@ std::vector<StepInspector::Usage> StepInspector::usagesOf(bool preset, quint64 i
     return out;
 }
 
+std::vector<StepInspector::Usage> StepInspector::profileUsages(quint64 id) const
+{
+    std::vector<Usage> out;
+    auto &sequencer = m_engine->sequencer();
+    for (int s = 0; s < sequencer.count(); ++s) {
+        const Sequencer::Sequence sequence = sequencer.sequence(s);
+        auto text = [&](const Sequencer::Step &st, const QString &number) {
+            const QString what = st.preset ? QStringLiteral("preset") : QStringLiteral("snapshot");
+            const int own = int(st.fadeRules.size()) + (st.fadeOverride >= 0) + (st.fadeCurve >= 0) + st.fadeModeSet;
+            return QStringLiteral("%1 · step %2 — %3 · %4 s%5").arg(sequence.name, number, what, secondsText(sequencer.stepDuration(st)),
+                                                              own ? QStringLiteral(" · %1 exception%2").arg(own).arg(own > 1 ? "s" : "") : QString());
+        };
+        for (int i = 0; i < int(sequence.steps.size()); ++i) {
+            const Sequencer::Step &st = sequence.steps[size_t(i)];
+            if (st.fadeProfile == id) out.push_back({s, i, -1, text(st, QString::number(i + 1))});
+            for (int a = 0; a < int(st.actions.size()); ++a)
+                if (st.actions[size_t(a)].fadeProfile == id) out.push_back({s, i, a, text(st.actions[size_t(a)], QStringLiteral("%1.%2").arg(i + 1).arg(a + 1))});
+        }
+    }
+    return out;
+}
+
 void StepInspector::fillUsage()
 {
-    const bool content = m_mode == Mode::Content && !m_multi;
+    const bool content = (m_mode == Mode::Content || m_mode == Mode::Profile) && !m_multi;
     m_usage->setVisible(content);
     if (!content) return;
     m_usage->clear();
-    for (const Usage &u : usagesOf(m_preset, m_id)) {
+    for (const Usage &u : m_mode == Mode::Profile ? profileUsages(m_profileId) : usagesOf(m_preset, m_id)) {
         auto *item = new QListWidgetItem(u.text, m_usage);
         item->setData(Qt::UserRole, QVariantList{u.sequence, u.step, u.action});
     }
@@ -910,21 +1029,47 @@ void StepInspector::fillUsage()
         auto *item = new QListWidgetItem(QStringLiteral("Not used by any step yet"), m_usage);
         item->setFlags(Qt::NoItemFlags);
     }
+    m_usage->setFixedHeight(std::min(110, 12 + 24 * m_usage->count())); // as many lines as there are steps, up to a few
 }
 
 void StepInspector::fillCard()
 {
     const bool step = editable();
+    const bool profile = m_mode == Mode::Profile;
     m_card->setVisible(step);
-    m_banner->setVisible(step && !m_multi && !m_report.orphans.isEmpty());
+    m_banner->setVisible(step && !m_multi && !profile && !m_report.orphans.isEmpty());
     const bool lines = !m_multi; // several steps: no lines, they differ from one content to another
     m_lanes->setVisible(lines);
-    m_filter->setVisible(lines);
-    m_setHere->setVisible(lines && step);
-    m_unfold->setVisible(lines);
+    m_filter->setVisible(lines && !profile);
+    m_setHere->setVisible(lines && step && !profile);
+    m_unfold->setVisible(lines && !profile);
     m_multiNote->setVisible(m_multi);
-    m_total->setVisible(lines);
+    m_total->setVisible(lines && !profile);
+    // The step's profile: a choice, and its editor; in the editor, its name
+    m_profileRow->setVisible(step);
+    m_profileBox->setVisible(!profile);
+    m_profileEdit->setVisible(!profile && !m_multi && m_fade.profile != 0);
+    m_profileRename->setVisible(profile);
+    m_profileDelete->setVisible(profile);
+    if (step && !profile) fillProfileRow();
     if (!step) return;
+    if (profile) { // a profile's own timing: what a step that uses it takes
+        {
+            QSignalBlocker b1(m_modes), b2(m_seconds);
+            m_modes->setCurrentIndex(int(m_fade.mode));
+            m_seconds->setValue(m_fade.seconds >= 0 ? m_fade.seconds : -0.01);
+        }
+        m_seconds->setStyleSheet(QString());
+        const QStringList names = Engine::easingNames();
+        m_curve->setText(m_fade.curve >= 0 && m_fade.curve < names.size() ? names[m_fade.curve] : QStringLiteral("As stored"));
+        m_curve->setIcon(m_fade.curve >= 0 ? curveIcon(m_fade.curve) : QIcon());
+        m_secondsDot->setText(m_fade.seconds >= 0 ? QStringLiteral("●") : QStringLiteral("○"));
+        m_curveDot->setText(m_fade.curve >= 0 ? QStringLiteral("●") : QStringLiteral("○"));
+        m_reset->hide();
+        m_help->setText(QStringLiteral("What a step that uses this profile takes: a mode, a time and a curve, and rules for a category on every layer. "
+                                       "Each step may change what it wants; changing it here changes every step that has not."));
+        return;
+    }
     if (m_multi) {
         bool sameMode = true, sameSeconds = true, sameCurve = true;
         for (const auto &c : m_selected) {
@@ -953,25 +1098,36 @@ void StepInspector::fillCard()
     }
     {
         QSignalBlocker b1(m_modes), b2(m_seconds);
-        m_modes->setCurrentIndex(int(m_fade.mode));
-        m_seconds->setValue(m_fade.seconds >= 0 ? m_fade.seconds : m_storedFade);
+        m_modes->setCurrentIndex(int(m_resolved.mode));
+        m_seconds->setValue(m_resolved.seconds >= 0 ? m_resolved.seconds : m_storedFade);
     }
-    m_seconds->setStyleSheet(m_fade.seconds >= 0 ? QString() : QStringLiteral("QDoubleSpinBox { color:#8a8a90; font-style:italic; }"));
-    m_secondsDot->setText(m_fade.seconds >= 0 ? QStringLiteral("●") : QStringLiteral("○"));
-    m_secondsDot->setStyleSheet(QStringLiteral("color:%1; font-size:9px;").arg(m_fade.seconds >= 0 ? QStringLiteral("#6fb9c4") : QStringLiteral("#5a5a63")));
-    m_curveDot->setText(m_fade.curve >= 0 ? QStringLiteral("●") : QStringLiteral("○"));
-    m_curveDot->setStyleSheet(QStringLiteral("color:%1; font-size:9px;").arg(m_fade.curve >= 0 ? QStringLiteral("#6fb9c4") : QStringLiteral("#5a5a63")));
+    // Where each comes from: this step's own (teal), its profile's (the step timing's blue), the content's (grey, italic)
+    auto dot = [](bool own, bool profile) {
+        return own ? QStringLiteral("color:#6fb9c4; font-size:9px;") : profile ? QStringLiteral("color:#5b6b8c; font-size:9px;") : QStringLiteral("color:#5a5a63; font-size:9px;");
+    };
+    const bool secondsOwn = m_fade.seconds >= 0, secondsProfile = !secondsOwn && m_resolved.seconds >= 0;
+    const bool curveOwn = m_fade.curve >= 0, curveProfile = !curveOwn && m_resolved.curve >= 0;
+    m_seconds->setStyleSheet(secondsOwn || secondsProfile ? QString() : QStringLiteral("QDoubleSpinBox { color:#8a8a90; font-style:italic; }"));
+    m_secondsDot->setText(secondsOwn || secondsProfile ? QStringLiteral("●") : QStringLiteral("○"));
+    m_secondsDot->setStyleSheet(dot(secondsOwn, secondsProfile));
+    m_curveDot->setText(curveOwn || curveProfile ? QStringLiteral("●") : QStringLiteral("○"));
+    m_curveDot->setStyleSheet(dot(curveOwn, curveProfile));
     const QStringList names = Engine::easingNames();
-    m_curve->setText(m_fade.curve >= 0 && m_fade.curve < names.size() ? names[m_fade.curve] : QStringLiteral("As stored"));
-    m_curve->setIcon(m_fade.curve >= 0 ? curveIcon(m_fade.curve) : QIcon());
+    m_curve->setText(m_resolved.curve >= 0 && m_resolved.curve < names.size() ? names[m_resolved.curve] : QStringLiteral("As stored"));
+    m_curve->setIcon(m_resolved.curve >= 0 ? curveIcon(m_resolved.curve) : QIcon());
     m_total->setText(QStringLiteral("Ends at <b>%1 s</b>").arg(secondsText(m_report.length)));
     const QString time = secondsText(m_report.fade);
-    m_help->setText(m_fade.mode == StepFade::Mode::Follow
+    m_help->setText(m_resolved.mode == StepFade::Mode::Follow
                         ? QStringLiteral("Follow — as stored: values with a time of their own keep it, the others take %1 s.").arg(time)
-                    : m_fade.mode == StepFade::Mode::Scale
+                    : m_resolved.mode == StepFade::Mode::Scale
                         ? QStringLiteral("Scale — every stored time and delay stretched together: the longest ends at %1 s. Cuts stay cuts.").arg(secondsText(m_report.length))
                         : QStringLiteral("Uniform — every value over %1 s, without delay. Cuts stay cuts.").arg(time));
-    m_reset->setVisible(!m_fade.isDefault());
+    {
+        StepFade onlyProfile;
+        onlyProfile.profile = m_fade.profile;
+        m_reset->setVisible(m_fade != onlyProfile);
+        m_reset->setText(m_fade.profile ? QStringLiteral("Back to the profile") : QStringLiteral("Reset"));
+    }
     QStringList lost;
     for (const QString &key : m_report.orphans) lost << shortKey(key);
     m_bannerText->setText(QStringLiteral("%1 on this step no longer match anything in the content: %2. Kept in case they come back.")
@@ -1165,6 +1321,66 @@ void StepInspector::fillLanes()
     updateBulk();
 }
 
+// The categories of a profile: its rules for every layer, one line each
+void StepInspector::fillProfileLines()
+{
+    auto *delegate = static_cast<LaneDelegate *>(m_lanes->itemDelegate());
+    const auto list = m_engine->sequencer().profiles();
+    const auto found = std::find_if(list.begin(), list.end(), [&](const auto &p) { return p.id == m_profileId; });
+    StepFade fade = found != list.end() ? found->fade : StepFade();
+    double longest = 1;
+    for (const auto &[key, rule] : fade.rules) longest = std::max(longest, std::max(0.0, rule.delay) + std::max(0.0, rule.time));
+    static const double steps[] = {1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40};
+    double scale = 48;
+    for (double v : steps) if (v >= longest * 1.04) { scale = v; break; }
+    auto *ruler = static_cast<RulerHeader *>(m_lanes->header());
+    ruler->scale = scale;
+    ruler->viewport()->update();
+    delegate->scale = scale;
+    delegate->canEdit = true;
+    const QStringList selected = selectedKeys();
+    const bool wasFilling = m_filling;
+    m_filling = true;
+    m_lanes->clear();
+    auto *owner = new QTreeWidgetItem(m_lanes, QStringList{QStringLiteral("EVERY LAYER")});
+    owner->setData(0, RKind, 0);
+    owner->setFlags(Qt::ItemIsEnabled);
+    QFont f = owner->font(0);
+    f.setBold(true);
+    f.setPointSizeF(f.pointSizeF() * 0.85);
+    owner->setFont(0, f);
+    owner->setForeground(0, QColor(0xa4, 0xa4, 0xae));
+    for (const QString &category : kCategoryOrder) {
+        if (category == QLatin1String("values")) continue;
+        const StepFade::Rule rule = fade.rules.count("*/cat:" + category) ? fade.rules.at("*/cat:" + category) : StepFade::Rule();
+        const QColor color = categoryColor(category);
+        auto *cat = new QTreeWidgetItem(owner, QStringList{Engine::categoryNameOf(category)});
+        cat->setData(0, RKind, 1);
+        cat->setData(0, ROwner, QStringLiteral("*"));
+        cat->setData(0, RCat, category);
+        cat->setData(0, RColor, color);
+        QPixmap swatch(10, 10);
+        swatch.fill(color);
+        cat->setIcon(0, QIcon(swatch));
+        cat->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
+        const double delay = std::max(0.0, rule.delay), time = std::max(0.0, rule.time);
+        cat->setData(0, RDelay, delay);
+        cat->setData(0, RTime, time);
+        cat->setData(0, RDelayText, rule.delay >= 0 ? secondsText(rule.delay) : QStringLiteral("—"));
+        cat->setData(0, RTimeText, rule.time >= 0 ? (rule.time == 0 ? QStringLiteral("Cut") : secondsText(rule.time)) : QStringLiteral("—"));
+        cat->setData(0, RDelaySrc, int(rule.delay >= 0 ? Source::Value : Source::Stored));
+        cat->setData(0, RTimeSrc, int(rule.time >= 0 ? Source::Value : Source::Stored));
+        cat->setData(0, RCurve, rule.curve >= 0 ? rule.curve : 3);
+        cat->setData(0, RCurveSrc, int(rule.curve >= 0 ? Source::Value : Source::Stored));
+        cat->setData(0, RSpanStart, delay);
+        cat->setData(0, RSpanEnd, rule.time >= 0 ? delay + time : delay);
+        if (selected.contains(QStringLiteral("*/cat:") + category)) cat->setSelected(true);
+    }
+    owner->setExpanded(true);
+    m_filling = wasFilling;
+    updateBulk();
+}
+
 void StepInspector::fillContentTab()
 {
     m_content->clear();
@@ -1194,9 +1410,28 @@ void StepInspector::edit(const std::function<void(StepFade &)> &change)
     editEach([&](StepFade &f, bool, quint64) { change(f); });
 }
 
+void StepInspector::editProfile(const std::function<void(StepFade &)> &change)
+{
+    auto list = m_engine->sequencer().profiles();
+    const auto found = std::find_if(list.begin(), list.end(), [&](const auto &p) { return p.id == m_profileId; });
+    if (found == list.end()) return;
+    StepFade f = found->fade;
+    change(f);
+    f.profile = 0;
+    f.modeSet = false;
+    for (auto it = f.rules.begin(); it != f.rules.end();) it = it->second.isEmpty() ? f.rules.erase(it) : std::next(it);
+    if (f == found->fade) return;
+    found->fade = f;
+    m_sequences->setProfiles(list, QStringLiteral("Edit Timing Profile"));
+}
+
 void StepInspector::editEach(const std::function<void(StepFade &, bool, quint64)> &change)
 {
     if (!editable()) return;
+    if (m_mode == Mode::Profile) {
+        editProfile([&](StepFade &f) { change(f, false, 0); });
+        return;
+    }
     if (m_multi) {
         m_sequences->changeSelectedFades([&](StepFade &f, const SequenceWindow::CurrentStep &c) {
             change(f, c.preset != 0, c.preset ? c.preset : c.snapshot);
@@ -1271,6 +1506,73 @@ void StepInspector::resetKeys(const QList<QTreeWidgetItem *> &items)
         }
     }
     edit([&](StepFade &f) { for (const QString &key : keys) f.rules.erase(key); });
+}
+
+void StepInspector::fillProfileRow()
+{
+    QSignalBlocker block(m_profileBox);
+    m_profileBox->clear();
+    m_profileBox->addItem(QStringLiteral("Custom"), 0);
+    int current = 0;
+    for (const auto &p : m_engine->sequencer().profiles()) {
+        m_profileBox->addItem(p.name, qulonglong(p.id));
+        if (!m_multi && p.id == m_fade.profile) current = m_profileBox->count() - 1;
+    }
+    m_profileBox->insertSeparator(m_profileBox->count());
+    m_profileBox->addItem(QStringLiteral("New profile from this step…"), -1);
+    m_profileBox->setCurrentIndex(current);
+}
+
+void StepInspector::chooseProfile(quint64 id)
+{
+    editEach([&](StepFade &f, bool, quint64) {
+        if (id) { // the profile gives its time, mode and curve; what the step says of values stays
+            f.profile = id;
+            f.seconds = -1;
+            f.mode = StepFade::Mode::Follow;
+            f.modeSet = false;
+            f.curve = -1;
+        } else if (f.profile) { // Custom: the profile's timing is copied into the step, which no longer follows it
+            StepFade own = m_engine->sequencer().resolvedFade(f);
+            own.profile = 0;
+            own.modeSet = own.mode != StepFade::Mode::Follow;
+            f = own;
+        }
+    });
+}
+
+void StepInspector::newProfileFromStep()
+{
+    if (m_mode != Mode::Step || m_multi) { refresh(); return; }
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("New timing profile"), QStringLiteral("Name"), QLineEdit::Normal,
+                                               QStringLiteral("Timing %1").arg(m_engine->sequencer().profiles().size() + 1), &ok).trimmed();
+    if (!ok || name.isEmpty()) { refresh(); return; }
+    // The profile takes the step's timing, with the rules for a category on every layer (a value's rules are the content's)
+    StepFade made = m_resolved;
+    made.profile = 0;
+    made.modeSet = false;
+    for (auto it = made.rules.begin(); it != made.rules.end();) it = it->first.startsWith(QLatin1String("*/cat:")) ? std::next(it) : made.rules.erase(it);
+    auto list = m_engine->sequencer().profiles();
+    quint64 id = 1;
+    for (const auto &p : list) id = std::max(id, p.id + 1);
+    Sequencer::TimingProfile profile;
+    profile.id = id;
+    profile.name = name;
+    profile.fade = made;
+    list.push_back(profile);
+    QUndoStack *undo = m_sequences->undoStack();
+    if (undo) undo->beginMacro(QStringLiteral("New Timing Profile"));
+    m_sequences->setProfiles(list, QStringLiteral("New Timing Profile"));
+    edit([&](StepFade &f) { // the step now uses it: only what it says of values stays its own
+        f.profile = id;
+        f.seconds = -1;
+        f.mode = StepFade::Mode::Follow;
+        f.modeSet = false;
+        f.curve = -1;
+        for (auto it = f.rules.begin(); it != f.rules.end();) it = it->first.startsWith(QLatin1String("*/cat:")) ? f.rules.erase(it) : std::next(it);
+    });
+    if (undo) undo->endMacro();
 }
 
 void StepInspector::commitCell(const QModelIndex &index, double value)

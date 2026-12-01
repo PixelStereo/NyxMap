@@ -4,6 +4,7 @@
 #include "SequencePanel.h"
 #include "StepInspector.h"
 #include <QApplication>
+#include <QComboBox>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QListWidget>
@@ -194,6 +195,70 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents();
         check(!lanes->isHidden(), "one step again: its lines");
     }
+    // A timing profile: chosen from the step's card, a step says only what it changes; Custom copies it into the step
+    {
+        steps->clearSelection();
+        steps->selectRow(0);
+        QCoreApplication::processEvents();
+        StepFade hit;
+        hit.seconds = 0.5;
+        hit.mode = StepFade::Mode::Uniform;
+        const quint64 hitId = engine.sequencer().addProfile(QStringLiteral("Hit"), hit);
+        list.refresh();
+        QCoreApplication::processEvents();
+        auto *box = inspector.findChild<QComboBox *>("stepInspectorProfile");
+        check(box && box->findText("Hit") >= 0, "the profile is offered in the step's card");
+        if (box && box->findText("Hit") >= 0) {
+            const int at = box->findText("Hit");
+            box->setCurrentIndex(at);
+            emit box->activated(at);
+            QCoreApplication::processEvents();
+            check(current(0).fadeProfile == hitId && current(0).fadeOverride < 0 && current(0).fadeMode == StepFade::Mode::Follow,
+                  "the step uses it, and says nothing of its own");
+            const StepFade played = engine.sequencer().resolvedFade(current(0));
+            check(played.mode == StepFade::Mode::Uniform && std::abs(played.seconds - 0.5) < 1e-9, "it plays the profile's timing");
+            check(std::abs(engine.sequencer().stepDuration(current(0)) - 0.5) < 1e-6, "and lasts as the profile says");
+            // Follow chosen over the profile's Uniform: the step's own
+            auto *seg = inspector.findChild<SegmentedControl *>();
+            QToolButton *follow = nullptr;
+            if (seg) for (auto *b : seg->findChildren<QToolButton *>()) if (b->text() == "Follow") follow = b;
+            if (follow) {
+                follow->click();
+                QCoreApplication::processEvents();
+                check(current(0).fadeModeSet && engine.sequencer().resolvedFade(current(0)).mode == StepFade::Mode::Follow
+                          && std::abs(engine.sequencer().resolvedFade(current(0)).seconds - 0.5) < 1e-9, "Follow over a profile's Uniform: its own mode, the profile's time");
+            }
+            // Custom: its timing becomes the step's own
+            box->setCurrentIndex(0);
+            emit box->activated(0);
+            QCoreApplication::processEvents();
+            check(current(0).fadeProfile == 0 && std::abs(current(0).fadeOverride - 0.5) < 1e-9, "Custom: the profile's time is copied into the step");
+        }
+        // The profile's editor: its categories for every layer
+        inspector.showProfile(hitId);
+        QCoreApplication::processEvents();
+        check(lanes->topLevelItemCount() == 1 && lanes->topLevelItem(0)->childCount() >= 5, "the profile's lines: a category each, for every layer");
+        lanes->topLevelItem(0)->child(0)->setSelected(true);
+        QCoreApplication::processEvents();
+        if (auto *cutProfile = button("stepBulkCut")) {
+            cutProfile->click();
+            QCoreApplication::processEvents();
+            const auto saved = engine.sequencer().profiles();
+            check(saved.size() == 1 && saved[0].fade.rules.count("*/cat:source") && saved[0].fade.rules.at("*/cat:source").time == 0,
+                  "a rule for a category of every layer, saved in the profile");
+        }
+        undo.undo();
+        check(engine.sequencer().profiles()[0].fade.rules.empty(), "undo restores the profile");
+        undo.redo();
+        // Saved with the project
+        const QJsonObject project = engine.projectToJson(QString(), {});
+        check(project.value("timing_profiles").toArray().size() == 1, "the profiles are saved with the project");
+        if (auto *rename = button("stepInspectorProfileDelete")) {
+            rename->click();
+            QCoreApplication::processEvents();
+            check(engine.sequencer().profiles().empty(), "Delete removes it");
+        }
+    }
     // The snapshot in the library: the steps that use it
     inspector.showContent(false, stormId);
     QCoreApplication::processEvents();
@@ -208,6 +273,29 @@ int main(int argc, char **argv)
         for (QTreeWidgetItem *it : valueItems()) it->parent()->setExpanded(true);
         QCoreApplication::processEvents();
         inspector.grab().save(QString::fromLocal8Bit(shots) + "/step_inspector.png");
+        StepFade slow;
+        slow.seconds = 12;
+        slow.mode = StepFade::Mode::Scale;
+        slow.curve = 3;
+        slow.rules["*/cat:color"].delay = 1;
+        slow.rules["*/cat:color"].time = 6;
+        slow.rules["*/cat:spatial"].time = 0;
+        const quint64 slowId = engine.sequencer().addProfile(QStringLiteral("Slow build"), slow);
+        Sequencer::Sequence s = engine.sequencer().sequence(engine.sequencer().current());
+        s.steps[0].fadeProfile = slowId;
+        s.steps[0].fadeOverride = -1;
+        s.steps[0].fadeMode = StepFade::Mode::Follow;
+        s.steps[0].fadeModeSet = false;
+        s.steps[0].fadeCurve = -1;
+        s.steps[0].fadeRules.clear();
+        engine.sequencer().setSequence(engine.sequencer().current(), s);
+        list.refresh();
+        QCoreApplication::processEvents();
+        for (QTreeWidgetItem *it : valueItems()) it->parent()->setExpanded(false);
+        inspector.grab().save(QString::fromLocal8Bit(shots) + "/step_profile.png");
+        inspector.showProfile(slowId);
+        QCoreApplication::processEvents();
+        inspector.grab().save(QString::fromLocal8Bit(shots) + "/profile_editor.png");
     }
     return failures ? 1 : 0;
 }

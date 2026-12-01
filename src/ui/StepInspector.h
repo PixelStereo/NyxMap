@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <functional>
 
+class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
@@ -31,12 +32,13 @@ public:
     StepInspector(Engine *engine, SequenceWindow *sequences, QWidget *parent = nullptr);
 
 public slots:
+    void showProfile(quint64 id);              // a timing profile, edited here
     void showStep();                           // the sequence list's current step
     void showContent(bool preset, quint64 id); // a snapshot or a preset of the library
     void refresh();                            // something changed: the same subject, read again
 
 private:
-    enum class Mode { None, Step, Content };
+    enum class Mode { None, Step, Content, Profile };
     struct Usage {
         int sequence, step, action;
         QString text;
@@ -63,7 +65,14 @@ private:
     void chooseCurve(const QStringList &keys, const QPoint &at);
     void chooseAnchor(const QStringList &keys, const QPoint &at);
     double scaleSeconds() const;
-    bool editable() const { return m_mode == Mode::Step && m_valid; }
+    bool editable() const { return (m_mode == Mode::Step || m_mode == Mode::Profile) && m_valid; }
+    void editProfile(const std::function<void(StepFade &)> &change); // the profile shown: its timing changed, one undo step
+    void fillProfileLines();
+    void fillProfileRow();
+    void chooseProfile(quint64 id);           // the step uses it (0: none, its values copied into the step)
+    void newProfileFromStep();
+    std::vector<Usage> profileUsages(quint64 id) const;
+    quint64 stepProfile() const { return m_fade.profile; }
 
     Engine *m_engine;
     SequenceWindow *m_sequences;
@@ -75,7 +84,9 @@ private:
     quint64 m_id = 0;
     QString m_number;          // the step's, in the list
     QString m_name, m_chip;
-    StepFade m_fade;
+    StepFade m_fade;           // what the step says (or the profile's, or none): what is edited
+    StepFade m_resolved;       // as it plays: the profile's, then the step's
+    quint64 m_profileId = 0;   // the profile edited (Mode::Profile)
     Engine::StepTimingReport m_report;
     double m_storedFade = 0, m_storedLength = 0;
     QSet<QString> m_open, m_shut; // the categories unfolded, and those the user folded ("layer:12|color")
@@ -83,6 +94,9 @@ private:
     bool m_filling = false;
 
     QLabel *m_multiNote = nullptr;
+    QWidget *m_profileRow = nullptr;
+    QComboBox *m_profileBox = nullptr;
+    QPushButton *m_profileEdit = nullptr, *m_profileRename = nullptr, *m_profileDelete = nullptr;
     QLabel *m_crumb = nullptr, *m_chipLabel = nullptr, *m_nameLabel = nullptr, *m_placeholder = nullptr;
     QPushButton *m_usedIn = nullptr;
     QTabBar *m_tabs = nullptr;

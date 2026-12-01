@@ -75,6 +75,8 @@ public:
     // Every selected step that recalls a snapshot or a preset (the list's selection), and a change made to each one's timing
     // in one undo step
     std::vector<CurrentStep> selectedFadeSteps() const;
+    QUndoStack *undoStack() const { return m_undo; }
+    void setProfiles(const std::vector<Sequencer::TimingProfile> &after, const QString &text); // the timing profiles: one undo step
     void changeSelectedFades(const std::function<void(StepFade &, const CurrentStep &)> &change);
     bool showStep(int sequence, int step, int action = -1); // that step of that sequence, selected in the list
     void refresh();

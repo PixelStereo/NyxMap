@@ -1877,20 +1877,27 @@ void SequenceWindow::refresh()
         m_steps->setItem(row, ColTime, time);
         auto *fade = new QTableWidgetItem;
         if (const double byDefault = stepDefaultFade(m_engine, st); byDefault >= 0) {
-            const bool own = st.fadeOverride >= 0;
-            fade->setData(Qt::EditRole, own ? st.fadeOverride : byDefault);
+            // What plays: the step's own time, mode and curve over its profile's (a profile that is gone says nothing)
+            const StepFade played = m_engine->sequencer().resolvedFade(st);
+            QString profileName;
+            for (const auto &profile : m_engine->sequencer().profiles())
+                if (profile.id == st.fadeProfile) profileName = profile.name;
+            const bool own = played.seconds >= 0;
+            const double shown = own ? played.seconds : byDefault;
+            fade->setData(Qt::EditRole, shown);
             fade->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
-            if (own && st.fadeMode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(st.fadeMode));
+            if (!profileName.isEmpty()) fade->setData(kFadeModeRole, profileName); // the profile, in place of the mode
+            else if (own && played.mode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(played.mode));
             // Values with longer times of their own, or delays: the step lasts beyond its fade
             const double ends = m_engine->sequencer().stepDuration(st);
-            if (std::isfinite(ends) && ends > (own ? st.fadeOverride : byDefault) + 1e-3) fade->setData(kFadeEndRole, ends);
+            if (std::isfinite(ends) && ends > shown + 1e-3) fade->setData(kFadeEndRole, ends);
             if (!own) {
                 QFont italic = fade->font();
                 italic.setItalic(true);
                 fade->setFont(italic);
                 fade->setForeground(QColor(140, 140, 140));
             }
-            fade->setToolTip((own ? QStringLiteral("This step's own fade, %1 (the snapshot's: %2 s)").arg(fadeModeName(st.fadeMode)).arg(byDefault, 0, 'g', 4)
+            fade->setToolTip((own ? QStringLiteral("This step's fade, %1 (the snapshot's: %2 s)").arg(profileName.isEmpty() ? fadeModeName(played.mode) : QStringLiteral("%1, profile %2").arg(fadeModeName(played.mode), profileName)).arg(byDefault, 0, 'g', 4)
                                   : QStringLiteral("The snapshot's fade: double-click to give this step its own"))
                              + QStringLiteral("\n↦ when its last value gets there, if later (its values' own times and delays)")
                              + QStringLiteral("\nFollow, Scale, Uniform: in the step's times (double-click its Time)"));
@@ -2521,6 +2528,26 @@ public:
             engine->sequencer().setSequence(engine->sequencer().indexOfSequence(id), after);
     }
 };
+class ProfilesEdit : public QUndoCommand {
+    Engine *engine;
+    std::vector<Sequencer::TimingProfile> before, after;
+    bool first = true;
+
+public:
+    ProfilesEdit(Engine *e, std::vector<Sequencer::TimingProfile> b, std::vector<Sequencer::TimingProfile> a, const QString &text)
+        : engine(e), before(std::move(b)), after(std::move(a))
+    {
+        setText(text);
+    }
+    void undo() override { engine->sequencer().setProfiles(before); }
+    void redo() override
+    {
+        if (first)
+            first = false;
+        else
+            engine->sequencer().setProfiles(after);
+    }
+};
 class SimplifyCueEdit : public QUndoCommand {
     Engine *engine;
     quint64 sequenceId;
@@ -2628,6 +2655,15 @@ void SequenceWindow::simplifyStep(int row)
         edit->redo();
         delete edit;
     }
+    emit edited();
+}
+
+void SequenceWindow::setProfiles(const std::vector<Sequencer::TimingProfile> &after, const QString &text)
+{
+    auto &sequencer = m_engine->sequencer();
+    const auto before = sequencer.profiles();
+    sequencer.setProfiles(after);
+    if (m_undo) m_undo->push(new ProfilesEdit(m_engine, before, after, text));
     emit edited();
 }
 
