@@ -72,6 +72,89 @@ int runStepFadeTests(Engine &e)
     check(near(pu.fade, 3) && pu.values[1].time == 0 && near(pu.values[2].time, 3) && pu.values[2].delay == 0
               && near(Engine::presetLength(pu), 3), "preset Uniform");
 
+    // ---- What a step says of some values (StepFade::rules): the nearest to the value wins
+    Engine::Snapshot content;
+    content.fade = 2;
+    content.layers.append(QJsonObject{{"id", "7"},
+                                      {"params", QJsonObject{{"opacity", 1.0}, {"position/x", 0.1}, {"position/y", 0.2}, {"tint/r", 0.5},
+                                                             {"tint/g", 0.5}, {"tint/b", 0.5}, {"text/content", "hi"}}},
+                                      {"timing", QJsonObject{{"position/x", 3.0}}}});
+    content.composition = QJsonObject{{"opacity", 0.5}, {"volume", 0.7}};
+    StepFade ruled;
+    ruled.rules["*/cat:color"].time = 6;                // every layer's colour: 6 s
+    ruled.rules["layer:7/cat:color"].delay = 1;         // this layer's colour: from 1 s
+    ruled.rules["layer:7/tint/g"].time = 0;             // its green: a cut, over the category's time
+    ruled.rules["layer:7/position"].time = 4;           // x and y, over the 3 s stored for x
+    ruled.rules["composition/opacity"].curve = 1;       // ease in
+    Engine::Snapshot copy = content;
+    Engine::applyStepFade(copy, ruled);
+    const QJsonObject lt = copy.layers[0].toObject()["timing"].toObject(), ld = copy.layers[0].toObject()["delay"].toObject();
+    check(near(lt["tint/r"].toDouble(), 6) && near(lt["tint/b"].toDouble(), 6), "a category of every layer: its values' time");
+    check(lt["tint/g"].toDouble() == 0, "a value's own rule wins over its category's (a cut)");
+    check(near(ld["tint/r"].toDouble(), 1) && near(ld["tint/g"].toDouble(), 1), "a category of one layer: its delay");
+    check(near(lt["position/x"].toDouble(), 4) && near(lt["position/y"].toDouble(), 4), "a group's rule reaches each value, over a time stored for one");
+    check(!lt.contains("opacity") && !lt.contains("text/content"), "what has no rule keeps the fade; a text is not timed");
+    check(copy.composition["easing"].toObject()["opacity"].toString() == "ease_in", "a curve of the composition's value");
+    check(near(Engine::snapshotLength(copy), 7), "the length counts the rules: the colour starts at 1 s and takes 6 s");
+
+    StepFade modeAndRule;
+    modeAndRule.seconds = 2;
+    modeAndRule.mode = StepFade::Mode::Uniform;
+    modeAndRule.rules["layer:7/opacity"].time = 5;
+    Engine::Snapshot both = content;
+    Engine::applyStepFade(both, modeAndRule);
+    check(near(both.layers[0].toObject()["timing"].toObject()["opacity"].toDouble(), 5)
+              && near(both.layers[0].toObject()["timing"].toObject()["position/x"].toDouble(), 2),
+          "the mode first, then the rules over it");
+
+    StepFade curve;
+    curve.curve = 2;
+    Engine::Snapshot curved = content;
+    Engine::applyStepFade(curved, curve);
+    check(curved.layers[0].toObject()["easing"].toObject()["opacity"].toString() == "ease_out", "the step's curve for every value");
+
+    // The lines: what plays, where each number comes from, the rules that no longer match
+    const Engine::StepTimingReport report = e.stepTiming(content, ruled);
+    auto find = [&](const char *key) -> const Engine::StepTimingRow * {
+        for (const auto &r : report.rows) if (r.key == key) return &r;
+        return nullptr;
+    };
+    const auto *position = find("layer:7/position");
+    check(position && position->paths.size() == 2 && near(position->time, 4) && position->timeSource == Engine::TimingSource::Value && position->hasRule,
+          "the lines: x and y share a row, from their own rule");
+    const auto *green = find("layer:7/tint/g"), *red = find("layer:7/tint/r");
+    check(green && red && near(green->time, 0) && near(red->time, 6) && red->timeSource == Engine::TimingSource::AllLayers
+              && red->delaySource == Engine::TimingSource::LayerCategory && green->hasRule && !red->hasRule,
+          "a group a rule splits is shown value by value; each number says where it comes from");
+    const auto *plain = find("layer:7/opacity");
+    check(plain && plain->follow && plain->timeSource == Engine::TimingSource::Stored && near(plain->time, 2), "a value with no rule follows the fade, as stored");
+    const auto *comp = find("composition/opacity");
+    check(comp && comp->curve == 1 && comp->curveSource == Engine::TimingSource::Value && comp->category == "values", "the composition's value");
+    check(near(report.length, 7) && near(report.fade, 2), "the report's length is what plays");
+    StepFade lost = ruled;
+    lost.rules["layer:99/opacity"].time = 1;   // no such layer
+    lost.rules["layer:7/cat:masks"].time = 1;  // no mask value
+    lost.rules["layer:7/cat:color"].time = 2;  // still there
+    const auto orphans = e.stepTiming(content, lost).orphans;
+    check(orphans.size() == 2 && orphans.contains("layer:99/opacity") && orphans.contains("layer:7/cat:masks"),
+          "the rules that match nothing in the content are told");
+    check(e.stepTiming(content, ruled).orphans.isEmpty(), "and none for rules that match");
+
+    Engine::Preset content2;
+    content2.fade = 1;
+    Engine::PresetValue a1, a2;
+    a1.layer = 7, a1.path = "tint/r", a1.time = -1;
+    a2.layer = 7, a2.path = "tint/g", a2.time = -1;
+    content2.values = {a1, a2};
+    StepFade presetRules;
+    presetRules.rules["layer:7/cat:color"].delay = 0.5;
+    presetRules.rules["layer:7/tint/g"].time = 0;
+    Engine::Preset presetCopy = content2;
+    Engine::applyStepFade(presetCopy, presetRules);
+    check(near(presetCopy.values[0].delay, 0.5) && near(presetCopy.values[1].delay, 0.5) && presetCopy.values[1].time == 0 && presetCopy.values[0].time < 0,
+          "a preset: the same rules");
+    check(near(Engine::presetLength(presetCopy), 1.5), "and its length");
+
     // ---- A sequence plays it: the recall, the duration and the follow
     e.newProject();
     e.setFadesManual(true);
@@ -93,6 +176,13 @@ int runStepFadeTests(Engine &e)
     check(near(e.snapshotDuration(snapId, 0.5), 2), "an old step's fade (Follow): an own time is kept, as before");
 
     auto &seq = e.sequencer();
+    {   // A rule on the real layer: the step lasts as long as the rule says, saved and read back
+        Sequencer::Step byRule;
+        byRule.snapshot = snapId;
+        byRule.fadeRules[Engine::layerOwnerKey(id) + "/opacity"].time = 6;
+        check(near(seq.stepDuration(byRule), 6), "a rule's time is the step's duration");
+        check(Sequencer::stepFromJson(Sequencer::stepToJson(byRule)).fadeRules == byRule.fadeRules, "its rules saved and read");
+    }
     Sequencer::Step scaledStep;
     scaledStep.snapshot = snapId;
     scaledStep.setFade(fadeOf(4, StepFade::Mode::Scale));

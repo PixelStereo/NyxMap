@@ -59,6 +59,7 @@ public:
     void clearActive(); // another project: nothing recalled yet
 
 signals:
+    void contentSelected(bool preset, quint64 id); // a snapshot or a preset of the list was chosen
     void modeChanged(int mode); // if selection changes from an inspector/preset editor
     void edited();   // snapshots changed: the project is modified
     void recalled(); // the layers changed

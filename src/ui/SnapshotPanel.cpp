@@ -580,6 +580,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
             setMode(0);
         }
         showInspector(selected());
+        if (const int chosen = selected(); chosen >= 0) emit contentSelected(false, m_engine->snapshot(chosen).id);
     });
     connect(m_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int column) {
         if (it->data(0, GroupRole).toULongLong()) return m_list->editItem(it, 0);
@@ -2198,6 +2199,7 @@ void SnapshotPanel::connectPresets()
             setMode(1);
         }
         showPreset();
+        if (it && id) emit contentSelected(true, id);
     });
     connect(m_presets, &QTreeWidget::customContextMenuRequested, this, [this, removePreset](const QPoint &pos) {
         if (auto *item = m_presets->itemAt(pos); item && !item->isSelected())

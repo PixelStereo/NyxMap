@@ -974,7 +974,9 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_stepChanges->hide();
     right->addWidget(m_stepChanges);
     connect(m_steps, &QTableWidget::currentCellChanged, this, [this] {
-        if (!m_filling) refreshStepChanges();
+        if (m_filling) return;
+        refreshStepChanges();
+        emit currentStepChanged();
     });
     auto *stb = new QHBoxLayout;
     m_stepAdd = new QPushButton(QStringLiteral("+ Step"));
@@ -1543,6 +1545,51 @@ QString cueValueText(const QJsonValue &value)
 }
 } // namespace
 
+SequenceWindow::CurrentStep SequenceWindow::currentStep() const
+{
+    CurrentStep c;
+    const int row = m_steps->currentRow();
+    if (row < 0) return c;
+    const int current = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(current);
+    const Sequencer::Step *st = stepAt(s, row);
+    if (!st || !st->actions.empty() || !(st->snapshot || st->preset)) return c;
+    c.valid = true;
+    c.row = row;
+    c.sequence = current;
+    c.snapshot = st->snapshot;
+    c.preset = st->preset;
+    c.fade = st->fade();
+    if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
+    return c;
+}
+
+void SequenceWindow::setCurrentStepFade(const StepFade &fade)
+{
+    const int row = m_steps->currentRow();
+    const int current = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(current);
+    Sequencer::Step *target = stepAt(s, row);
+    if (!target || !target->actions.empty() || target->fade() == fade) return;
+    target->setFade(fade);
+    applySequence(current, s, QStringLiteral("Edit Step Timing"));
+    emit edited();
+}
+
+bool SequenceWindow::showStep(int sequence, int step, int action)
+{
+    if (sequence < 0 || sequence >= m_engine->sequencer().count()) return false;
+    if (sequence != m_engine->sequencer().current()) {
+        m_engine->sequencer().setCurrent(sequence);
+        refresh();
+    }
+    const int row = rowOf(step, action);
+    if (row < 0) return false;
+    m_steps->setCurrentCell(row, ColSnapshot);
+    m_steps->scrollToItem(m_steps->item(row, ColSnapshot));
+    return true;
+}
+
 void SequenceWindow::refreshStepChanges()
 {
     const int row = m_steps->currentRow(), index = stepOfRow(row), child = actionOfRow(row);
@@ -1828,6 +1875,7 @@ void SequenceWindow::refresh()
     refreshTransport();
     m_filling = false;
     refreshStepChanges();
+    emit stepsRefreshed();
 }
 
 void SequenceWindow::addStep(int at, quint64 snapshot, quint64 timeline, quint64 preset, quint64 sequence, quint64 folder)
