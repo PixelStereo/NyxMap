@@ -536,11 +536,11 @@ jobs:
     name: macOS (${{ matrix.label }}) + tests
     runs-on: ${{ matrix.runner }}
     needs: [scope, media]
-    # Intel is built for a package release: a failed/missing Intel archive must block publishing. It stays optional for non-package validation.
-    continue-on-error: ${{ matrix.optional && needs.scope.outputs.package != 'true' }}
+    # Intel failures are allowed only outside package builds.
+    continue-on-error: ${{ matrix.arch == 'x64' && needs.scope.outputs.package != 'true' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"},{"runner":"macos-15-intel","arch":"x64","label":"Intel","optional":true}]}' || '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"}]}') }}
+      matrix: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"},{"runner":"macos-15-intel","arch":"x64","label":"Intel"}]}' || '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
