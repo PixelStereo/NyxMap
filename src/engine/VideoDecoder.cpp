@@ -712,21 +712,7 @@ void VideoDecoder::addStaging(int id, uint8_t *ptr, size_t size)
     m_freeStaging.push_back(s);
 }
 
-std::vector<int> VideoDecoder::takeFreeStaging()
-{
-    std::lock_guard<std::mutex> lk(m_mutex);
-    std::vector<int> ids;
-    for (const Staging &s : m_freeStaging) {
-        ids.push_back(s.id);
-        m_stagingById.erase(s.id);
-    }
-    m_freeStaging.clear();
-    return ids;
-}
-
-// A frame of the old size recycled here after the size changed (skipped, or dropped by a seek) gives its buffer
-// back after takeFreeStaging() ran: never used again (too small) nor destroyed, it would stay counted as the
-// stream's (no new ones made, the frames uploaded from memory) and mapped
+// Release free buffers for obsolete frame sizes, including buffers just returned by a skipped frame or seek.
 std::vector<int> VideoDecoder::takeStaleStaging(size_t size)
 {
     std::lock_guard<std::mutex> lk(m_mutex);

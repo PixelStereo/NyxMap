@@ -23,15 +23,13 @@ public:
     // --- Render thread, context current
     // Every viewport's publishers follow its settings (in the list's order: the first one carries the test tap);
     // those of a viewport that is gone are stopped. Cheap when nothing changed
-    void follow(const std::vector<std::pair<quint64, PublishSettings>> &viewports);
-    // Syphon, Spout: the picture's pixels
-    void share(quint64 viewport, const unsigned char *rgba, int width, int height);
-    // Through QRhi: the pictures come as pixels (RGBA, the picture's bottom row first, as a texture holds them), read
-    // back by the renderer. wantsPixels(): a NDI, OMT, DeckLink publisher or the tap is on (submitPixels); wantsShare():
-    // a Syphon or Spout publisher is on (share())
+    void follow(const std::vector<std::pair<quint64, PublishSettings>> &viewports, QRhi *rhi);
+    bool wantsShare(quint64 viewport, PublishKind kind) const;
+    void recordShare(quint64 viewport, PublishKind kind, QRhiCommandBuffer *cb, QRhiTexture *texture);
+    void finishShares(bool success, quint64 frame);
+    // NDI, OMT, DeckLink and the test tap consume RGBA8 pixels, bottom row first.
     bool wantsPixels(quint64 viewport) const;
-    bool wantsShare(quint64 viewport) const;
-    void submitPixels(quint64 viewport, const unsigned char *rgba, int width, int height, double fps, quint64 frame,
+    void submitPixels(quint64 viewport, const unsigned char *rgba, int width, int height, double fps,
                       const std::optional<Timecode> &tc = std::nullopt);
     quint64 readbacksSkipped() const { return m_readbacksSkipped.load(); } // NDI / OMT frames not sent: GPU late
     void release();       // every publisher stopped
@@ -46,7 +44,7 @@ public:
 
 private:
     struct Publication;
-    void apply(Publication &pub, const PublishSettings &s);
+    void apply(Publication &pub, const PublishSettings &s, QRhi *rhi);
     void releasePublication(Publication &pub);
     void setState(Publication &pub, PublishKind k, PublishState st);
     void updateReceivers(Publication &pub, quint64 frame);   // about twice per second

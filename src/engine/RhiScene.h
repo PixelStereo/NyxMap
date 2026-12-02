@@ -1,9 +1,5 @@
 #pragma once
-// A 3D scene through QRhi (render thread, one QRhi): the port of Scene3D (Model3D.h), step by step. For now the views
-// for placing things (Scene3D::drawView): the models drawn flat with their edges (Simple) or with their colours and
-// pictures as they are (Unlit), from the view's camera, into a picture of their own. Lit scenes (lights, shadows,
-// environment, effects) are the next steps. Model pictures laid on models by a layer, displacement pictures and the
-// textures of shared materials are not taken yet.
+// A 3D scene and its editor view, recorded on the render thread of a single QRhi.
 
 #include "Model3D.h"
 
@@ -24,14 +20,13 @@ public:
     RhiScene &operator=(const RhiScene &) = delete;
 
     // The view's picture, w × h, RGBA8, premultiplied, the bottom row first (as every picture here); recorded in `cb`
-    // (outside any pass) with `u` carrying the uploads of the frame (models' buffers and maps included). nullptr: nothing
+    // (outside any pass) with `u` carrying uploads. When requested, `changed` reports whether a new picture was drawn.
     QRhiTexture *drawView(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u, const SceneSettings &s,
-                          const std::vector<Scene3D::Item> &items, int w, int h, Scene3D::ViewLook look);
+                          const std::vector<Scene3D::Item> &items, int w, int h, Scene3D::ViewLook look, bool *changed = nullptr);
     // A lit scene (Scene3D::draw's port, the first step): its models under its lights (directional, point, spot, area) and
     // the studio's light, physically based, antialiased as `quality` asks, then graded (colours, vignette). Same picture
     // conventions as drawView. environment: a layer's picture (equirectangular, its first row at the bottom), copied with its
-    // blurred levels; linear: its values are linear light (an HDR file as read), else display encoded. Not yet: fog.
-    // Pictures laid on models by a layer and displacement pictures are not taken yet
+    // blurred levels; linear: its values are linear light (an HDR file as read), else display encoded.
     QRhiTexture *draw(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u, const SceneSettings &s, const std::vector<Scene3D::Item> &items,
                       const std::vector<Scene3D::Lamp> &lamps, int w, int h, const Scene3DQuality &quality = {},
                       QRhiTexture *environment = nullptr, bool environmentLinear = false);

@@ -31,7 +31,6 @@
 #include <pxs/Devices.h>
 #include <pxs/TimelineHost.h>
 #include "Fixtures.h"
-#include "PixelSampler.h"
 #include <pxs/TimecodeOutputs.h>
 #include "TimecodeClock.h"
 #include "Interactions.h"
@@ -1526,6 +1525,7 @@ private:
     // Publishing: the viewports' publishers (Publishing.h)
     Publishing m_publishing;
     // Pixel mapping (Fixtures.h, PixelMapping.cpp)
+    void preparePixelMapping(); // render thread, lock held, before the composition is drawn
     void stepPixelMapping(); // render thread, lock held, after the composition is drawn
     FixturePatch m_fixtures;                 // (m_mutex)
     std::vector<DmxOutput> m_dmxOutputs;     // (m_mutex) the DMX outputs the devices keep, copied when they change
@@ -1534,10 +1534,9 @@ private:
     quint64 m_fixturesFollowed = 0;          // render thread: the version the points and the sender follow
     QSize m_fixturePointsComp;               // render thread: the composition size the points were placed in
     std::vector<QPointF> m_fixturePoints;    // render thread
-    PixelSampler m_sampler;
-    QByteArray m_mappingPixels; // the composition's pixels the QRhi renderer read back for pixel mapping (the latest)
-    QSize m_mappingSize;
-    bool m_mappingFresh = false;
+    quint64 m_fixturePointsRevision = 0;
+    quint64 m_mappingRevision = 0;
+    std::vector<std::array<float, 3>> m_mappingColors;
     pxs::dmx::Sender m_dmx;
     mutable std::mutex m_dmxMutex;
     using DmxOverrides = std::map<DmxKey, std::map<int, quint8>>;

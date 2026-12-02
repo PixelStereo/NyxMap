@@ -169,6 +169,17 @@ int main(int argc, char **argv)
     check(at(100) == 255 && at(101) == 0 && at(102) == 0, "pixel mapping: the left pixel is red");
     check(at(103) == 0 && at(104) == 0 && at(105) == 255, "pixel mapping: the right pixel is blue");
 
+    patch.fixtures.front().center.setX(0.25);
+    e.setFixturePatch(patch);
+    e.renderFrame();
+    e.renderFrame();
+    u = e.dmxUniverse(1, 5);
+    check(at(100) == 255 && std::abs(at(103) - 128) <= 1 && std::abs(at(105) - 128) <= 1,
+          "pixel mapping: on a texel boundary, the GPU samples both neighbours after the patch moves");
+
+    patch.fixtures.front().center.setX(0.5);
+    e.setFixturePatch(patch);
+
     // Publishing: the viewport's picture goes to NDI-like (CPU) publishers as BGRA, top row first, and to Syphon-like (GPU)
     // publishers
     e.addViewport(QStringLiteral("Out"), QSize(64, 32));
@@ -187,14 +198,15 @@ int main(int argc, char **argv)
         std::atomic<int> *count;
         std::atomic<int> *side;
         explicit Gpu(std::atomic<int> *c, std::atomic<int> *w) : count(c), side(w) {}
-        bool start(const QString &, QString *) override { return true; }
-        void publish(const unsigned char *pixels, int width, int) override
+        bool start(QRhi *, const QString &, QString *) override { return true; }
+        void record(QRhiCommandBuffer *, QRhiTexture *texture) override
         {
-            if (pixels) {
+            if (texture && texture->format() == QRhiTexture::BGRA8) {
                 ++*count;
-                *side = width;
+                *side = texture->pixelSize().width();
             }
         }
+        void frameFinished(bool) override {}
     };
     std::atomic<int> shares{0}, shareWidth{0};
     e.setGpuPublisherFactoryForTests([&](PublishKind) { return std::unique_ptr<GpuPublisher>(new Gpu(&shares, &shareWidth)); });
@@ -218,6 +230,33 @@ int main(int argc, char **argv)
     }
     check(shares >= 3 && shareWidth > 0, "publishing: a Syphon-like publisher gets the picture as a texture");
     e.setTestTap(nullptr);
+
+    // A held rendering must outlive the renderer's retirement grace period.
+    {
+        e.newProject();
+        e.setCompositionSize(QSize(64, 32));
+        QFile shader(tmp.path() + "/red.fs");
+        check(shader.open(QIODevice::WriteOnly), "pause: open a test shader");
+        shader.write("/*{\"ISFVSN\":\"2\"}*/\nvoid main() { gl_FragColor = vec4(1, 0, 0, 1); }\n");
+        shader.close();
+        check(e.setLayerIsf(e.addLayer(QStringLiteral("Red")), shader.fileName(), &err), "pause: load a test shader");
+        e.renderFrame();
+        const QImage before = e.grabOutput();
+        e.setPaused(true);
+        for (int k = 0; k < 60; ++k) e.renderFrame();
+        check(!before.isNull() && before.pixelColor(32, 16) == Qt::red && before == e.grabOutput(),
+              "pause: a generated picture survives 60 paused frames");
+        e.setPaused(false);
+
+        const int still = e.addLayer(QStringLiteral("Still"));
+        const quint64 stillId = e.layerId(still);
+        check(e.setLayerImage(still, halvesPath, &err), "retirement: load a still image");
+        e.renderFrame();
+        check(e.layerPicture(stillId, Engine::LayerPicture::Source) != nullptr, "retirement: the still image has a texture");
+        e.removeLayer(still);
+        for (int k = 0; k < 60; ++k) e.renderFrame();
+        check(e.layerPicture(stillId, Engine::LayerPicture::Source) == nullptr, "retirement: a removed image releases its texture");
+    }
 
     // A live input (a solid colour here): its pictures reach the QRhi frame
     e.newProject();
@@ -335,6 +374,16 @@ int main(int argc, char **argv)
         check(!view.isNull() && view.size() == QSize(160, 120), "3D view: its picture comes back, at the size asked");
         const QColor middle = view.isNull() ? QColor() : QColor(view.pixel(80, 60));
         check(view.isNull() ? false : (middle.red() > 120 || middle.green() > 120 || middle.blue() > 120), "3D view: the model is in it");
+        e.renderFrame();
+        check(!view.isNull() && view.cacheKey() == e.previewImage(0).cacheKey(),
+              "3D view: an unchanged view reuses its readback");
+        camera.yaw += 25;
+        e.setPreviewScene(0, true, camera, QSize(160, 120), Scene3D::ViewLook::Unlit);
+        e.renderFrame();
+        check(!e.previewImage(0).isNull() && view.cacheKey() != e.previewImage(0).cacheKey(),
+              "3D view: changing the camera invalidates the readback");
+        camera.yaw -= 25;
+        e.setPreviewScene(0, true, camera, QSize(160, 120), Scene3D::ViewLook::Unlit);
         // A layer's picture laid on the model (red on the left half of the picture, blue on the right)
         const int pictureAt = e.addLayer(QStringLiteral("Picture"));
         const quint64 pictureId = e.layerId(pictureAt);

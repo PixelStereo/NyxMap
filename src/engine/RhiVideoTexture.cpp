@@ -1,17 +1,20 @@
 #include "RhiVideoTexture.h"
 #include "RhiTarget.h"
 #include "VideoBudget.h"
+#include "VideoDecoder.h"
 #include "RhiDevice.h"
 #include "RhiVideoSurface.h"
 
 extern "C" {
 #include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
 }
 
 #include <QFile>
 #include <rhi/qrhi.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 // A shader of the engine, baked at build time (qt_add_shaders, prefix /shaders)
@@ -59,16 +62,15 @@ struct RhiVideoTexture::Impl {
     QRhi *rhi = nullptr;
     RhiVideoSurface surface;
     std::unique_ptr<QRhiTexture> planes[4]; // uploaded planes
-    VideoLayout::Plane planeShape[4];
-    std::unique_ptr<QRhiTexture> out;
+    std::unique_ptr<QRhiTexture> out, previousOut;
     std::unique_ptr<QRhiTextureRenderTarget> rt;
     std::unique_ptr<QRhiRenderPassDescriptor> rp;
     std::unique_ptr<QRhiBuffer> ubuf;
     std::unique_ptr<QRhiSampler> sampler;
     std::unique_ptr<QRhiShaderResourceBindings> srb;
     std::unique_ptr<QRhiGraphicsPipeline> ps;
-    QRhiTexture *bound[4] = {nullptr, nullptr, nullptr, nullptr}; // what srb binds
-    uint64_t uploads = 0, surfaced = 0;
+    quint64 bound[4] = {}; // resource IDs survive reuse of the C++ address
+    uint64_t uploads = 0;
 
     explicit Impl(QRhi *r) : rhi(r), surface(r) {}
 
@@ -76,19 +78,19 @@ struct RhiVideoTexture::Impl {
     {
         const QRhiTexture::Format format = RhiTarget::workingFormat(); // the pictures' precision (8, or 10 bits as half floats)
         if (out && out->pixelSize() == QSize(w, h) && out->format() == format) return true;
+        std::unique_ptr<QRhiTexture> candidate(rhi->newTexture(format, QSize(w, h), 1,
+                                                                  QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        if (!candidate->create()) return false;
+        std::unique_ptr<QRhiTextureRenderTarget> target(rhi->newTextureRenderTarget({candidate.get()}));
+        std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        if (!target->create()) return false;
         ps.reset();
-        srb.reset();
-        rp.reset();
-        rt.reset();
-        out.reset(rhi->newTexture(format, QSize(w, h), 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
-        if (!out->create()) {
-            out.reset();
-            return false;
-        }
-        rt.reset(rhi->newTextureRenderTarget({out.get()}));
-        rp.reset(rt->newCompatibleRenderPassDescriptor());
-        rt->setRenderPassDescriptor(rp.get());
-        return rt->create();
+        rt = std::move(target);
+        rp = std::move(pass);
+        if (!previousOut && uploads) previousOut = std::move(out);
+        out = std::move(candidate);
+        return true;
     }
 
     size_t planeBytes[4] = {0, 0, 0, 0};
@@ -111,7 +113,6 @@ struct RhiVideoTexture::Impl {
         if (planes[p] && planes[p]->format() == f && planes[p]->pixelSize() == size) return true;
         releasePlane(p);
         planes[p].reset(rhi->newTexture(f, size));
-        planeShape[p] = shape;
         if (!planes[p]->create()) {
             planes[p].reset();
             return false;
@@ -125,9 +126,11 @@ struct RhiVideoTexture::Impl {
 
     bool ensurePipeline(QRhiTexture *const tex[4])
     {
-        const bool same = srb && std::equal(tex, tex + 4, bound);
-        if (!same) {
-            if (!srb) srb.reset(rhi->newShaderResourceBindings());
+        quint64 ids[4];
+        std::transform(tex, tex + 4, ids, [](QRhiTexture *texture) { return texture->globalResourceId(); });
+        if (!std::equal(ids, ids + 4, bound)) {
+            const bool fresh = !srb;
+            if (fresh) srb.reset(rhi->newShaderResourceBindings());
             const auto all = QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
             const auto fs = QRhiShaderResourceBinding::FragmentStage;
             srb->setBindings({QRhiShaderResourceBinding::uniformBuffer(0, all, ubuf.get()),
@@ -135,8 +138,12 @@ struct RhiVideoTexture::Impl {
                               QRhiShaderResourceBinding::sampledTexture(2, fs, tex[1], sampler.get()),
                               QRhiShaderResourceBinding::sampledTexture(3, fs, tex[2], sampler.get()),
                               QRhiShaderResourceBinding::sampledTexture(4, fs, tex[3], sampler.get())});
-            if (!srb->create()) return false;
-            std::copy(tex, tex + 4, bound);
+            if (fresh && !srb->create()) {
+                srb.reset();
+                return false;
+            }
+            if (!fresh) srb->updateResources(QRhiShaderResourceBindings::BindingsAreSorted);
+            std::copy(ids, ids + 4, bound);
         }
         if (ps) return true;
         static const QShader vs = engineShader(QStringLiteral("videoconvert.vert")),
@@ -146,7 +153,9 @@ struct RhiVideoTexture::Impl {
         ps->setShaderStages({{QRhiShaderStage::Vertex, vs}, {QRhiShaderStage::Fragment, fsh}});
         ps->setShaderResourceBindings(srb.get());
         ps->setRenderPassDescriptor(rp.get());
-        return ps->create();
+        if (ps->create()) return true;
+        ps.reset();
+        return false;
     }
 };
 
@@ -169,12 +178,19 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
     const bool hap = L.mode >= VideoLayout::Mode::HapRgb;
     QRhiResourceUpdateBatch *u = d->rhi->nextResourceUpdateBatch();
     QRhiTexture *planeTex[4] = {nullptr, nullptr, nullptr, nullptr};
-    bool surfaced = false;
     if (L.surface) { // on the GPU already
-        surfaced = d->surface.take(cb, f);
-        if (!surfaced) {
+        if (!d->surface.take(cb, f)) {
             u->release();
-            return false;
+            // The held frame can still be displayed on devices that refuse its native surface.
+            if (!f.av || !f.av->hw_frames_ctx) return false;
+            VideoFrame download;
+            download.av = av_frame_alloc();
+            if (!download.av || av_hwframe_transfer_data(download.av, f.av, 0) < 0 ||
+                av_frame_copy_props(download.av, f.av) < 0) return false;
+            download.layout = VideoDecoder::layoutOf(download.av);
+            if (!download.layout) return false;
+            VideoDecoder::refuseSurface(f.av);
+            return upload(cb, download);
         }
         for (int p = 0; p < L.planeCount; ++p) planeTex[p] = d->surface.plane(p);
     } else {
@@ -190,18 +206,32 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
             }
             // From the decoder's own frame (rows of its own length) or packed at the layout's offsets
             const bool own = f.bytes.empty() && f.av && !compressed(pl.texels);
-            const uint8_t *data = own ? f.av->data[p] : f.bytes.data() + pl.offset;
-            const size_t stride = own ? size_t(f.av->linesize[p]) : pl.rowBytes;
-            if (!data || (!own && f.bytes.size() < pl.offset + pl.size)) {
-                u->release();
-                return false;
-            }
             QRhiTextureSubresourceUploadDescription sub;
-            if (compressed(pl.texels)) {
-                sub = QRhiTextureSubresourceUploadDescription(data, quint32(pl.size));
+            if (own) {
+                const uint8_t *data = f.av->data[p];
+                const ptrdiff_t stride = f.av->linesize[p];
+                if (!data || size_t(std::abs(stride)) < pl.rowBytes) {
+                    u->release();
+                    return false;
+                }
+                if (stride < 0) {
+                    QByteArray packed(qsizetype(pl.size), Qt::Uninitialized);
+                    for (int y = 0; y < pl.height; ++y)
+                        std::memcpy(packed.data() + size_t(y) * pl.rowBytes, data + y * stride, pl.rowBytes);
+                    sub = QRhiTextureSubresourceUploadDescription(packed);
+                    sub.setDataStride(quint32(pl.rowBytes));
+                } else {
+                    const size_t bytes = size_t(stride) * size_t(pl.height - 1) + pl.rowBytes;
+                    sub = QRhiTextureSubresourceUploadDescription(data, quint32(bytes));
+                    sub.setDataStride(quint32(stride));
+                }
             } else {
-                sub = QRhiTextureSubresourceUploadDescription(data, quint32(stride * size_t(pl.height)));
-                sub.setDataStride(quint32(stride));
+                if (pl.offset > f.bytes.size() || pl.size > f.bytes.size() - pl.offset || !pl.size) {
+                    u->release();
+                    return false;
+                }
+                sub = QRhiTextureSubresourceUploadDescription(f.bytes.data() + pl.offset, quint32(pl.size));
+                if (!compressed(pl.texels)) sub.setDataStride(quint32(pl.rowBytes));
             }
             u->uploadTexture(d->planes[p].get(), QRhiTextureUploadDescription({0, 0, sub}));
             planeTex[p] = d->planes[p].get();
@@ -248,8 +278,7 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
     c[60] = float(mode);
     c[61] = L.alpha ? 1.0f : 0.0f;
     c[62] = rhidevice::ndcFlip(d->rhi);
-    if (surfaced) std::fill(d->bound, d->bound + 4, nullptr); // a surface's textures are new objects: bound again
-    if (!d->ensurePipeline(tex)) {
+    if (std::any_of(tex, tex + 4, [](QRhiTexture *t) { return !t; }) || !d->ensurePipeline(tex)) {
         u->release();
         return false;
     }
@@ -257,16 +286,20 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
     cb->beginPass(d->rt.get(), Qt::black, {1.0f, 0}, u);
     cb->setGraphicsPipeline(d->ps.get());
     cb->setViewport({0, 0, float(L.width), float(L.height)});
-    cb->setShaderResources();
+    cb->setShaderResources(d->srb.get());
     cb->draw(3);
     cb->endPass();
     ++d->uploads;
-    if (surfaced) ++d->surfaced;
+    d->previousOut.reset();
     return true;
 }
 
-QRhiTexture *RhiVideoTexture::texture() const { return d->out.get(); }
-int RhiVideoTexture::width() const { return d->out ? d->out->pixelSize().width() : 0; }
-int RhiVideoTexture::height() const { return d->out ? d->out->pixelSize().height() : 0; }
+QRhiTexture *RhiVideoTexture::texture() const
+{
+    if (d->previousOut) return d->previousOut.get();
+    return d->uploads ? d->out.get() : nullptr;
+}
+
+int RhiVideoTexture::width() const { const auto *picture = texture(); return picture ? picture->pixelSize().width() : 0; }
+int RhiVideoTexture::height() const { const auto *picture = texture(); return picture ? picture->pixelSize().height() : 0; }
 uint64_t RhiVideoTexture::uploads() const { return d->uploads; }
-uint64_t RhiVideoTexture::surfaceUploads() const { return d->surfaced; }

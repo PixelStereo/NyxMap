@@ -23,7 +23,7 @@ int main(int argc, char **argv)
     });
     while (!ready.load()) std::this_thread::yield();
     for (int round = 0; round < 8; ++round)
-        for (quint64 id = 1; id <= 256; ++id) publishing.follow({{id, PublishSettings{}}});
+        for (quint64 id = 1; id <= 256; ++id) publishing.follow({{id, PublishSettings{}}}, nullptr);
     publishing.release();
     done = true; reader.join();
     std::printf("publishing_concurrency: %u state reads, %u failures\n", reads.load(), failures.load());

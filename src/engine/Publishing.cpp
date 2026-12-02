@@ -59,7 +59,7 @@ void Publishing::setGpuPublisherFactoryForTests(GpuPublisherFactory f)
 
 static bool isGpuKind(PublishKind k) { return k == PublishKind::Syphon || k == PublishKind::Spout; }
 
-void Publishing::follow(const std::vector<std::pair<quint64, PublishSettings>> &viewports)
+void Publishing::follow(const std::vector<std::pair<quint64, PublishSettings>> &viewports, QRhi *rhi)
 {
     // The test tap follows whichever viewport is first, not the one first when it was set: a viewport replaced
     // after that (a new project's) would take the tap away with its publication, and no frame would come again
@@ -112,11 +112,11 @@ void Publishing::follow(const std::vector<std::pair<quint64, PublishSettings>> &
             pub.tap.reset();
             pub.init = false;
         }
-        apply(pub, viewports[k].second);
+        apply(pub, viewports[k].second, rhi);
     }
 }
 
-void Publishing::apply(Publication &pub, const PublishSettings &s)
+void Publishing::apply(Publication &pub, const PublishSettings &s, QRhi *rhi)
 {
     const bool first = !pub.init;
     pub.init = true;
@@ -157,7 +157,7 @@ void Publishing::apply(Publication &pub, const PublishSettings &s)
         QString err;
         if (isGpuKind(k)) {
             auto p = testFactory ? testFactory(k) : k == PublishKind::Syphon ? createSyphonPublisher() : createSpoutPublisher();
-            if (p && p->start(want.name, &err)) {
+            if (p && p->start(rhi, want.name, &err)) {
                 pub.gpu[ki] = std::move(p);
                 setState(pub, k, {PublishState::Ok, QStringLiteral("Active: \"%1\"").arg(want.name), -1});
             } else {
@@ -198,12 +198,20 @@ void Publishing::releasePublication(Publication &pub)
     pub.tap.reset();
 }
 
-void Publishing::share(quint64 viewport, const unsigned char *rgba, int width, int height)
+void Publishing::recordShare(quint64 viewport, PublishKind kind, QRhiCommandBuffer *cb, QRhiTexture *texture)
 {
     const auto it = m_pubs.find(viewport);
-    if (it == m_pubs.end()) return;
-    for (int ki : {int(PublishKind::Syphon), int(PublishKind::Spout)})
-        if (it->second->gpu[ki]) it->second->gpu[ki]->publish(rgba, width, height);
+    if (it != m_pubs.end())
+        if (auto &publisher = it->second->gpu[int(kind)]) publisher->record(cb, texture);
+}
+
+void Publishing::finishShares(bool success, quint64 frame)
+{
+    for (auto &[id, publication] : m_pubs) {
+        for (auto &publisher : publication->gpu)
+            if (publisher) publisher->frameFinished(success);
+        updateReceivers(*publication, frame);
+    }
 }
 
 static int standardRate(double fps)
@@ -250,22 +258,18 @@ bool Publishing::wantsPixels(quint64 viewport) const
     return it != m_pubs.end() && it->second->sender && it->second->sender->hasPublishers();
 }
 
-bool Publishing::wantsShare(quint64 viewport) const
+bool Publishing::wantsShare(quint64 viewport, PublishKind kind) const
 {
     const auto it = m_pubs.find(viewport);
-    if (it == m_pubs.end()) return false;
-    for (int ki : {int(PublishKind::Syphon), int(PublishKind::Spout)})
-        if (it->second->gpu[ki]) return true;
-    return false;
+    return it != m_pubs.end() && it->second->gpu[int(kind)];
 }
 
-void Publishing::submitPixels(quint64 viewport, const unsigned char *rgba, int width, int height, double fps, quint64 frame,
+void Publishing::submitPixels(quint64 viewport, const unsigned char *rgba, int width, int height, double fps,
                               const std::optional<Timecode> &tc)
 {
     const auto found = m_pubs.find(viewport);
     if (found == m_pubs.end()) return;
     Publication &pub = *found->second;
-    updateReceivers(pub, frame);
     if (!pub.sender || !pub.sender->hasPublishers() || !rgba || width < 1 || height < 1) return;
     CpuFrame *out = pub.sender->acquire();
     if (!out) {

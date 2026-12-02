@@ -106,7 +106,6 @@ public:
     };
     LiveStatus liveStatus() const;
     static constexpr int kLiveTimeoutUs = 5000000; // no data for this long: the stream is taken as dropped
-    bool isHap() const { return m_hapTag != 0; }
     bool hardwareActive() const { return m_hwActive.load(); }
     int decodeThreads() const; // FFmpeg's threads for this video (0: HAP, decoded here)
 
@@ -160,7 +159,6 @@ public:
     size_t stagingSize() const { return m_stagingSize.load(); } // bytes of one frame (0: not known yet)
     int stagingCount() const;                                   // how many buffers it can use
     void addStaging(int id, uint8_t *ptr, size_t size);         // a mapped buffer, free to be written
-    std::vector<int> takeFreeStaging();                         // the free ones, given back (size change)
     std::vector<int> takeStaleStaging(size_t size);             // the free ones of another size, given back
 
     // --- Settings, for the decoders opened afterwards

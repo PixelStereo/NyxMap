@@ -20,6 +20,7 @@
 #include <QByteArray>
 #include <QImage>
 #include <QSize>
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -72,6 +73,7 @@ public:
         quint64 id = 0;
         QSize size;
         QByteArray pixels;
+        QImage sceneImage; // a cached editor view owns its readback across frames
     };
     void setPreviewRequests(std::vector<PreviewRequest> requests);
     // The interface's 3D views (a cell showing a scene): drawn from the view's camera, as pixels like the other previews
@@ -86,6 +88,7 @@ public:
     };
     void setSceneViews(std::vector<SceneViewRequest> views);
     std::vector<PreviewPicture> takePreviews();
+    std::vector<std::array<float, 3>> takeFixtureColors();
     // The viewport's picture into the window, through a swapchain of its own (render thread): true once shown.
     // `waitForDisplay`: this window is the one the frame follows the screen's refresh by (the others do not wait)
     bool present(quint64 viewport, QWindow *window, bool waitForDisplay);

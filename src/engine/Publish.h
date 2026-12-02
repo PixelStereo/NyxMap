@@ -1,6 +1,6 @@
 #pragma once
 // Output publishing to other software / machines:
-//  - Syphon (macOS) and Spout (Windows): GPU texture sharing, no copy;
+//  - Syphon (macOS) and Spout (Windows): GPU texture sharing;
 //  - NDI and OMT (Open Media Transport): network. The image is read back from the GPU (asynchronously)
 //    then sent by a dedicated thread so it never slows down rendering;
 //  - DeckLink (Blackmagic SDI / HDMI cards): the same picture read back, played out by the card on its own clock.
@@ -60,13 +60,19 @@ struct PublishState {
 // Available at compile time (Syphon / Spout) or always (NDI / OMT, loaded at runtime)
 bool publishCompiledIn(PublishKind k);
 
-// --- Shared-surface publishing (Syphon, Spout), in the render thread: the pixels the QRhi renderer read back ---------------------------
+// --- Shared-surface publishing (Syphon, Spout), on the render thread ---------------------------
+class QRhi;
+class QRhiCommandBuffer;
+class QRhiTexture;
+
 class GpuPublisher
 {
 public:
     virtual ~GpuPublisher() = default;
-    virtual bool start(const QString &name, QString *err) = 0;
-    virtual void publish(const unsigned char *rgba, int width, int height) = 0; // RGBA8, the picture's bottom row first
+    virtual bool start(QRhi *rhi, const QString &name, QString *err) = 0;
+    // BGRA8, with the origin expected by the receiving API. The texture lives until frameFinished().
+    virtual void record(QRhiCommandBuffer *cb, QRhiTexture *texture) = 0;
+    virtual void frameFinished(bool success) = 0;
     virtual int receivers() const { return -1; }
 };
 std::unique_ptr<GpuPublisher> createSyphonPublisher(); // nullptr if not compiled in

@@ -39,7 +39,7 @@
 
 namespace {
 // Each way of drawing, by what tells its pipelines apart
-enum class Draw { Composite, CompositeDiff, Prep, EffectMask, OutputColor, Dim, ShapeMask, PictureMatte, Fade, Restore, TestCard, SoftEdge };
+enum class Draw { Composite, CompositeDiff, Prep, EffectMask, OutputColor, Dim, ShapeMask, PictureMatte, Fade, Restore, TestCard, SoftEdge, FixtureSample };
 
 // The blending of a layer composited (Render.cpp's compositeLayers), premultiplied
 QRhiGraphicsPipeline::TargetBlend blendOf(BlendMode mode)
@@ -80,7 +80,6 @@ struct RhiRenderer::Impl {
     size_t nextUbuf = 0;
     std::map<int, std::unique_ptr<QRhiGraphicsPipeline>> pipelines; // by draw, blending and target format
     QRhiResourceUpdateBatch *pending = nullptr;                       // uploads for the next pass
-    std::set<QString> warned;
     QElapsedTimer cardClock = [] { QElapsedTimer t; t.start(); return t; }(); // the test cards' motion
 
     struct Effect {
@@ -118,6 +117,7 @@ struct RhiRenderer::Impl {
         std::unique_ptr<IsfInstance> transition; // a source transition's shader (none: a crossfade)
         QString transitionPath;
         RhiTarget transitionTarget;
+        RhiTarget syphonOutput, spoutOutput;
         std::unique_ptr<RhiScene> scene; // a 3D scene's renderer
         std::map<int, RhiTarget> stageTargets;
         std::vector<Effect> effects;
@@ -150,25 +150,33 @@ struct RhiRenderer::Impl {
         PreviewRequest request;
         QSize size;
         QRhiReadbackResult result;
+        bool sceneView = false;
     };
     std::vector<std::unique_ptr<PreviewRead>> openReads;
     bool frameOpen = false;
-    std::map<int, std::unique_ptr<RhiScene>> scenes; // by preview slot
+    struct ScenePreview {
+        std::unique_ptr<RhiScene> renderer;
+        PreviewPicture picture;
+        Scene3D::ViewLook look = Scene3D::ViewLook::Simple;
+        quint64 next = 0;
+    };
+    std::map<int, ScenePreview> scenes; // by preview slot
     std::vector<PreviewPicture> previewPictures;
     std::map<int, RhiTarget> previewTargets; // by slot
     std::unique_ptr<QRhiBuffer> presentFlip; // the framebuffer's first row is the top of the window: the textures' flip, reversed
     bool capturePresented = false;
     std::map<const Layer *, RLayer> outgoing; // the sources a transition is leaving, by the layer that held them
     RhiTarget compositionOut;
+    RhiTarget fixtureResult;
+    std::unique_ptr<QRhiTexture> fixtureCoordinates;
+    quint64 fixtureRevision = 0;
+    QRhiReadbackResult fixtureReadback;
+    size_t fixtureCount = 0;
+    std::vector<std::array<float, 3>> fixtureColors;
     std::map<std::tuple<int, int, int>, RhiTarget> dstCopies; // what a Difference layer reads: the target so far, by size and format
     std::vector<int> marks;
 
     explicit Impl(Engine &engine) : e(engine) {}
-
-    void warnOnce(const QString &what)
-    {
-        if (warned.insert(what).second) qWarning("QRhi renderer: %s not ported yet", qPrintable(what));
-    }
 
     QRhiBuffer *ubuf(const void *data, int bytes)
     {
@@ -229,6 +237,10 @@ struct RhiRenderer::Impl {
         ps.reset(rhi->newGraphicsPipeline());
         auto shader = [](const char *name) { return RhiResources::shader(QString::fromLatin1(name)); };
         switch (draw) {
+        case Draw::FixtureSample:
+            ps->setShaderStages({{QRhiShaderStage::Vertex, shader("fullscreen.vert")},
+                                 {QRhiShaderStage::Fragment, shader("fixturesample.frag")}});
+            break;
         case Draw::Composite:
         case Draw::CompositeDiff: {
             ps->setShaderStages({{QRhiShaderStage::Vertex, shader("composite.vert")},
@@ -440,9 +452,7 @@ struct RhiRenderer::Impl {
         case SourceType::Video:
             if (l.video) {
                 if (!r.video) r.video = std::make_unique<RhiVideoTexture>(rhi.get());
-                if (!l.frameUploaded && l.frame.layout) {
-                    // Its uploads go first in the frame (a pass of their own)
-                    r.video->upload(cb, l.frame);
+                if (!l.frameUploaded && l.frame.layout && r.video->upload(cb, l.frame)) {
                     ++r.videoSerial;
                     l.frameUploaded = true;
                 }
@@ -1375,17 +1385,89 @@ struct RhiRenderer::Impl {
         return !o.ps ? false : true;
     }
 
+    void recordShares()
+    {
+        for (const auto &layer : e.m_layers) {
+            if (!layer->isViewport) continue;
+            const auto found = layers.find(layer->id);
+            if (found == layers.end()) continue;
+            RLayer &r = found->second;
+            for (auto kind : {PublishKind::Syphon, PublishKind::Spout}) {
+                const bool topFirst = kind == PublishKind::Spout;
+                RhiTarget &target = topFirst ? r.spoutOutput : r.syphonOutput;
+                if (!e.m_publishing.wantsShare(layer->id, kind)) {
+                    target.release();
+                    continue;
+                }
+                if (!r.out.ready()) continue;
+                target.ensure(rhi.get(), r.out.size(), QRhiTexture::BGRA8);
+                if (target.ready() && res().blit(cb, r.out.texture(), target, take(), topFirst))
+                    e.m_publishing.recordShare(layer->id, kind, cb, target.texture());
+            }
+        }
+    }
+
+    void sampleFixtures()
+    {
+        const auto &points = e.m_fixturePoints;
+        if (points.empty() || !compositionOut.ready()) return;
+        const int limit = rhi->resourceLimit(QRhi::TextureSizeMax);
+        const int width = int(std::min<size_t>(points.size(), size_t(limit)));
+        const size_t height = (points.size() + width - 1) / width;
+        if (height > size_t(limit)) return;
+        const QSize size(width, int(height));
+        fixtureResult.ensure(rhi.get(), size, QRhiTexture::RGBA32F);
+        if (!fixtureResult.ready()) return;
+        if (!fixtureCoordinates || fixtureCoordinates->pixelSize() != size) {
+            fixtureCoordinates.reset(rhi->newTexture(QRhiTexture::RGBA32F, size));
+            if (!fixtureCoordinates->create()) {
+                fixtureCoordinates.reset();
+                return;
+            }
+            fixtureRevision = 0;
+        }
+        const auto fs = QRhiShaderResourceBinding::FragmentStage;
+        auto *srb = res().bindings({{15, QRhiShaderResourceBinding::VertexStage, flip.get()},
+                                   {1, fs, nullptr, compositionOut.texture(), res().nearest()},
+                                   {2, fs, nullptr, fixtureCoordinates.get(), res().nearest()}});
+        auto *ps = srb ? pipeline(Draw::FixtureSample, BlendMode::Normal, fixtureResult, srb) : nullptr;
+        if (!ps) return;
+        if (fixtureRevision != e.m_fixturePointsRevision) {
+            std::vector<std::array<float, 4>> coords(size_t(size.width()) * size.height());
+            for (size_t i = 0; i < points.size(); ++i)
+                coords[i] = {float(std::clamp(points[i].x(), 0.0, 1.0)), float(1 - std::clamp(points[i].y(), 0.0, 1.0)), 0, 0};
+            QRhiTextureSubresourceUploadDescription upload(coords.data(), quint32(coords.size() * sizeof(coords.front())));
+            upload.setSourceSize(size);
+            batch()->uploadTexture(fixtureCoordinates.get(), QRhiTextureUploadDescription({0, 0, upload}));
+            fixtureRevision = e.m_fixturePointsRevision;
+        }
+        cb->beginPass(fixtureResult.cleared(), Qt::transparent, {1.0f, 0}, take());
+        cb->setGraphicsPipeline(ps);
+        cb->setViewport({0, 0, float(width), float(height)});
+        cb->setShaderResources(srb);
+        cb->draw(3);
+        cb->endPass();
+        fixtureReadback = {};
+        auto *read = rhi->nextResourceUpdateBatch();
+        read->readBackTexture({fixtureResult.texture()}, &fixtureReadback);
+        cb->resourceUpdate(read);
+        fixtureCount = points.size();
+    }
+
     // Every layer in dependency order (Render.cpp's renderPass)
     // `only`: just these layers (by id) are drawn, the others hold the picture they have (the pause)
     void renderPass(const IsfRenderContext &rc, double level, const std::set<quint64> *only = nullptr)
     {
         auto &all = e.m_layers;
         const size_t n = all.size();
-        enum { Todo = 0, Doing = 1, Done = 2 };
-        marks.assign(n, Todo);
+        enum { Unvisited = 0, Doing = 1, Done = 2 };
+        marks.assign(n, Unvisited);
         std::function<void(size_t)> render = [&](size_t i) {
-            if (marks[i] != Todo) return;
-            if (only && !only->count(all[i]->id)) { // held: its picture stays as it is
+            if (marks[i] != Unvisited) return;
+            if (only && !only->count(all[i]->id)) { // held: keep the current picture and the transition it belongs to
+                if (auto held = layers.find(all[i]->id); held != layers.end()) held->second.used = true;
+                if (auto transition = e.m_transitions.find(all[i]->id); transition != e.m_transitions.end())
+                    if (auto held = outgoing.find(transition->second->from.get()); held != outgoing.end()) held->second.used = true;
                 marks[i] = Done;
                 return;
             }
@@ -1441,9 +1523,14 @@ RhiRenderer::~RhiRenderer()
     d->outputs.clear(); // swapchains before the QRhi
     d->pipelines.clear();
     RhiResources::of(d->rhi.get()).resetPipelines();
+    d->scenes.clear();
+    d->previewTargets.clear();
+    d->dstCopies.clear();
     d->layers.clear();
     d->outgoing.clear();
     d->compositionOut.release();
+    d->fixtureResult.release();
+    d->fixtureCoordinates.reset();
     d->ubufs.clear();
     d->flip.reset();
     d->gridIndices.reset();
@@ -1543,7 +1630,11 @@ void RhiRenderer::imageArrived(quint64 layer, const QImage &image, const QImage 
 
 void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
 {
-    if (!d->rhi || d->rhi->beginOffscreenFrame(&d->cb) != QRhi::FrameOpSuccess) return;
+    if (!d->rhi || d->rhi->beginOffscreenFrame(&d->cb) != QRhi::FrameOpSuccess) {
+        d->previewPictures.clear();
+        d->fixtureColors.clear();
+        return;
+    }
     d->nextUbuf = 0;
     if (d->dstCopies.size() > 8) d->dstCopies.clear();
     d->res().frameStarted();
@@ -1581,6 +1672,8 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
         if (!l->parent && !l->isViewport) top.push_back(l.get());
     d->compositionOut.ensure(d->rhi.get(), d->e.m_compSize);
     d->composite(d->compositionOut, top, QRectF(0, 0, 1, 1), QColor(0, 0, 0, 255), 0, 0, level);
+    d->sampleFixtures();
+    d->recordShares();
     // The previews the interface asked for: reduced, read back (the offscreen frame is done once it ends)
     using Read = Impl::PreviewRead;
     auto &reads = d->openReads;
@@ -1609,14 +1702,40 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
         d->cb->resourceUpdate(u);
         reads.push_back(std::move(read));
     }
-    // The 3D views: each drawn into a picture of its own, read back whole
+    // Cache static editor pictures and cap the frame rate of moving views independently of the outputs.
+    for (auto it = d->scenes.begin(); it != d->scenes.end();) {
+        if (std::none_of(d->sceneViews.begin(), d->sceneViews.end(), [&](const auto &view) { return it->first == view.slot; }))
+            it = d->scenes.erase(it);
+        else
+            ++it;
+    }
+    d->previewPictures.clear();
     for (SceneViewRequest &q : d->sceneViews) {
+        auto &scene = d->scenes[q.slot];
+        if (!scene.renderer) scene.renderer = std::make_unique<RhiScene>(d->rhi.get());
+        const bool sameView = !scene.picture.sceneImage.isNull() && scene.picture.id == q.id &&
+                              scene.picture.size == q.size && scene.look == q.look;
+        const quint64 now = d->e.m_frameStampNs;
+        if (sameView && d->e.m_threaded && now < scene.next) {
+            d->previewPictures.push_back(scene.picture);
+            continue;
+        }
+        constexpr quint64 period = 16'666'667;
+        scene.next = sameView && scene.next && now >= scene.next && now - scene.next < period
+                         ? scene.next + period
+                         : now + period;
         d->resolveScenePictures(q.items);
-        std::unique_ptr<RhiScene> &scene = d->scenes[q.slot];
-        if (!scene) scene = std::make_unique<RhiScene>(d->rhi.get());
-        QRhiTexture *tex = scene->drawView(d->cb, d->take(), q.view, q.items, q.size.width(), q.size.height(), q.look);
+        bool changed;
+        QRhiTexture *tex = scene.renderer->drawView(d->cb, d->take(), q.view, q.items, q.size.width(), q.size.height(), q.look, &changed);
         if (!tex) continue;
+        if (!changed && sameView) {
+            d->previewPictures.push_back(scene.picture);
+            continue;
+        }
+        scene.look = q.look;
+        scene.picture = {};
         auto read = std::make_unique<Read>();
+        read->sceneView = true;
         read->request.slot = q.slot;
         read->request.id = q.id;
         read->size = tex->pixelSize();
@@ -1635,12 +1754,31 @@ void RhiRenderer::finishRender()
 {
     if (!d->frameOpen) return;
     d->frameOpen = false;
-    d->rhi->endOffscreenFrame(); // waits for the GPU: the engine's lock is not held meanwhile
+    const bool success = d->rhi->endOffscreenFrame() == QRhi::FrameOpSuccess; // waits for the GPU outside the engine lock
+    d->e.m_publishing.finishShares(success, d->e.m_frameCount.load(std::memory_order_relaxed));
+    d->fixtureColors.clear();
+    constexpr size_t pixelBytes = 4 * sizeof(float);
+    if (d->fixtureCount && d->fixtureReadback.format == QRhiTexture::RGBA32F &&
+        size_t(d->fixtureReadback.data.size()) >= d->fixtureCount * pixelBytes) {
+        d->fixtureColors.resize(d->fixtureCount);
+        for (size_t i = 0; i < d->fixtureCount; ++i)
+            std::memcpy(d->fixtureColors[i].data(), d->fixtureReadback.data.constData() + i * pixelBytes, 3 * sizeof(float));
+    }
+    d->fixtureCount = 0;
+    d->fixtureReadback = {};
     auto &reads = d->openReads;
-    d->previewPictures.clear();
-    for (const auto &read : reads)
-        if (read->result.data.size() >= qsizetype(read->size.width()) * read->size.height() * 4)
-            d->previewPictures.push_back({read->request.slot, read->request.id, read->size, read->result.data});
+    for (const auto &read : reads) {
+        if (read->result.data.size() < qsizetype(read->size.width()) * read->size.height() * 4) continue;
+        PreviewPicture picture{read->request.slot, read->request.id, read->size, {}, {}};
+        if (read->sceneView) {
+            picture.sceneImage = QImage(reinterpret_cast<const uchar *>(read->result.data.constData()),
+                                         read->size.width(), read->size.height(), QImage::Format_RGBA8888).copy();
+            d->scenes.at(picture.slot).picture = picture;
+        } else {
+            picture.pixels = read->result.data;
+        }
+        d->previewPictures.push_back(std::move(picture));
+    }
     reads.clear();
     d->previewRequests.clear();
     // Keep retired pictures around while frames already submitted to the GPU can still reference them.
@@ -1648,7 +1786,7 @@ void RhiRenderer::finishRender()
     std::vector<Impl::RLayer> retired;
     for (auto it = d->layers.begin(); it != d->layers.end();) {
         Impl::RLayer &r = it->second;
-        if (r.used || r.image || r.hdr) {
+        if (r.used) {
             r.unusedFrames = 0;
             ++it;
         } else if (++r.unusedFrames > framesInFlightSafety) {
@@ -1760,6 +1898,8 @@ void RhiRenderer::releaseOutputs(QWindow *window)
 void RhiRenderer::setPreviewRequests(std::vector<PreviewRequest> requests) { d->previewRequests = std::move(requests); }
 
 std::vector<RhiRenderer::PreviewPicture> RhiRenderer::takePreviews() { return std::exchange(d->previewPictures, {}); }
+
+std::vector<std::array<float, 3>> RhiRenderer::takeFixtureColors() { return std::exchange(d->fixtureColors, {}); }
 
 void RhiRenderer::setCapturePresented(bool on) { d->capturePresented = on; }
 

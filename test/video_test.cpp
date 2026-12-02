@@ -522,6 +522,19 @@ int runVideoTests(Engine &e, const QString &root, const QString &tmp)
                     cb->resourceUpdate(ub);
                     rhi->endOffscreenFrame();
                     VCHECK(vt.texture() != nullptr && vt.uploads() == 1);
+                    if (path == 1) {
+                        auto *held = vt.texture();
+                        auto layout = std::make_shared<VideoLayout>(*L);
+                        layout->width += 4;
+                        VideoFrame missingPlanes;
+                        missingPlanes.layout = layout;
+                        VCHECK(rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess);
+                        VCHECK(!vt.upload(cb, missingPlanes));
+                        VCHECK(vt.texture() == held && vt.uploads() == 1);
+                        VCHECK(vt.upload(cb, vf));
+                        VCHECK(vt.texture() != nullptr && vt.uploads() == 2);
+                        rhi->endOffscreenFrame();
+                    }
                     QImage gpu(w, h, QImage::Format_RGBA8888);
                     if (result.pixelSize == QSize(w, h)) std::memcpy(gpu.bits(), result.data.constData(), size_t(w) * h * 4);
                     const Diff df = compare(flippedVertically(gpu), ref, alpha);

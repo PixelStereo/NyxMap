@@ -333,17 +333,16 @@ void Engine::releaseAll()
     // QRhi and every resource it owns are thread-affine. The renderer is created and used by the
     // render thread in threaded mode, so destroy it here, before that thread exits (not later in
     // Engine's member destruction on the UI/owner thread).
+    m_publishing.release(); // native publishers share QRhi's device
     m_rhi.reset();
     // Output windows (the windows themselves belong to the interface)
     m_outWindows.clear();
     // Source transitions in progress, and those over (render thread: released here at once, their decoders closed)
     for (auto &[id, t] : m_transitions) retireTransition(std::move(t));
     m_transitions.clear();
-    // Publishers: their send threads
-    m_publishing.release();
     // Pixel mapping: the sACN streams terminated
     m_dmx.stop();
-    m_sampler.release();
+    m_mappingColors.clear();
     m_fixturesFollowed = 0;
     {
         Lock lk(&m_mutex);
