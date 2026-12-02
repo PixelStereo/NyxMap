@@ -469,14 +469,16 @@ class SetPresets : public QUndoCommand
 public:
     SetPresets(Engine *e, std::vector<Engine::Preset> before, std::vector<Engine::Preset> after, const QString &text,
                const QString &mergeKey = QString());
-    void undo() override { m_e->setPresets(m_before); }
-    void redo() override { m_e->setPresets(m_after); }
+    void undo() override; // the presets as they were, each where it was in the library's tree
+    void redo() override;
     int id() const override { return m_mergeKey.isEmpty() ? -1 : 9501; }
     bool mergeWith(const QUndoCommand *other) override;
 
 private:
     Engine *m_e;
     std::vector<Engine::Preset> m_before, m_after;
+    std::vector<Engine::SnapshotNode> m_treeBefore, m_treeAfter;
+    bool m_haveAfter = false;
     QString m_mergeKey;
     qint64 m_time;
 };

@@ -619,9 +619,26 @@ static bool samePresets(const std::vector<Engine::Preset> &a, const std::vector<
 
 SetPresets::SetPresets(Engine *e, std::vector<Engine::Preset> before, std::vector<Engine::Preset> after, const QString &text,
                        const QString &mergeKey)
-    : m_e(e), m_before(std::move(before)), m_after(std::move(after)), m_mergeKey(mergeKey), m_time(nowMs())
+    : m_e(e), m_before(std::move(before)), m_after(std::move(after)), m_treeBefore(e->libraryTree()), m_mergeKey(mergeKey),
+      m_time(nowMs())
 {
     setText(text);
+}
+
+void SetPresets::undo()
+{
+    m_e->setPresets(m_before);
+    m_e->setLibraryTree(m_treeBefore); // a preset taken out comes back where it was
+}
+
+void SetPresets::redo()
+{
+    m_e->setPresets(m_after);
+    if (m_haveAfter) m_e->setLibraryTree(m_treeAfter);
+    else {
+        m_treeAfter = m_e->libraryTree();
+        m_haveAfter = true;
+    }
 }
 
 bool SetPresets::mergeWith(const QUndoCommand *other)
@@ -629,6 +646,7 @@ bool SetPresets::mergeWith(const QUndoCommand *other)
     auto *o = static_cast<const SetPresets *>(other);
     if (o->m_mergeKey != m_mergeKey || o->m_time - m_time > kMergeWindowMs) return false;
     m_after = o->m_after;
+    m_treeAfter = o->m_treeAfter;
     m_time = o->m_time;
     return true;
 }
@@ -674,7 +692,7 @@ namespace {
 struct SnapshotLibraryState {
     std::vector<Engine::Snapshot> snapshots;
     std::vector<Engine::SnapshotNode> tree;
-    explicit SnapshotLibraryState(Engine *engine) : tree(engine->snapshotTree())
+    explicit SnapshotLibraryState(Engine *engine) : tree(engine->libraryTree())
     {
         for (int i = 0; i < engine->snapshotCount(); ++i)
             snapshots.push_back(engine->snapshot(i));

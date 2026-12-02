@@ -809,12 +809,12 @@ int Engine::addSnapshot(const Snapshot &m, int at)
                     nodes.insert(nodes.begin() + long(k) + 1, node);
                     return true;
                 }
-                if (!nodes[k].snapshot && place(nodes[k].children)) return true;
+                if (!nodes[k].snapshot && !nodes[k].preset && place(nodes[k].children)) return true;
             }
             return false;
         };
-        if (!before || !place(m_snapshotTree)) m_snapshotTree.insert(m_snapshotTree.begin(), node);
-        normalizeSnapshotTree();
+        if (!before || !place(m_libraryTree)) m_libraryTree.insert(m_libraryTree.begin(), node);
+        normalizeLibraryTree();
         at = indexOfSnapshot(copy.id);
     }
     emit snapshotsChanged();
@@ -827,7 +827,7 @@ void Engine::removeSnapshot(int i)
         Lock lk(&m_mutex);
         if (i < 0 || i >= int(m_snapshots.size())) return;
         m_snapshots.erase(m_snapshots.begin() + i);
-        normalizeSnapshotTree();
+        normalizeLibraryTree();
     }
     emit snapshotsChanged();
 }
@@ -2368,8 +2368,9 @@ void Engine::setSnapshots(const std::vector<Snapshot> &all, const std::vector<Sn
         for (const auto &snapshot : all) m_snapshots.push_back(linkMedia(snapshot));
         for (const auto &snapshot : all)
             m_nextSnapshotId = std::max(m_nextSnapshotId, snapshot.id + 1);
-        m_snapshotTree = tree;
+        m_libraryTree = tree;
+        normalizeLibraryTree();
     }
-    setSnapshotTree(tree);
     emit snapshotsChanged();
+    emit presetsChanged();
 }

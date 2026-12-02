@@ -130,10 +130,9 @@ void Engine::clearProject()
         m_binStreamsUdp.clear();
         m_snapshots.clear();
         m_nextSnapshotId = 1;
-        m_snapshotTree.clear();
+        m_libraryTree.clear();
         m_nextSnapshotGroupId = 1;
         m_presets.clear();
-        m_presetTree.clear();
         m_timelineTree.clear();
         m_nextPresetId = 1;
         m_render = RenderSettings(); // the machine's defaults
@@ -759,7 +758,7 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         QJsonArray mems;
         for (const Snapshot &m : m_snapshots) mems.append(snapshotToJson(m, dir));
         root["snapshots"] = mems;
-        root["snapshot_tree"] = snapshotTreeToJson(m_snapshotTree);
+        root["library_tree"] = snapshotTreeToJson(m_libraryTree); // snapshots, presets and their groups
         QJsonArray presets;
         for (const Preset &p : m_presets) presets.append(presetToJson(p));
         root["presets"] = presets;
@@ -798,7 +797,6 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
             media.append(o);
         }
         root["media"] = media;
-        root["preset_tree"] = snapshotTreeToJson(m_presetTree);
         root["timeline_tree"] = snapshotTreeToJson(m_timelineTree);
         root["timelines"] = animationsToJson();
         // The timecode outputs, MIDI ports and LTC channels are the devices' (saved with them); the viewport routes are here
@@ -1110,8 +1108,20 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
         for (const Snapshot &m : m_snapshots) m_nextSnapshotId = std::max(m_nextSnapshotId, m.id + 1);
         for (Snapshot &m : m_snapshots)
             if (!m.id) m.id = m_nextSnapshotId++;
-        m_snapshotTree = snapshotTreeFromJson(root.value("snapshot_tree").toArray());
-        m_presetTree = snapshotTreeFromJson(root.value("preset_tree").toArray());
+        m_libraryTree = snapshotTreeFromJson(root.value("library_tree").toArray());
+        if (!root.contains("library_tree")) { // a project of the two lists: the snapshots' tree, then the presets'
+            m_libraryTree = snapshotTreeFromJson(root.value("snapshot_tree").toArray());
+            std::function<void(std::vector<SnapshotNode> &)> toPresets = [&](std::vector<SnapshotNode> &nodes) {
+                for (SnapshotNode &n : nodes)
+                    if (n.snapshot) {
+                        n.preset = n.snapshot;
+                        n.snapshot = 0;
+                    } else toPresets(n.children);
+            };
+            auto presetNodes = snapshotTreeFromJson(root.value("preset_tree").toArray());
+            toPresets(presetNodes);
+            m_libraryTree.insert(m_libraryTree.end(), presetNodes.begin(), presetNodes.end());
+        }
         m_timelineTree = snapshotTreeFromJson(root.value("timeline_tree").toArray());
         {
             std::function<void(const std::vector<SnapshotNode> &)> bump = [&](const std::vector<SnapshotNode> &nodes) {
@@ -1121,10 +1131,9 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
                         bump(n.children);
                     }
             };
-            bump(m_presetTree);
+            bump(m_libraryTree);
             bump(m_timelineTree);
         }
-        normalizeSnapshotTree();
         for (const QJsonValue &v : root.value("presets").toArray()) {
             Preset p = presetFromJson(v.toObject());
             bool taken = !p.id;
@@ -1135,6 +1144,7 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
         for (const Preset &p : m_presets) m_nextPresetId = std::max(m_nextPresetId, p.id + 1);
         for (Preset &p : m_presets)
             if (!p.id) p.id = m_nextPresetId++;
+        normalizeLibraryTree(); // the snapshots and the presets are in: each once, in the tree's order
         animationsFromJson(root.value("timelines").toArray());
         m_sequencer->fromJson(root.value("sequences").toArray(), root.value("current_sequence").toInt(0));
         m_sequencer->profilesFromJson(root.value("timing_profiles").toArray());
