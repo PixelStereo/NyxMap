@@ -1272,6 +1272,40 @@ void SnapshotPanel::applyChangedOnly()
     for (int k = 0; k < tree->topLevelItemCount(); ++k) walk(tree->topLevelItem(k));
 }
 
+void SnapshotPanel::revealValue(const QString &owner, const QString &path)
+{
+    const bool preset = m_middle->currentIndex() == 1;
+    QTreeWidget *tree = preset ? m_presetValues : m_layers;
+    // The owner's part of the sheet: its layer (or the composition), when the sheet has one
+    QTreeWidgetItem *scope = nullptr;
+    const quint64 layerId = owner.startsWith(QLatin1String("layer:")) ? owner.mid(6).toULongLong() : 0;
+    for (int k = 0; k < tree->topLevelItemCount() && !scope; ++k) {
+        QTreeWidgetItem *top = tree->topLevelItem(k);
+        const QString key = top->data(0, KeyRole).toString();
+        if (layerId && top->data(0, IdRole).toULongLong() == layerId && (preset ? key.isEmpty() : key == QStringLiteral("L%1").arg(layerId))) scope = top;
+        else if (owner == QLatin1String("composition") && (preset ? (key.isEmpty() && !top->data(0, IdRole).toULongLong()) : key == QLatin1String("composition"))) scope = top;
+    }
+    QTreeWidgetItem *found = nullptr;
+    std::function<void(QTreeWidgetItem *)> search = [&](QTreeWidgetItem *parent) {
+        for (int k = 0; k < parent->childCount() && !found; ++k) {
+            QTreeWidgetItem *child = parent->child(k);
+            const bool match = !path.isEmpty() && (preset ? child->data(0, KeyRole).toString() == path : child->toolTip(0) == path);
+            if (match && child->childCount() == 0) found = child;
+            else search(child);
+        }
+    };
+    if (scope) search(scope);
+    else
+        for (int k = 0; k < tree->topLevelItemCount() && !found; ++k) search(tree->topLevelItem(k));
+    QTreeWidgetItem *target = found ? found : scope; // the value, or failing that its owner
+    if (!target) return;
+    for (QTreeWidgetItem *p = target->parent(); p; p = p->parent()) p->setExpanded(true);
+    if (!found) target->setExpanded(true);
+    tree->scrollToItem(target);
+    tree->setCurrentItem(target);
+    emit valueSelected(); // (already the one chosen: nothing changed above, and the values must still come forward)
+}
+
 // The first field of the editor of the value chosen takes the focus
 void SnapshotPanel::focusDetail()
 {

@@ -384,7 +384,17 @@ void StepInspector::build()
     m_usedIn->setStyleSheet(QStringLiteral("QPushButton { color:#9fd6de; border:1px solid #2c5860; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
     nameRow->addWidget(m_chipLabel);
     nameRow->addWidget(m_nameLabel);
+    m_copyHere = new QPushButton(QStringLiteral("Copy for this step"));
+    m_copyHere->setObjectName(QStringLiteral("stepCopyHere"));
+    m_copyHere->setFlat(true);
+    m_copyHere->setCursor(Qt::PointingHandCursor);
+    m_copyHere->setToolTip(QStringLiteral("This content is shared with other steps. Make a copy that this step alone recalls: editing it "
+                                          "leaves the others as they are."));
+    m_copyHere->setStyleSheet(QStringLiteral("QPushButton { color:#ffd9a0; border:1px solid #6b5230; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
+    m_copyHere->hide();
+    connect(m_copyHere, &QPushButton::clicked, this, [this] { m_sequences->makeLocalCopy(); });
     nameRow->addWidget(m_usedIn);
+    nameRow->addWidget(m_copyHere);
     nameRow->addStretch();
     hv->addLayout(nameRow);
     m_tabs = new QTabBar;
@@ -564,6 +574,14 @@ void StepInspector::build()
     m_lanes->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     m_lanes->setMouseTracking(true);
     m_lanes->setContextMenuPolicy(Qt::CustomContextMenu);
+    // In the library the numbers are read only: a double-click goes to the values the line stands for
+    connect(m_lanes, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) {
+        if (m_mode != Mode::Content || !item) return;
+        for (int depth = 0; depth < 2 && item->data(0, RKind).toInt() < 2 && item->childCount() > 0; ++depth) item = item->child(0);
+        const QString owner = item->data(0, ROwner).toString();
+        const QString path = item->toolTip(0).split(QStringLiteral(", ")).value(0);
+        if (!owner.isEmpty()) emit valuesRequested(owner, path);
+    });
     for (int c : {ColValue, ColDelay, ColTime, ColCurve}) m_lanes->header()->setSectionResizeMode(c, QHeaderView::Fixed);
     m_lanes->setColumnWidth(ColValue, 172);
     m_lanes->setColumnWidth(ColDelay, 58);
@@ -974,6 +992,7 @@ void StepInspector::fillHeader()
         m_chipLabel->hide();
         m_nameLabel->setText(QString());
         m_usedIn->hide();
+        m_copyHere->hide();
         m_tabs->setEnabled(false);
         return;
     }
@@ -984,6 +1003,7 @@ void StepInspector::fillHeader()
         m_chipLabel->show();
         m_nameLabel->setText(m_name);
         m_usedIn->hide();
+        m_copyHere->hide();
         m_tabs->setEnabled(false);
         return;
     }
@@ -1000,6 +1020,7 @@ void StepInspector::fillHeader()
     m_nameLabel->setText(m_name);
     const size_t uses = m_multi ? 0 : usagesOf(m_preset, m_id).size();
     m_usedIn->setVisible(step && !m_multi && uses > 1);
+    m_copyHere->setVisible(step && !m_multi && uses > 1); // shared with others: a copy of its own is offered
     m_usedIn->setText(QStringLiteral("Used in %1 steps").arg(uses));
 }
 

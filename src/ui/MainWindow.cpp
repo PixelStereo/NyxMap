@@ -630,6 +630,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     // The value chosen in the library is edited in the inspector, in its Value tab: the content, its timing and its value, one place
     inspector->setValuePanels(m_snapshots->valuesPanel(), m_snapshots->detailPanel());
     connect(m_snapshots, &SnapshotPanel::valueSelected, inspector, &StepInspector::showValue);
+    connect(inspector, &StepInspector::valuesRequested, m_snapshots, &SnapshotPanel::revealValue); // a line of the timing: its values
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);

@@ -273,6 +273,33 @@ int main(int argc, char **argv)
     check(usage && usage->count() == 2 && !usage->isHidden(), "the library item lists the two steps that use it");
     check(lanes->topLevelItemCount() >= 1, "and its stored timing");
 
+    // A step that shares its snapshot with another: a copy of its own
+    {
+        inspector.showStep();
+        steps->setCurrentCell(0, 1);
+        QCoreApplication::processEvents();
+        auto *copy = button("stepCopyHere");
+        check(copy && copy->isVisibleTo(&inspector), "a step that shares its snapshot offers a copy for itself");
+        const int before = engine.snapshotCount();
+        const quint64 shared = current(0).snapshot;
+        if (copy) copy->click();
+        QCoreApplication::processEvents();
+        check(engine.snapshotCount() == before + 1, "the copy is in the library");
+        check(current(0).snapshot != shared && current(0).snapshot != 0 && current(1).snapshot == shared,
+              "this step recalls the copy, the other keeps the original");
+        const int at = engine.indexOfSnapshot(current(0).snapshot);
+        check(at >= 0 && engine.snapshot(at).name != engine.snapshot(engine.indexOfSnapshot(shared)).name, "the copy has a name of its own");
+        check(!button("stepCopyHere")->isVisibleTo(&inspector), "no longer shared: no copy to offer");
+        undo.undo();
+        QCoreApplication::processEvents();
+        check(engine.snapshotCount() == before && current(0).snapshot == shared, "one undo step brings the original back");
+        undo.redo();
+        QCoreApplication::processEvents();
+        check(engine.snapshotCount() == before + 1 && current(0).snapshot != shared, "and redo the copy");
+        undo.undo(); // as it was for what follows
+        QCoreApplication::processEvents();
+    }
+
     if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) {
         inspector.showStep();
         steps->setCurrentCell(0, 1);

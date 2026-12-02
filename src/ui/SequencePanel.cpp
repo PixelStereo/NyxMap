@@ -2256,6 +2256,45 @@ Sequencer::Step *SequenceWindow::targetAt(Sequencer::Sequence &s, int row) const
     return &st->actions.back();
 }
 
+bool SequenceWindow::makeLocalCopy()
+{
+    const CurrentStep step = currentStep();
+    if (!m_undo || !step.valid || !(step.snapshot || step.preset)) return false;
+    if (step.preset) {
+        const int index = m_engine->indexOfPreset(step.preset);
+        if (index < 0) return false;
+        Engine::Preset copy = m_engine->preset(index);
+        QStringList taken;
+        quint64 id = 0;
+        for (const Engine::Preset &p : m_engine->presets()) {
+            taken << p.name;
+            id = std::max(id, p.id);
+        }
+        copy.id = ++id;
+        copy.name = numberedName(copy.name, taken);
+        m_undo->beginMacro(QStringLiteral("Copy for this Step"));
+        cmd::editPresets(m_undo, m_engine, QStringLiteral("Copy Preset"), [&](std::vector<Engine::Preset> &all) { all.push_back(copy); });
+        setStepLibraryTarget(step.row, copy.id, 0);
+        m_undo->endMacro();
+        return true;
+    }
+    const int index = m_engine->indexOfSnapshot(step.snapshot);
+    if (index < 0) return false;
+    Engine::Snapshot copy = m_engine->snapshot(index);
+    QStringList taken;
+    for (int i = 0; i < m_engine->snapshotCount(); ++i) taken << m_engine->snapshot(i).name;
+    copy.id = 0;
+    copy.name = numberedName(copy.name, taken);
+    quint64 copyId = 0;
+    m_undo->beginMacro(QStringLiteral("Copy for this Step"));
+    cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Copy Snapshot"), [&] {
+        copyId = m_engine->snapshot(m_engine->addSnapshot(copy, index + 1)).id; // right after the original
+    });
+    setStepSnapshot(step.row, copyId);
+    m_undo->endMacro();
+    return true;
+}
+
 void SequenceWindow::setStepSnapshot(int row, quint64 snapshot)
 {
     const int cur = m_engine->sequencer().current();

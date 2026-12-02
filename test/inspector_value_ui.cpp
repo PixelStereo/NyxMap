@@ -39,6 +39,7 @@ int main(int argc, char **argv)
     inspector.setValuePanels(panel.valuesPanel(), panel.detailPanel());
     QObject::connect(&panel, &SnapshotPanel::valueSelected, &inspector, &StepInspector::showValue);
     QObject::connect(&panel, &SnapshotPanel::contentSelected, &inspector, &StepInspector::showContent);
+    QObject::connect(&inspector, &StepInspector::valuesRequested, &panel, &SnapshotPanel::revealValue);
     inspector.resize(520, 700);
     inspector.show();
     panel.resize(900, 600);
@@ -84,6 +85,27 @@ int main(int argc, char **argv)
     app.processEvents();
     check(tabs->currentIndex() == 1, "another row of the library: its values");
 
+    // A line of the timing, double-clicked: the values it stands for, in the sheet
+    {
+        tabs->setCurrentIndex(0);
+        app.processEvents();
+        auto *lanes = inspector.findChild<QTreeWidget *>("stepInspectorLanes");
+        check(lanes != nullptr, "the timing lanes");
+        QTreeWidgetItem *line = nullptr;
+        if (lanes)
+            for (QTreeWidgetItemIterator it(lanes); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole + 1).toInt() == 2 && (*it)->data(0, Qt::UserRole + 3).toString().startsWith("layer:") &&
+                    (*it)->toolTip(0).split(", ").value(0) == "opacity")
+                    line = *it;
+        check(line != nullptr, "a line of the timing of a layer holds the opacity");
+        if (line) {
+            emit lanes->itemDoubleClicked(line, 0);
+            app.processEvents();
+            check(tabs->currentIndex() == 1, "a double-click on a line of the timing opens the values");
+            QTreeWidgetItem *now = values->currentItem();
+            check(now && now->toolTip(0) == "opacity", "with that value chosen in the sheet");
+        }
+    }
     if (!failures) std::printf("inspector_value_ui: ok\n");
     return failures ? 1 : 0;
 }

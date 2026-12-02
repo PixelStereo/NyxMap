@@ -58,6 +58,8 @@ public:
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
     void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
+    // The value of a line of its timing (its owner, "layer:12", and an address) chosen in the sheet: opened, selected, in view
+    void revealValue(const QString &owner, const QString &path);
     // The values that differ between the one selected and another snapshot or preset, in a window of their own (none: nothing selected)
     class QDialog *showComparison(bool otherPreset, quint64 otherId);
     int activeSnapshot() const { return m_active; } // last recalled (-1: none)
