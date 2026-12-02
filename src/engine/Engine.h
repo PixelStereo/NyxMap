@@ -545,18 +545,10 @@ public:
     // it goes at the end, one it does not have is dropped; the snapshots' and the presets' order follow
     std::vector<SnapshotNode> libraryTree() const;
     void setLibraryTree(const std::vector<SnapshotNode> &tree);
-    // The tree of one kind, the groups kept (the other kind's members left out): what a list of that kind shows. Set, it
-    // leaves the other kind where it is (in the same group, if it still exists; else at the root)
-    std::vector<SnapshotNode> snapshotTree() const;
     void setSnapshots(const std::vector<Snapshot> &all, const std::vector<SnapshotNode> &libraryTree);
-    // Rearranged (dragged, grouped): a group without an id gets one; a snapshot missing from it goes at the end, one
-    // it does not have is dropped; the snapshots' order follows
-    void setSnapshotTree(const std::vector<SnapshotNode> &tree);
     quint64 newSnapshotGroupId(); // for a group about to be put in the tree
-    // The presets' tree, as the snapshots' (a node's `snapshot` holds the preset's id; the timelines' tree is the same). A
-    // timeline missing from its tree comes at the end, one it does not have is left out.
-    std::vector<SnapshotNode> presetTree() const;
-    void setPresetTree(const std::vector<SnapshotNode> &tree);
+    // The timelines' tree, a node's `snapshot` holding the timeline's id. A timeline missing from it comes at the end, one it
+    // does not have is left out.
     std::vector<SnapshotNode> timelineTree() const;
     void setTimelineTree(const std::vector<SnapshotNode> &tree);
 

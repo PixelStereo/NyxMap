@@ -18,70 +18,6 @@ namespace {
 using Node = Engine::SnapshotNode;
 bool isGroup(const Node &n) { return !n.snapshot && !n.preset; }
 
-// A kind's view: its members and every group. A preset is a `snapshot` there (the lists' trees hold their member's id so)
-std::vector<Node> viewOf(const std::vector<Node> &nodes, bool presets)
-{
-    std::vector<Node> out;
-    for (const Node &n : nodes) {
-        if (isGroup(n)) {
-            Node g = n;
-            g.children = viewOf(n.children, presets);
-            out.push_back(g);
-        } else if (presets ? n.preset != 0 : n.snapshot != 0) {
-            Node m;
-            m.snapshot = presets ? n.preset : n.snapshot;
-            out.push_back(m);
-        }
-    }
-    return out;
-}
-
-void groupsOf(const std::vector<Node> &nodes, QSet<quint64> &into)
-{
-    for (const Node &n : nodes)
-        if (isGroup(n)) {
-            if (n.group) into.insert(n.group);
-            groupsOf(n.children, into);
-        }
-}
-
-// `current` with the members of one kind arranged as `view` has them (groups as the view has them); the other kind's members
-// stay in their group, after those of the view, and go to the root when their group is gone
-std::vector<Node> arrangedLike(const std::vector<Node> &current, const std::vector<Node> &view, bool presets)
-{
-    QSet<quint64> kept;
-    groupsOf(view, kept);
-    std::map<quint64, std::vector<Node>> others; // by group (0: the root)
-    std::function<void(const std::vector<Node> &, quint64)> collect = [&](const std::vector<Node> &nodes, quint64 in) {
-        for (const Node &n : nodes) {
-            if (isGroup(n)) collect(n.children, n.group);
-            else if (presets ? n.snapshot != 0 : n.preset != 0) {
-                Node m = n;
-                m.children.clear();
-                others[(in && kept.contains(in)) ? in : 0].push_back(m);
-            }
-        }
-    };
-    collect(current, 0);
-    std::function<std::vector<Node>(const std::vector<Node> &, quint64)> build = [&](const std::vector<Node> &nodes, quint64 in) {
-        std::vector<Node> out;
-        for (const Node &n : nodes) {
-            if (isGroup(n)) {
-                Node g = n;
-                g.children = build(n.children, n.group);
-                out.push_back(g);
-            } else {
-                Node m;
-                (presets ? m.preset : m.snapshot) = n.snapshot;
-                out.push_back(m);
-            }
-        }
-        const auto rest = others.find(in);
-        if (rest != others.end()) out.insert(out.end(), rest->second.begin(), rest->second.end());
-        return out;
-    };
-    return build(view, 0);
-}
 } // namespace
 
 std::vector<Engine::SnapshotNode> Engine::libraryTree() const
@@ -101,27 +37,10 @@ void Engine::setLibraryTree(const std::vector<SnapshotNode> &tree)
     emit presetsChanged();
 }
 
-std::vector<Engine::SnapshotNode> Engine::snapshotTree() const
-{
-    Lock lk(&m_mutex);
-    return viewOf(m_libraryTree, false);
-}
-
 quint64 Engine::newSnapshotGroupId()
 {
     Lock lk(&m_mutex);
     return m_nextSnapshotGroupId++;
-}
-
-void Engine::setSnapshotTree(const std::vector<SnapshotNode> &tree)
-{
-    {
-        Lock lk(&m_mutex);
-        m_libraryTree = arrangedLike(m_libraryTree, tree, false);
-        normalizeLibraryTree();
-    }
-    emit snapshotsChanged();
-    emit presetsChanged();
 }
 
 // A tree as its list holds now: what is gone left out, what is new at the end
@@ -152,23 +71,6 @@ static std::vector<Engine::SnapshotNode> arrangedTree(const std::vector<Engine::
             out.push_back(n);
         }
     return out;
-}
-
-std::vector<Engine::SnapshotNode> Engine::presetTree() const
-{
-    Lock lk(&m_mutex);
-    return viewOf(m_libraryTree, true);
-}
-
-void Engine::setPresetTree(const std::vector<SnapshotNode> &tree)
-{
-    {
-        Lock lk(&m_mutex);
-        m_libraryTree = arrangedLike(m_libraryTree, tree, true);
-        normalizeLibraryTree();
-    }
-    emit snapshotsChanged();
-    emit presetsChanged();
 }
 
 std::vector<Engine::SnapshotNode> Engine::timelineTree() const

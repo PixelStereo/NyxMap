@@ -426,24 +426,6 @@ private:
     bool m_hasInteractions = false;
 };
 
-// The snapshots rearranged (dragged, grouped, a group renamed or removed)
-class SetSnapshotTree : public QUndoCommand
-{
-public:
-    SetSnapshotTree(Engine *e, std::vector<Engine::SnapshotNode> before, std::vector<Engine::SnapshotNode> after,
-                    const QString &text)
-        : m_e(e), m_before(std::move(before)), m_after(std::move(after))
-    {
-        setText(text);
-    }
-    void undo() override { m_e->setSnapshotTree(m_before); }
-    void redo() override { m_e->setSnapshotTree(m_after); }
-
-private:
-    Engine *m_e;
-    std::vector<Engine::SnapshotNode> m_before, m_after;
-};
-
 // A library's list rearranged (the presets', the timelines')
 class SetLibraryTree : public QUndoCommand
 {

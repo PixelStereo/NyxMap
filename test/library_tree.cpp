@@ -62,25 +62,18 @@ int main(int argc, char **argv)
           "a group holds a preset and a snapshot, in order");
     const quint64 act = tree[0].group;
 
-    // The views of one kind: the groups kept, the other kind left out
-    const auto snapshots = e.snapshotTree(), presets = e.presetTree();
-    check(snapshots.size() == 3 && snapshots[0].group == act && snapshots[0].children.size() == 1 && snapshots[0].children[0].snapshot == sid[2],
-          "the snapshots' view: the group and its snapshot");
-    check(presets.size() == 3 && presets[0].group == act && presets[0].children.size() == 1 && presets[0].children[0].snapshot == pid[2],
-          "the presets' view: the group and its preset (a node's `snapshot` holds the member there)");
-
-    // Rearranging one kind leaves the other where it is
-    e.setSnapshotTree({snapshots[0], snap(sid[1]), snap(sid[0])});
-    check(e.snapshot(1).id == sid[1] && e.snapshot(2).id == sid[0], "the snapshots rearranged");
-    check(e.preset(0).id == pid[2] && e.preset(1).id == pid[0] && e.preset(2).id == pid[1], "the presets stayed in their order");
-    const auto kept = e.libraryTree();
-    check(!kept.empty() && kept[0].group == act && kept[0].children.size() == 2 && kept[0].children[0].snapshot == sid[2] &&
-              kept[0].children[1].preset == pid[2],
-          "and in their group");
-    // A group dragged out of the snapshots' list takes its presets to the root
-    e.setSnapshotTree({snap(sid[2]), snap(sid[1]), snap(sid[0])});
-    check(e.libraryTree().size() == 6 && e.libraryTree().back().preset != 0, "a group gone: its presets go to the root");
-    e.setLibraryTree(tree);
+    // Rearranging the snapshots in the tree leaves the presets' own order and their group
+    {
+        e.setLibraryTree({tree[0], snap(sid[1]), pre(pid[0]), snap(sid[0]), pre(pid[1])});
+        check(e.snapshot(1).id == sid[1] && e.snapshot(2).id == sid[0], "the snapshots rearranged");
+        check(e.preset(0).id == pid[2] && e.preset(1).id == pid[0] && e.preset(2).id == pid[1], "the presets keep their order");
+        check(e.libraryTree()[0].group == act && e.libraryTree()[0].children.size() == 2 && e.libraryTree()[0].children[0].preset == pid[2],
+              "and the preset its group");
+        // A group taken out of the tree: what it held goes where the caller puts it (here the root)
+        e.setLibraryTree({snap(sid[2]), snap(sid[1]), snap(sid[0]), pre(pid[2]), pre(pid[0]), pre(pid[1])});
+        check(e.libraryTree().size() == 6 && count(e.libraryTree(), true) == 3, "every member stays, once");
+        e.setLibraryTree(tree);
+    }
 
     // Taking a snapshot out leaves the presets where they are
     e.removeSnapshot(e.indexOfSnapshot(sid[1]));
