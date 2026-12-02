@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
@@ -251,6 +252,15 @@ LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_e
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         emit addStepRequested(int(kind()), item->data(kIdRole).toULongLong());
     });
+    // Right-click: a snapshot or a preset takes the show as it is now
+    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QListWidgetItem *item = m_list->itemAt(pos);
+        if (!item) return;
+        QMenu menu;
+        fillMenu(&menu, item->data(kIdRole).toULongLong());
+        if (!menu.isEmpty()) menu.exec(m_list->viewport()->mapToGlobal(pos));
+    });
     connect(m_add, &QPushButton::clicked, this, [this] {
         if (kind() == Snapshots) emit newSnapshotRequested();
         else if (kind() == Profiles) emit newProfileRequested();
@@ -268,6 +278,15 @@ void LibraryRail::setKind(Kind kind)
 {
     if (auto *b = m_tabs->button(int(kind))) b->setChecked(true);
     refresh();
+}
+
+// The row's menu: only snapshots and presets can take the show as it is
+void LibraryRail::fillMenu(QMenu *menu, quint64 id)
+{
+    if (kind() != Snapshots && kind() != Presets) return;
+    const bool preset = kind() == Presets;
+    menu->addAction(preset ? QStringLiteral("Update Preset with Current State") : QStringLiteral("Update Snapshot with Current State"),
+                    this, [this, preset, id] { emit updateRequested(preset, id); });
 }
 
 void LibraryRail::picked()

@@ -55,6 +55,7 @@ public:
     void setMode(int mode); // 0 Snapshots, 1 Presets; the main bottom tab controls which list/inspector is shown
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
+    void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
     int activeSnapshot() const { return m_active; } // last recalled (-1: none)
     void clearActive(); // another project: nothing recalled yet
 
@@ -74,6 +75,8 @@ private:
     void duplicateSelected(bool preset);
     void store();
     void updateSnapshot(int i); // stores the current state into it (layers left out stay out, times are kept)
+    void updatePreset(int i);   // its values as they are now
+    void takeLiveValues(Engine::Preset &p) const;
     void removeSnapshot(int i);
     void showInspector(int i);
     void showDetail(QTreeWidgetItem *it); // the selected value, on the right

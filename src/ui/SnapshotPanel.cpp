@@ -1725,7 +1725,7 @@ void SnapshotPanel::updateSnapshot(int i)
     }
     if (QSettings().value(QStringLiteral("snapshots/views"), false).toBool()) m.views = m_engine->currentViews();
     m.thumbnail = m_engine->grabOutput().scaled(kThumb * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    m_engine->setSnapshot(i, m);
+    cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Update Snapshot"), [&] { m_engine->setSnapshot(i, m); });
     emit edited();
 }
 
@@ -2164,6 +2164,52 @@ QWidget *SnapshotPanel::buildPresetView()
     return w;
 }
 
+// A preset's values as they are now: the same values (none added, none taken out)
+void SnapshotPanel::takeLiveValues(Engine::Preset &p) const
+{
+    for (auto it = p.categories.begin(); it != p.categories.end(); ++it) {
+        const int index = m_engine->indexOfId(it.key().section(':', 0, 0).toULongLong());
+        if (index < 0) continue;
+        const auto live = m_engine->layerJson(index);
+        auto category = it.value().toObject();
+        for (auto field = category.begin(); field != category.end(); ++field) field.value() = live.value(field.key());
+        it.value() = category;
+    }
+    for (auto it = p.geometry.begin(); it != p.geometry.end(); ++it) {
+        Engine::Lock lock(&m_engine->mutex());
+        if (const Layer *layer = m_engine->layer(m_engine->indexOfId(it.key().toULongLong()))) it.value() = layer->mapping.meshJson();
+    }
+    for (auto &animation : p.animations) if (!animation.tracks.empty()) {
+        Animation live;
+        if (m_engine->layerAnim(animation.tracks.front().layer, animation.tracks.front().param, &live)) animation = live;
+    }
+    for (auto &interaction : p.interactions)
+        for (const auto &live : m_engine->interactions()) if (live.id == interaction.id) interaction = live;
+    for (Engine::PresetValue &v : p.values) {
+        if (Engine::isRecallAction(v.path)) continue; // an action: what the preset holds stays
+        const QJsonValue now = m_engine->presetValue(v.layer, v.path).value;
+        if (!now.isUndefined()) v.value = now;
+    }
+}
+
+void SnapshotPanel::updatePreset(int i)
+{
+    if (i < 0 || i >= m_engine->presetCount()) return;
+    const quint64 id = m_engine->preset(i).id;
+    cmd::editPresets(m_undo, m_engine, QStringLiteral("Update Preset"), [&](std::vector<Engine::Preset> &all) {
+        for (Engine::Preset &p : all)
+            if (p.id == id) takeLiveValues(p);
+    });
+    emit edited();
+}
+
+// From the sequences' library rail: the snapshot or the preset with this id takes the show as it is now
+void SnapshotPanel::updateContent(bool preset, quint64 id)
+{
+    if (preset) updatePreset(m_engine->indexOfPreset(id));
+    else updateSnapshot(m_engine->indexOfSnapshot(id));
+}
+
 int SnapshotPanel::selectedPreset() const
 {
     QTreeWidgetItem *it = m_presets->currentItem();
@@ -2333,31 +2379,7 @@ void SnapshotPanel::connectPresets()
         emit edited();
     };
     connect(m_presetUpdate, &QPushButton::clicked, this, [this, edit] {
-        edit(QStringLiteral("Update Preset"), QString(), [this](Engine::Preset &p) {
-            for (auto it = p.categories.begin(); it != p.categories.end(); ++it) {
-                const int index = m_engine->indexOfId(it.key().section(':', 0, 0).toULongLong());
-                if (index < 0) continue;
-                const auto live = m_engine->layerJson(index);
-                auto category = it.value().toObject();
-                for (auto field = category.begin(); field != category.end(); ++field) field.value() = live.value(field.key());
-                it.value() = category;
-            }
-            for (auto it = p.geometry.begin(); it != p.geometry.end(); ++it) {
-                Engine::Lock lock(&m_engine->mutex());
-                if (const Layer *layer = m_engine->layer(m_engine->indexOfId(it.key().toULongLong()))) it.value() = layer->mapping.meshJson();
-            }
-            for (auto &animation : p.animations) if (!animation.tracks.empty()) {
-                Animation live;
-                if (m_engine->layerAnim(animation.tracks.front().layer, animation.tracks.front().param, &live)) animation = live;
-            }
-            for (auto &interaction : p.interactions)
-                for (const auto &live : m_engine->interactions()) if (live.id == interaction.id) interaction = live;
-            for (Engine::PresetValue &v : p.values) {
-                if (Engine::isRecallAction(v.path)) continue; // an action: what the preset holds stays
-                const QJsonValue now = m_engine->presetValue(v.layer, v.path).value;
-                if (!now.isUndefined()) v.value = now;
-            }
-        });
+        edit(QStringLiteral("Update Preset"), QString(), [this](Engine::Preset &p) { takeLiveValues(p); });
     });
     // A value taken out (Delete, or its menu); its easing
     auto removeValues = [this] { deleteContents(true); };
