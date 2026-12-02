@@ -1,5 +1,6 @@
 #include "PreviewWorkspace.h"
 #include "MappingView.h"
+#include "MiddleDragPan.h"
 #include "MaskEditor.h"
 #include "Scene3DView.h"
 #include "Engine.h"
@@ -675,6 +676,7 @@ private:
 PreviewWorkspace::PreviewWorkspace(Engine *engine, MappingView *mapping, QWidget *parent)
     : QWidget(parent), m_engine(engine), m_mapping(mapping)
 {
+    MiddleDragPan::markOwnsMiddle(this); // it pans its picture with the middle button
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);

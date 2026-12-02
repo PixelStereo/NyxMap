@@ -1,5 +1,6 @@
 #include "Scene3DView.h"
 #include "Commands.h"
+#include "MiddleDragPan.h"
 #include "Engine.h"
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -41,6 +42,7 @@ double toSegment(QPointF p, QPointF a, QPointF b)
 Scene3DView::Scene3DView(Engine *engine, int slot, QWidget *parent) : QRhiWidget(parent), m_engine(engine), m_slot(slot)
 {
     m_overlay = new PaintOverlay(this, [this](QPainter &p) { paintOverlay(p); }); // under the buttons
+    MiddleDragPan::markOwnsMiddle(this); // it pans with the middle button
     setObjectName(QStringLiteral("scene3dView%1").arg(slot));
     setMinimumSize(100, 70);
     setFocusPolicy(Qt::StrongFocus);

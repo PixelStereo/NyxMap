@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <limits>
 #include "Commands.h"
+#include "MiddleDragPan.h"
 #include "Engine.h"
 #include "FixtureOverlay.h"
 #include "PaintOverlay.h"
@@ -41,6 +42,7 @@ static const QColor kGuide(255, 70, 200, 230);
 MappingView::MappingView(Engine *engine, QWidget *parent) : QRhiWidget(parent), m_engine(engine)
 {
     m_overlay = new PaintOverlay(this, [this](QPainter &p) { paintOverlay(p); }); // under the bars
+    MiddleDragPan::markOwnsMiddle(this); // it pans with the middle button
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(false);
     setMinimumSize(320, 200);
