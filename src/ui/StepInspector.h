@@ -1,0 +1,119 @@
+#pragma once
+#include "Engine.h"
+#include "SequencePanel.h"
+
+#include <QSet>
+#include <QWidget>
+#include <functional>
+
+class QComboBox;
+class QFrame;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QStackedWidget;
+class QTabBar;
+class QToolButton;
+class QTreeWidget;
+class QTreeWidgetItem;
+class NumberBox;
+class SegmentedControl;
+
+// The inspector of the bottom workspace, on its right in every tab: the timing of the step the sequence list is on (or of the
+// snapshot or preset chosen in the library, read only). A step times what it recalls over what the content stores: a mode, a
+// time, a curve, and rules for a category or a value. Each value is a line: its delay, its time, its curve, and a bar on a
+// timeline; each number says where it comes from (a dot: this step's own rule, its category's, the step's, or as stored).
+// The lines are read from the very copy of the content that is played (Engine::stepTiming), so they cannot differ from it.
+class StepInspector : public QWidget
+{
+    Q_OBJECT
+public:
+    StepInspector(Engine *engine, SequenceWindow *sequences, QWidget *parent = nullptr);
+
+public slots:
+    void showProfile(quint64 id);              // a timing profile, edited here
+    void showStep();                           // the sequence list's current step
+    void showContent(bool preset, quint64 id); // a snapshot or a preset of the library
+    void refresh();                            // something changed: the same subject, read again
+
+private:
+    enum class Mode { None, Step, Content, Profile };
+    struct Usage {
+        int sequence, step, action;
+        QString text;
+    };
+    void build();
+    void load();                                   // the content and the fade of the subject, and its report
+    void fillHeader();
+    void fillCard();
+    void fillLanes();
+    void fillUsage();
+    void fillContentTab();
+    void updateBulk();
+    std::vector<Usage> usagesOf(bool preset, quint64 id) const;
+    void edit(const std::function<void(StepFade &)> &change); // the step's timing changed: one undo step
+    // The same on each selected step, told which snapshot or preset it recalls (to seed a time from the content's length)
+    void editEach(const std::function<void(StepFade &, bool preset, quint64 id)> &change);
+    double storedFadeOf(bool preset, quint64 id) const;
+    double storedLengthOf(bool preset, quint64 id) const;
+    QStringList selectedKeys() const;                         // the rule keys of the selected lines (a category's, a value's)
+    QList<QTreeWidgetItem *> selectedValues() const;
+    void setRule(const QStringList &keys, const std::function<void(StepFade::Rule &)> &change);
+    void resetKeys(const QList<QTreeWidgetItem *> &items);
+    void commitCell(const QModelIndex &index, double value);
+    void chooseCurve(const QStringList &keys, const QPoint &at);
+    void chooseAnchor(const QStringList &keys, const QPoint &at);
+    double scaleSeconds() const;
+    bool editable() const { return (m_mode == Mode::Step || m_mode == Mode::Profile) && m_valid; }
+    void editProfile(const std::function<void(StepFade &)> &change); // the profile shown: its timing changed, one undo step
+    void fillProfileLines();
+    void fillProfileRow();
+    void chooseProfile(quint64 id);           // the step uses it (0: none, its values copied into the step)
+    void newProfileFromStep();
+    std::vector<Usage> profileUsages(quint64 id) const;
+    quint64 stepProfile() const { return m_fade.profile; }
+
+    Engine *m_engine;
+    SequenceWindow *m_sequences;
+    Mode m_mode = Mode::None;
+    bool m_valid = false;      // a snapshot or preset step is shown (or a library item)
+    bool m_multi = false;      // several steps selected: their mode, time and curve are set together
+    std::vector<SequenceWindow::CurrentStep> m_selected;
+    bool m_preset = false;
+    quint64 m_id = 0;
+    QString m_number;          // the step's, in the list
+    QString m_name, m_chip;
+    StepFade m_fade;           // what the step says (or the profile's, or none): what is edited
+    StepFade m_resolved;       // as it plays: the profile's, then the step's
+    quint64 m_profileId = 0;   // the profile edited (Mode::Profile)
+    Engine::StepTimingReport m_report;
+    double m_storedFade = 0, m_storedLength = 0;
+    QSet<QString> m_open, m_shut; // the categories unfolded, and those the user folded ("layer:12|color")
+    bool m_unfoldAll = false;
+    bool m_filling = false;
+
+    QLabel *m_multiNote = nullptr;
+    QWidget *m_profileRow = nullptr;
+    QComboBox *m_profileBox = nullptr;
+    QPushButton *m_profileEdit = nullptr, *m_profileRename = nullptr, *m_profileDelete = nullptr;
+    QLabel *m_crumb = nullptr, *m_chipLabel = nullptr, *m_nameLabel = nullptr, *m_placeholder = nullptr;
+    QPushButton *m_usedIn = nullptr;
+    QTabBar *m_tabs = nullptr;
+    QStackedWidget *m_pages = nullptr;
+    QWidget *m_timing = nullptr, *m_top = nullptr, *m_card = nullptr;
+    QFrame *m_banner = nullptr;
+    QLabel *m_bannerText = nullptr;
+    QListWidget *m_usage = nullptr, *m_content = nullptr;
+    SegmentedControl *m_modes = nullptr;
+    NumberBox *m_seconds = nullptr;
+    QToolButton *m_curve = nullptr;
+    QLabel *m_total = nullptr, *m_help = nullptr, *m_secondsDot = nullptr, *m_curveDot = nullptr;
+    QPushButton *m_reset = nullptr;
+    QLineEdit *m_filter = nullptr;
+    QPushButton *m_setHere = nullptr, *m_unfold = nullptr;
+    QTreeWidget *m_lanes = nullptr;
+    QFrame *m_bulk = nullptr;
+    QLabel *m_bulkCount = nullptr;
+    QWidget *m_curveTiles = nullptr, *m_anchorRow = nullptr;
+};

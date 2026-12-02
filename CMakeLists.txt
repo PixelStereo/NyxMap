@@ -104,6 +104,7 @@ add_library(nyxmap_engine STATIC
   src/engine/SequenceFeedback.cpp
   src/engine/StoredContent.cpp
   src/engine/Snapshots.cpp
+  src/engine/StepTiming.cpp
   src/engine/Publishing.cpp
   src/engine/Fixtures.cpp
   src/engine/PixelSampler.cpp
@@ -396,6 +397,7 @@ set(UI_SOURCES
   src/ui/SettingsPanel.cpp
   src/ui/SnapshotPanel.cpp
   src/ui/SequencePanel.cpp
+  src/ui/StepInspector.cpp
   src/ui/TimelineActivity.cpp
   src/ui/ShowMenus.cpp
   src/ui/ParamAnimPanel.cpp
@@ -721,6 +723,7 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests preset_snapshot_integrity test/preset_snapshot_integrity.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_activity test/timeline_activity.cpp)
   nyxmap_test_main(nyxmap_ui_tests sequence_ui test/sequence_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests step_inspector_ui test/step_inspector_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests media_bin_ui test/media_bin_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests inspector_search_ui test/inspector_search_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests number_widgets test/number_widgets.cpp)

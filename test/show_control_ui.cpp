@@ -145,8 +145,9 @@ int runShowControlUiTests(Engine &engine)
         qApp->processEvents();
         check(bottomPages->currentIndex() == 0 && bottomPages->currentWidget()->findChild<SequenceWindow *>(),
               "the sequence editor fills the workspace");
-        check(bottomPages->currentWidget()->width() >= window.width() - 2,
-              "the sequence editor spans the whole width of the window");
+        auto *timingInspector = window.findChild<QWidget *>("showInspectorScroll");
+        check(timingInspector && bottomPages->currentWidget()->width() + timingInspector->width() + 12 >= window.width(),
+              "the sequence editor and the timing inspector span the whole width of the window");
         auto *columns = window.findChild<QSplitter *>("mainSplit4");
         check(columns && columns->orientation() == Qt::Vertical && columns->widget(1)->findChild<QTabBar *>("showWorkspaceTabs"),
               "the workspace sits under both columns");

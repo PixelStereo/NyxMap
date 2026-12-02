@@ -37,6 +37,7 @@ public:
     int count() const { return int(m_buttons.size()); }
     int currentIndex() const;
     void setCurrentIndex(int i); // silent, as QComboBox's when signals are blocked
+    void clearCurrent();         // none chosen (values that differ), silent
     QVariant itemData(int i) const;
     QVariant currentData() const { return itemData(currentIndex()); }
     int findData(const QVariant &data) const;

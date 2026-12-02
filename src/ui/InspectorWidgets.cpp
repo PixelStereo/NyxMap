@@ -99,6 +99,13 @@ void SegmentedControl::addItems(const QStringList &texts)
 
 int SegmentedControl::currentIndex() const { return m_group->checkedId(); }
 
+void SegmentedControl::clearCurrent()
+{
+    m_group->setExclusive(false);
+    for (QToolButton *b : m_buttons) b->setChecked(false);
+    m_group->setExclusive(true);
+}
+
 void SegmentedControl::setCurrentIndex(int i)
 {
     if (i < 0 || i >= count() || i == currentIndex()) return;

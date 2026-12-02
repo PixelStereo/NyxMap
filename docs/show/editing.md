@@ -88,6 +88,32 @@ The field above each library list narrows it to the names holding what is typed 
 
 The **Time** column shows a step's pre-wait (yellow), action (green) and post-wait (blue, counted only with AUTO) on one bar, each with its share of the step's time; a part's number shows when it fits. The whole time is at the end, or the time gone by while the step plays. The tooltip tells all three. Double-click the cell (or Return on it) to change the waits: Return or a click away keeps them, Esc does not. The bar of each step is at its own scale: compare steps by the whole time, not by the length of their bars.
 
+## How a step times its snapshot or preset
+
+A snapshot or a preset stores its values and a default timing: a fade, and the time, delay and curve each value was given. The same snapshot can be a slow build at one step and a hit at another: **each step says how long it takes**, without duplicating the snapshot. The **Fade** column shows the step's fade, its mode when it is not Follow (or the name of its profile), and when the last value gets there if that is later: `Scale  8 s ↦ 10`. The step lasts until then, which is what AUTO waits for.
+
+The **timing inspector** sits on the right of the bottom workspace in every tab. It shows the step the list is on (or the snapshot or preset chosen in the library, read only, with the steps that use it). Its card sets:
+
+- **Mode**. **Follow** keeps what the content stores: values with a time of their own keep it, the others take the step's time (what a step's fade always did). **Scale** stretches every stored time and delay together, so that the longest ends at the step's time: the same look, faster or slower. **Uniform** gives every value the step's time, without delay. A cut (a time of 0) stays a cut in every mode.
+- **Time** and **Curve** for the whole step. Left alone, they are the content's.
+- **Reset** gives back the content's own timing.
+
+Under the card, **one line per value**, by layer then by category (Source, Region, Color, Spatial, Effects, Compositing, Masks, Animations, Transport): its delay, its time, its curve and a bar on a timeline. Values that share a row (the x and y of a point, the r, g and b of a colour) are set together; a rule that sets only one of them shows them value by value. A dot before each number tells where it comes from: **filled teal** this step's own rule, **ring teal** the rule of its category, **blue** the step's timing (or its profile's), **grey ring** as stored.
+
+Double-click a delay or a time to change it; click a curve to choose one; right-click for **Cut**, **Back to the step's timing** and, on a category, **Same for every layer**. Select several lines for the bar below: **Cut**, **Fan delays 0 → 1.5** (spreads their delays in the order of the lines), **Reset** and the six curves. **Set here only** lists what this step changes. A rule set on a category applies to every value of it in that layer; the nearest to the value wins: its own rule, its layer's category, the category of every layer, the step's mode, time and curve, then what the content stores.
+
+A value that does not fade (a switch, a choice) is a **moment**: a diamond on the timeline in place of a bar. Choose **Start**, **Middle** or **End** of the step's fade from the menu on its Time cell or from the bar below, and type a delay in its Delay cell for an offset. With nothing set it happens at the start, as before.
+
+If the content changes and a rule no longer matches anything (a value that is gone), a banner says so and **Clean up** removes the rules; they are kept until then, in case the value comes back.
+
+Select **several steps** in the list (Shift- or Command-click): the inspector shows what they share and a dash where they differ, and a mode, time, curve or profile chosen is set on each of them, in one undo step. Their lines are per step, so they give way to a note.
+
+### Timing profiles
+
+A **profile** is a way to time a recall, kept under a name and shared: a mode, a time, a curve and rules for a category on every layer. In the card, the **Profile** menu gives a step a profile, **Custom** (the profile's timing is copied into the step, which stops following it) or **New profile from this step…**. A step that uses a profile says only what it changes; **Back to the profile** drops what it changed. **Edit** opens the profile in the inspector: its mode, time and curve, one line per category for every layer, the steps that use it (click one to go to it), **Rename** and **Delete**. Changing a profile changes every step that has not set the same thing itself. Deleting one leaves the steps that used it on their own timing. Profiles are saved with the project, and every change is one undo step.
+
+Where the window is too narrow for the inspector (under about 1000 pixels), it folds away; drag the handle to bring it back.
+
 ## Next: GO or AUTO
 
 A step's **Next** cell (double-click or Return) says how the next step starts: **GO** waits for a GO; **AUTO** goes on once this step's action is over, plus its post-wait, following a timeline's real time (a pause or a speed change moves it, and an endless one holds it). Steps that must overlap go in a group, each with its own waits. A project's old Follow steps are read as AUTO, which no longer overlaps them.

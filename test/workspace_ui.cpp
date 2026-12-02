@@ -733,7 +733,19 @@ int main(int argc, char **argv)
             }
             tabs->setCurrentIndex(0);
             app.processEvents();
-            check(sequencePage && sequencePage->width() >= window.width() - 2, "the sequences take the whole width of the window");
+            auto *timingInspector = window.findChild<QScrollArea *>("showInspectorScroll");
+            check(sequencePage && timingInspector && sequencePage->width() + timingInspector->width() + 12 >= window.width(),
+                  "the sequences and the timing inspector take the whole width of the window");
+            check(window.findChild<QSplitter *>("showInspectorSplit") && window.findChild<QWidget *>("stepInspector"),
+                  "the timing inspector sits on the right of the workspace");
+            if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) { // a picture of the window, for a look
+                const QSize before = window.size();
+                window.resize(1600, 1000);
+                app.processEvents();
+                window.grab().save(QString::fromLocal8Bit(shots) + "/workspace.png");
+                window.resize(before);
+                app.processEvents();
+            }
             auto *viewportList = window.findChild<QListWidget *>("viewportList");
             auto *viewportInspector = window.findChild<LayerInspector *>("viewportInspector");
             auto *mainTabs = window.findChild<QTabWidget *>("mainInspectorTabs");

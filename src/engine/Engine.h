@@ -742,6 +742,45 @@ public:
     static void applyStepFade(Preset &preset, const StepFade &fade);
     static double snapshotLength(const Snapshot &snapshot); // its longest time, at its own fade
     static double presetLength(const Preset &preset);
+
+    // ---- What a step says of some values (StepFade::rules), and the lines that tell it (the timing inspector)
+    // Where a time, a delay or a curve comes from, the nearest to the value winning: as stored in the content, the step's
+    // mode / time / curve, the category of every layer, the category of one layer, the value's own rule
+    enum class TimingSource { Stored, Step, AllLayers, LayerCategory, Value };
+    struct StepTimingRow {
+        QString key;          // its rule key: "layer:12/position" (a group of values that share a row), "composition/opacity"
+        QString owner;        // "layer:12", "composition", "interaction:3", "fixture:5"
+        QString ownerName;    // "Facade"
+        QString category;     // a stable key ("color"), the one saved rules use
+        QString categoryName; // "Color"
+        QString label;        // "Position"
+        QStringList paths;    // the values this row sets (a group's members)
+        double time = 0, delay = 0;
+        int curve = 3;        // an index of easingKeys()
+        bool follow = false;  // no time of its own: it takes the fade
+        TimingSource timeSource = TimingSource::Stored, delaySource = TimingSource::Stored, curveSource = TimingSource::Stored;
+        bool hasRule = false; // the step has a rule of this value's own
+        // A value that does not fade (a switch, a choice) has no time: a moment, at its delay. `anchor`: 0 the start of the step's
+        // fade, 1 its middle, 2 its end, then `offset` seconds; `delay` is where that puts it
+        bool moment = false;
+        int anchor = 0;
+        double offset = 0;
+    };
+    struct StepTimingReport {
+        std::vector<StepTimingRow> rows;
+        QStringList orphans;  // the rules that no longer match anything in the content
+        double fade = 0;      // the fade the recall uses
+        double length = 0;    // when its last value gets there
+    };
+    // The content as a step times it: what plays is what the rows say (they are read from the same copy)
+    StepTimingReport stepTiming(const Snapshot &snapshot, const StepFade &fade) const;
+    StepTimingReport stepTiming(const Preset &preset, const StepFade &fade) const;
+    // The keys of the rules (StepFade::rules) the way they are written, and a category's name
+    static QString layerOwnerKey(quint64 layer);
+    static QString categoryKeyOf(const QString &layerPath);  // the category a layer's value is in, by its address: "color"
+    static QString categoryNameOf(const QString &category);  // "Color"
+    static void applyStepRules(Snapshot &snapshot, const StepFade &fade); // the step's curve, then its rules, on a copy
+    static void applyStepRules(Preset &preset, const StepFade &fade);
     // A step's action: its snapshot's, or the time its timeline will play (Play on a timeline that ends; else 0;
     double animationRemaining(quint64 id) const; // real seconds a timeline playing has left (infinity: not moving)
     // Real seconds a timeline told to play now will play (0: endless or gone; infinity: frozen, speed 0)

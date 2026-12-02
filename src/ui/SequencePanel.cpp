@@ -8,6 +8,7 @@
 #include "Widgets.h"
 
 #include <QApplication>
+#include <QItemSelectionModel>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -974,7 +975,12 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_stepChanges->hide();
     right->addWidget(m_stepChanges);
     connect(m_steps, &QTableWidget::currentCellChanged, this, [this] {
-        if (!m_filling) refreshStepChanges();
+        if (m_filling) return;
+        refreshStepChanges();
+        emit currentStepChanged();
+    });
+    connect(m_steps, &QTableWidget::itemSelectionChanged, this, [this] {
+        if (!m_filling) emit currentStepChanged(); // several steps selected: the inspector sets them together
     });
     auto *stb = new QHBoxLayout;
     m_stepAdd = new QPushButton(QStringLiteral("+ Step"));
@@ -1543,6 +1549,92 @@ QString cueValueText(const QJsonValue &value)
 }
 } // namespace
 
+SequenceWindow::CurrentStep SequenceWindow::currentStep() const
+{
+    CurrentStep c;
+    const int row = m_steps->currentRow();
+    if (row < 0) return c;
+    const int current = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(current);
+    const Sequencer::Step *st = stepAt(s, row);
+    if (!st || !st->actions.empty() || !(st->snapshot || st->preset)) return c;
+    c.valid = true;
+    c.row = row;
+    c.sequence = current;
+    c.snapshot = st->snapshot;
+    c.preset = st->preset;
+    c.fade = st->fade();
+    if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
+    return c;
+}
+
+void SequenceWindow::setCurrentStepFade(const StepFade &fade)
+{
+    const int row = m_steps->currentRow();
+    const int current = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(current);
+    Sequencer::Step *target = stepAt(s, row);
+    if (!target || !target->actions.empty() || target->fade() == fade) return;
+    target->setFade(fade);
+    applySequence(current, s, QStringLiteral("Edit Step Timing"));
+    emit edited();
+}
+
+std::vector<SequenceWindow::CurrentStep> SequenceWindow::selectedFadeSteps() const
+{
+    std::vector<CurrentStep> out;
+    const int current = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(current);
+    for (int row : selectedSteps()) {
+        const Sequencer::Step *st = stepAt(s, row);
+        if (!st || !st->actions.empty() || !(st->snapshot || st->preset)) continue;
+        CurrentStep c;
+        c.valid = true;
+        c.row = row;
+        c.sequence = current;
+        c.snapshot = st->snapshot;
+        c.preset = st->preset;
+        c.fade = st->fade();
+        if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
+        out.push_back(c);
+    }
+    return out;
+}
+
+void SequenceWindow::changeSelectedFades(const std::function<void(StepFade &, const CurrentStep &)> &change)
+{
+    const int current = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(current);
+    bool changed = false;
+    for (const CurrentStep &c : selectedFadeSteps()) {
+        Sequencer::Step *target = stepAt(s, c.row);
+        if (!target) continue;
+        StepFade fade = target->fade();
+        change(fade, c);
+        for (auto it = fade.rules.begin(); it != fade.rules.end();) it = it->second.isEmpty() ? fade.rules.erase(it) : std::next(it);
+        if (fade == target->fade()) continue;
+        target->setFade(fade);
+        changed = true;
+    }
+    if (!changed) return;
+    applySequence(current, s, QStringLiteral("Edit Steps Timing"));
+    emit edited();
+}
+
+bool SequenceWindow::showStep(int sequence, int step, int action)
+{
+    if (sequence < 0 || sequence >= m_engine->sequencer().count()) return false;
+    if (sequence != m_engine->sequencer().current()) {
+        m_engine->sequencer().setCurrent(sequence);
+        refresh();
+    }
+    const int row = rowOf(step, action);
+    if (row < 0) return false;
+    m_steps->setCurrentCell(row, ColSnapshot);
+    m_steps->scrollToItem(m_steps->item(row, ColSnapshot));
+    return true;
+}
+
 void SequenceWindow::refreshStepChanges()
 {
     const int row = m_steps->currentRow(), index = stepOfRow(row), child = actionOfRow(row);
@@ -1686,6 +1778,7 @@ void SequenceWindow::refresh()
     for (QWidget *w : std::initializer_list<QWidget *>{m_dup, m_del, m_loop, m_beats, m_tracking, m_clock, m_stepDel, m_up, m_down}) // steps: a first one makes a sequence
         w->setEnabled(cur >= 0);
     const int keep = m_steps->currentRow();
+    const QList<int> keptSelection = selectedSteps().size() > 1 ? selectedSteps() : QList<int>(); // several selected: still after an edit
     m_rows.clear();
     m_folders.clear();
     for (int k = 0; k < int(s.steps.size()); ++k) {
@@ -1784,20 +1877,27 @@ void SequenceWindow::refresh()
         m_steps->setItem(row, ColTime, time);
         auto *fade = new QTableWidgetItem;
         if (const double byDefault = stepDefaultFade(m_engine, st); byDefault >= 0) {
-            const bool own = st.fadeOverride >= 0;
-            fade->setData(Qt::EditRole, own ? st.fadeOverride : byDefault);
+            // What plays: the step's own time, mode and curve over its profile's (a profile that is gone says nothing)
+            const StepFade played = m_engine->sequencer().resolvedFade(st);
+            QString profileName;
+            for (const auto &profile : m_engine->sequencer().profiles())
+                if (profile.id == st.fadeProfile) profileName = profile.name;
+            const bool own = played.seconds >= 0;
+            const double shown = own ? played.seconds : byDefault;
+            fade->setData(Qt::EditRole, shown);
             fade->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
-            if (own && st.fadeMode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(st.fadeMode));
+            if (!profileName.isEmpty()) fade->setData(kFadeModeRole, profileName); // the profile, in place of the mode
+            else if (own && played.mode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(played.mode));
             // Values with longer times of their own, or delays: the step lasts beyond its fade
             const double ends = m_engine->sequencer().stepDuration(st);
-            if (std::isfinite(ends) && ends > (own ? st.fadeOverride : byDefault) + 1e-3) fade->setData(kFadeEndRole, ends);
+            if (std::isfinite(ends) && ends > shown + 1e-3) fade->setData(kFadeEndRole, ends);
             if (!own) {
                 QFont italic = fade->font();
                 italic.setItalic(true);
                 fade->setFont(italic);
                 fade->setForeground(QColor(140, 140, 140));
             }
-            fade->setToolTip((own ? QStringLiteral("This step's own fade, %1 (the snapshot's: %2 s)").arg(fadeModeName(st.fadeMode)).arg(byDefault, 0, 'g', 4)
+            fade->setToolTip((own ? QStringLiteral("This step's fade, %1 (the snapshot's: %2 s)").arg(profileName.isEmpty() ? fadeModeName(played.mode) : QStringLiteral("%1, profile %2").arg(fadeModeName(played.mode), profileName)).arg(byDefault, 0, 'g', 4)
                                   : QStringLiteral("The snapshot's fade: double-click to give this step its own"))
                              + QStringLiteral("\n↦ when its last value gets there, if later (its values' own times and delays)")
                              + QStringLiteral("\nFollow, Scale, Uniform: in the step's times (double-click its Time)"));
@@ -1825,9 +1925,16 @@ void SequenceWindow::refresh()
         }
     }
     if (keep >= 0 && keep < m_steps->rowCount()) m_steps->setCurrentCell(keep, ColSnapshot);
+    if (!keptSelection.isEmpty() && keep >= 0) {
+        QItemSelection selection;
+        for (int row : keptSelection)
+            if (row < m_steps->rowCount()) selection.select(m_steps->model()->index(row, 0), m_steps->model()->index(row, m_steps->columnCount() - 1));
+        m_steps->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+    }
     refreshTransport();
     m_filling = false;
     refreshStepChanges();
+    emit stepsRefreshed();
 }
 
 void SequenceWindow::addStep(int at, quint64 snapshot, quint64 timeline, quint64 preset, quint64 sequence, quint64 folder)
@@ -2421,6 +2528,26 @@ public:
             engine->sequencer().setSequence(engine->sequencer().indexOfSequence(id), after);
     }
 };
+class ProfilesEdit : public QUndoCommand {
+    Engine *engine;
+    std::vector<Sequencer::TimingProfile> before, after;
+    bool first = true;
+
+public:
+    ProfilesEdit(Engine *e, std::vector<Sequencer::TimingProfile> b, std::vector<Sequencer::TimingProfile> a, const QString &text)
+        : engine(e), before(std::move(b)), after(std::move(a))
+    {
+        setText(text);
+    }
+    void undo() override { engine->sequencer().setProfiles(before); }
+    void redo() override
+    {
+        if (first)
+            first = false;
+        else
+            engine->sequencer().setProfiles(after);
+    }
+};
 class SimplifyCueEdit : public QUndoCommand {
     Engine *engine;
     quint64 sequenceId;
@@ -2528,6 +2655,15 @@ void SequenceWindow::simplifyStep(int row)
         edit->redo();
         delete edit;
     }
+    emit edited();
+}
+
+void SequenceWindow::setProfiles(const std::vector<Sequencer::TimingProfile> &after, const QString &text)
+{
+    auto &sequencer = m_engine->sequencer();
+    const auto before = sequencer.profiles();
+    sequencer.setProfiles(after);
+    if (m_undo) m_undo->push(new ProfilesEdit(m_engine, before, after, text));
     emit edited();
 }
 

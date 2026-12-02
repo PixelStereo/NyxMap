@@ -13,6 +13,10 @@
 #include <functional>
 #include <set>
 
+// A step's mode on a copy of the content (Engine::applyStepFade)
+static void applyStepMode(Engine::Preset &p, const StepFade &fade);
+static void applyStepMode(Engine::Snapshot &m, const StepFade &fade);
+
 // Easing curve types for parameter interpolation
 enum class EasingCurve { Linear, EaseIn, EaseOut, EaseInOut, EaseInCubic, EaseOutCubic };
 
@@ -465,6 +469,12 @@ double Engine::presetDuration(quint64 id, const StepFade &fade) const
 // A step's timing on a preset (Engine::applyStepFade): a value with a time of 0 is a cut, a negative time follows the fade
 void Engine::applyStepFade(Preset &p, const StepFade &fade)
 {
+    applyStepMode(p, fade);
+    applyStepRules(p, fade);
+}
+
+static void applyStepMode(Engine::Preset &p, const StepFade &fade)
+{
     if (fade.seconds < 0) return;
     const double seconds = std::clamp(fade.seconds, 0.0, 3600.0);
     switch (fade.mode) {
@@ -472,7 +482,7 @@ void Engine::applyStepFade(Preset &p, const StepFade &fade)
         p.fade = seconds;
         break;
     case StepFade::Mode::Scale: {
-        const double stored = presetLength(p);
+        const double stored = Engine::presetLength(p);
         if (stored <= 0) {
             p.fade = seconds;
             break;
@@ -497,7 +507,7 @@ void Engine::applyStepFade(Preset &p, const StepFade &fade)
 
 void Engine::recallPreset(int i, const StepFade &fade)
 {
-    if (fade.mode == StepFade::Mode::Follow) {
+    if (fade.mode == StepFade::Mode::Follow && fade.rules.empty() && fade.curve < 0) {
         recallPreset(i, fade.seconds);
         return;
     }
@@ -1904,6 +1914,12 @@ double Engine::snapshotLength(const Snapshot &snapshot)
 // take a group's time (timingKeyOf), a cut among them
 void Engine::applyStepFade(Snapshot &m, const StepFade &fade)
 {
+    applyStepMode(m, fade);
+    applyStepRules(m, fade);
+}
+
+static void applyStepMode(Engine::Snapshot &m, const StepFade &fade)
+{
     if (fade.seconds < 0) return;
     const double seconds = std::clamp(fade.seconds, 0.0, 3600.0);
     if (fade.mode == StepFade::Mode::Follow) {
@@ -1912,7 +1928,7 @@ void Engine::applyStepFade(Snapshot &m, const StepFade &fade)
     }
     double f = 1;
     if (fade.mode == StepFade::Mode::Scale) {
-        const double stored = snapshotLength(m);
+        const double stored = Engine::snapshotLength(m);
         if (stored <= 0) {
             m.fade = seconds;
             return;

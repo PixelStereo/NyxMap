@@ -31,6 +31,7 @@
 #include "MediaBin.h"
 #include "LogPanel.h"
 #include "SnapshotPanel.h"
+#include "StepInspector.h"
 #include "SequencePanel.h"
 #include "SequenceFeedback.h"
 #include "TimelinePanel.h"
@@ -202,6 +203,35 @@ public:
     }
 };
 } // namespace
+
+// The bottom workspace and the timing inspector on its right: where the window is too narrow for both, the inspector folds away
+// (a drag on the handle brings it back), as the other columns stack or shrink so that the window keeps its compact sizes
+class InspectorSplitter : public QSplitter
+{
+public:
+    explicit InspectorSplitter(int minWidth) : QSplitter(Qt::Horizontal), m_minWidth(minWidth) {}
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        const bool narrow = event->size().width() < m_minWidth;
+        if (narrow != m_narrow && count() == 2) {
+            m_narrow = narrow;
+            if (narrow) {
+                m_kept = sizes();
+                setSizes({event->size().width(), 0});
+            } else if (m_kept.size() == 2 && m_kept[1] > 0) {
+                setSizes(m_kept);
+            }
+        }
+        QSplitter::resizeEvent(event);
+    }
+
+private:
+    int m_minWidth;
+    bool m_narrow = false;
+    QList<int> m_kept;
+};
 
 static QScrollArea *workspacePane(QWidget *w, const QString &name)
 {
@@ -568,7 +598,21 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomPages->setObjectName(QStringLiteral("showBottomPages"));
     bottomPages->addWidget(sequencePage);
     bottomPages->addWidget(librarySplit);
-    workspaceLayout->addWidget(bottomPages, 1);
+    // The timing inspector, on the right of every tab: the step the list is on, or the snapshot / preset chosen in the library
+    auto *inspector = new StepInspector(m_engine, m_seqWindow);
+    auto *inspectorPane = workspacePane(inspector, QStringLiteral("showInspectorScroll")); // its minimum does not widen the window
+    inspectorPane->setMinimumWidth(0);
+    auto *bottomRow = new InspectorSplitter(1000);
+    bottomRow->setObjectName(QStringLiteral("showInspectorSplit"));
+    bottomRow->setChildrenCollapsible(true);
+    bottomRow->setCollapsible(0, false);
+    bottomRow->addWidget(bottomPages);
+    bottomRow->addWidget(inspectorPane);
+    bottomRow->setStretchFactor(0, 1);
+    bottomRow->setStretchFactor(1, 0);
+    bottomRow->setSizes({1000, 520});
+    connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
+    workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kSnapshotsTab, kPresetsTab, kTimelinesTab };
     connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
         bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
@@ -599,7 +643,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     split->addWidget(workspace);
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 0);
-    split->setSizes({620, 340});
+    split->setSizes({560, 440});
     connect(m_snapshots, &SnapshotPanel::edited, this, &MainWindow::markDirty);
     connect(m_snapshots, &SnapshotPanel::recalled, this, &MainWindow::scheduleRecallRefresh);
     qApp->installEventFilter(this); // Shift+1 / Shift+2: left tabs

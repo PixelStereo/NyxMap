@@ -815,6 +815,7 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         }
         root["interaction_graph"] = m_interactionGraph.toJson();
         root["sequences"] = m_sequencer->toJson();
+        if (const QJsonArray profiles = m_sequencer->profilesToJson(); !profiles.isEmpty()) root["timing_profiles"] = profiles;
         root["clock"] = m_beatClock.toJson();
         if (!m_controls.empty()) root["controls"] = controlsJson();
         root["current_sequence"] = m_sequencer->current();
@@ -1136,6 +1137,7 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
             if (!p.id) p.id = m_nextPresetId++;
         animationsFromJson(root.value("timelines").toArray());
         m_sequencer->fromJson(root.value("sequences").toArray(), root.value("current_sequence").toInt(0));
+        m_sequencer->profilesFromJson(root.value("timing_profiles").toArray());
         m_beatClock.fromJson(root.value("clock").toObject());
         m_sequencer->setStartupSequence(root.value("startup_sequence").toInt(-1));
         m_sequencer->setStartupStep(root.value("startup_step").toInt(0));

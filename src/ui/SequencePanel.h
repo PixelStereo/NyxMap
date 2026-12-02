@@ -61,11 +61,31 @@ public:
     void dropPlace(int y, int *top, int *action, quint64 *folder = nullptr) const; // where a row dropped at y in the list goes
     void openTimeEditor(int row, bool post = false); // the step's pre-wait and post-wait, in a small window on its Time cell
     explicit SequenceWindow(Engine *engine, QWidget *parent = nullptr, class QUndoStack *undo = nullptr);
+    // The step the list is on when it recalls a snapshot or a preset: what the timing inspector shows and edits
+    struct CurrentStep {
+        bool valid = false;
+        int row = -1;
+        int sequence = -1;
+        QString number;   // "4", "2.2"
+        quint64 snapshot = 0, preset = 0;
+        StepFade fade;
+    };
+    CurrentStep currentStep() const;
+    void setCurrentStepFade(const StepFade &fade); // one undo step
+    // Every selected step that recalls a snapshot or a preset (the list's selection), and a change made to each one's timing
+    // in one undo step
+    std::vector<CurrentStep> selectedFadeSteps() const;
+    QUndoStack *undoStack() const { return m_undo; }
+    void setProfiles(const std::vector<Sequencer::TimingProfile> &after, const QString &text); // the timing profiles: one undo step
+    void changeSelectedFades(const std::function<void(StepFade &, const CurrentStep &)> &change);
+    bool showStep(int sequence, int step, int action = -1); // that step of that sequence, selected in the list
     void refresh();
     void setModified(bool on); // something changed since the current step was played
     void fillStepMenu(QMenu *menu, int row); // row -1: append a new step with the chosen target
 
 signals:
+    void currentStepChanged();    // the list's current step moved (a click, a key, showStep)
+    void stepsRefreshed();        // the list was filled again: a step may have changed
     void goRequested();           // GO: the next step
     void backRequested();         // GO BACK
     void goToRequested(int step); // play that step of the current sequence
