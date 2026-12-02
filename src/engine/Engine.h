@@ -500,10 +500,12 @@ public:
     QJsonArray captureTimelines() const;  // every timeline's definition and transport, as a snapshot holds them
     // A snapshot's timelines: each one included (its 'included' not false), after its 'delay' (seconds), gets its
     // definition, then its transport; a later recall drops the delayed ones of an earlier one
-    void recallTimelines(const QJsonArray &stored);
+    // stopOthers: a whole scene (a snapshot): the timelines it does not hold are stopped; those it holds but leaves out stay as they are
+    void recallTimelines(const QJsonArray &stored, bool stopOthers = false);
     void recallTimeline(const QJsonObject &o); // one of them, now
     // The recall's part for the fixtures: the intensity fades in its time, on / off and solo are set at once
-    void applyFixtures(const QJsonArray &states, double fade);
+    // disableOthers: a whole scene (a snapshot): the fixtures it does not hold are switched off
+    void applyFixtures(const QJsonArray &states, double fade, bool disableOthers = false);
     static QStringList fixtureKeys();     // the keys of a fixture's values: "enable", "solo", "intensity"
     bool snapshotMatches(quint64 id, QString *reason = nullptr) const; // static state, ignores playheads and active drivers
     int snapshotCount() const;

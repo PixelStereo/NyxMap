@@ -1,5 +1,7 @@
+#include "Commands.h"
 #include "Engine.h"
 #include "StoredContent.h"
+#include <QUndoStack>
 #include <cmath>
 #include <cstdio>
 
@@ -75,6 +77,38 @@ int main(int argc, char **argv)
         check(middle > 0.3 && middle < 0.9, "and goes there in the preset's time");
         e.advanceFades(1.0);
         check(std::abs(e.parameterValue(0, path).toDouble() - 0.2) < 1e-6, "it gets there");
+    }
+
+    // A snapshot is the whole scene: the timelines and the fixtures it does not hold are stopped and switched off. A preset
+    // holds a few values: its recall leaves the others
+    {
+        const QString enable = QStringLiteral("fixture/1/enable");
+        const bool haveFixture = e.parameterInfo(0, enable, &info);
+        auto timelineState = [&] { return e.animation(e.indexOfAnimation(aid)).state; };
+        auto start = [&] {
+            e.controlAnimation(aid, Engine::AnimAction::Play);
+            if (haveFixture) e.setParameter(0, enable, true);
+        };
+        Engine::Snapshot scene;
+        scene.name = "Empty scene";
+        scene.fade = 0;
+        const int si = e.addSnapshot(scene);
+        start();
+        e.recallPreset(e.indexOfPreset(e.preset(1).id)); // "Dim": holds a fixture value and no timeline
+        check(timelineState() == Engine::AnimState::Playing, "a preset's recall leaves a timeline it does not hold");
+        e.recallSnapshot(si);
+        check(timelineState() == Engine::AnimState::Stopped, "a snapshot stops the timelines it does not hold");
+        if (haveFixture) check(!e.parameterValue(0, enable).toBool(), "and switches off the fixtures it does not hold");
+        // Undo brings them back, redo takes them away again
+        start();
+        QUndoStack undo;
+        undo.push(new cmd::RecallSnapshot(&e, si, 0.0));
+        check(timelineState() == Engine::AnimState::Stopped, "a recall pushed on the undo stack stops them");
+        undo.undo();
+        check(timelineState() == Engine::AnimState::Playing, "undo restarts the timeline");
+        if (haveFixture) check(e.parameterValue(0, enable).toBool(), "and switches the fixture back on");
+        undo.redo();
+        check(timelineState() == Engine::AnimState::Stopped, "redo stops it again");
     }
     if (!failures) std::printf("preset_timelines_fixtures: ok\n");
     return failures ? 1 : 0;

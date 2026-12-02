@@ -369,13 +369,15 @@ RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, const StepFade &fade)
     m_beforeComposition = e->captureComposition();
     m_beforeInteractions = e->captureInteractions();
     m_beforeFixtures = e->captureFixtures();
+    m_beforeTimelines = e->captureTimelines();
     setText(QStringLiteral("Recall \"%1\"").arg(e->snapshot(snapshot).name));
 }
 
 RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, const QJsonArray &before, const QJsonObject &beforeComposition,
-                               const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures)
+                               const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures,
+                               const QJsonValue &beforeTimelines)
     : m_e(e), m_snapshot(e->snapshot(snapshot).id), m_before(before), m_beforeComposition(beforeComposition),
-      m_beforeInteractions(beforeInteractions), m_beforeFixtures(beforeFixtures), m_done(true)
+      m_beforeInteractions(beforeInteractions), m_beforeFixtures(beforeFixtures), m_beforeTimelines(beforeTimelines), m_done(true)
 {
     setText(QStringLiteral("Recall \"%1\"").arg(e->snapshot(snapshot).name));
 }
@@ -389,10 +391,11 @@ void RecallSnapshot::redo()
         if (!m_done) m_e->recallSnapshot(index, m_fade);
     } else {
         const Engine::Snapshot m = m_e->snapshot(index);
-        if (!m.layers.isEmpty()) m_e->applyLayers(m.layers, 0, true);
+        m_e->applyLayers(m.layers, 0, true); // the whole scene: what it does not hold is off, even when it holds no layer
         m_e->applyComposition(m.composition, 0);
         m_e->applyInteractions(m.interactions, 0);
-        m_e->applyFixtures(m.fixtures, 0);
+        m_e->applyFixtures(m.fixtures, 0, true);
+        m_e->recallTimelines(m.timelines, true);
     }
 }
 

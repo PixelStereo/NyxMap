@@ -1005,7 +1005,8 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_engine->sequencer().setRecallRecorder([this](int snapshot, const Sequencer::RecallBefore &before) {
         if (snapshot < 0 || snapshot >= m_engine->snapshotCount()) return;
         m_undo->push(new cmd::RecallSnapshot(m_engine, snapshot, before.value("layers").toArray(), before.value("composition").toObject(),
-                                                 before.value("interactions").toArray(), before.value("fixtures").toArray()));
+                                                 before.value("interactions").toArray(), before.value("fixtures").toArray(),
+                                                 before.value("timelines")));
         scheduleRecallRefresh();
         m_cueUndoIndex = m_undo->index();
         m_seqWindow->setModified(false);

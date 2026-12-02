@@ -1086,9 +1086,20 @@ QJsonArray Engine::captureTimelines() const
     return out;
 }
 
-void Engine::recallTimelines(const QJsonArray &stored)
+void Engine::recallTimelines(const QJsonArray &stored, bool stopOthers)
 {
     const quint64 recall = ++m_timelineRecall;
+    if (stopOthers) {
+        QSet<quint64> held;
+        for (const QJsonValue &v : stored) held.insert(v.toObject().value("id").toString().toULongLong());
+        std::vector<quint64> others;
+        {
+            Lock lk(&m_mutex);
+            for (const Animation &x : m_animations)
+                if (!held.contains(x.id) && x.state != AnimState::Stopped) others.push_back(x.id);
+        }
+        for (const quint64 id : others) controlAnimation(id, AnimAction::Stop);
+    }
     for (const QJsonValue &v : stored) {
         const QJsonObject o = v.toObject();
         if (!o.value("included").toBool(true)) continue;

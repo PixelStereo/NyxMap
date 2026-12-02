@@ -1139,13 +1139,13 @@ void Engine::recallSnapshotCopy(const Snapshot &m, int i)
         m_recalledPreset = 0;
     }
     if (!m.views.isEmpty()) emit viewsRecalled(m.views);
-    recallTimelines(m.timelines);
+    recallTimelines(m.timelines, true);
     // A snapshot is the whole scene: the layers it does not hold (none at all, even) are switched off. What holds only a
     // few values is a preset
     applyLayers(m.layers, m.fade, true);
     applyComposition(m.composition, m.fade);
     applyInteractions(m.interactions, m.fade);
-    applyFixtures(m.fixtures, m.fade);
+    applyFixtures(m.fixtures, m.fade, true);
     {
         Lock lk(&m_mutex);
         m_recalledSnapshot = m.id;
@@ -2162,9 +2162,16 @@ QJsonArray Engine::captureFixtures() const
     return out;
 }
 
-void Engine::applyFixtures(const QJsonArray &states, double fade)
+void Engine::applyFixtures(const QJsonArray &states, double fade, bool disableOthers)
 {
     Lock lk(&m_mutex);
+    if (disableOthers) {
+        QSet<quint64> held;
+        for (const QJsonValue &v : states) held.insert(v.toObject().value("id").toString().toULongLong());
+        for (const Fixture &f : m_fixtures.fixtures)
+            if (!held.contains(f.id))
+                if (Parameter *p = findParameter(0, QStringLiteral("fixture/%1/enable").arg(f.id))) p->setJson(false);
+    }
     for (const QJsonValue &v : states) {
         const QJsonObject o = v.toObject();
         const quint64 id = o.value("id").toString().toULongLong();
