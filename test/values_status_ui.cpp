@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
@@ -70,7 +71,7 @@ int main(int argc, char **argv)
     auto visibleLeaves = [&](QTreeWidget *tree) {
         int n = 0;
         for (QTreeWidgetItemIterator it(tree); *it; ++it)
-            if ((*it)->childCount() == 0 && !(*it)->isHidden() && (*it)->data(0, Qt::UserRole + 14).isValid()) ++n;
+            if ((*it)->childCount() == 0 && !(*it)->isHidden() && ((*it)->data(0, Qt::UserRole + 1).isValid() || (*it)->data(0, Qt::UserRole + 3).isValid())) ++n;
         return n;
     };
 
@@ -119,6 +120,25 @@ int main(int argc, char **argv)
     }
     // Who uses it
     check(!usage->isVisibleTo(&panel) || usage->text().isEmpty() || !usage->text().contains("Used in"), "a preset no step recalls: no usage note");
+    // The filter: the values whose name or address holds what is typed
+    {
+        auto *filter = panel.valuesPanel()->findChild<QLineEdit *>("valuesFilter");
+        check(filter != nullptr, "the sheet has a filter");
+        if (filter) {
+            choose(Qt::UserRole + 6, cueId);
+            const int all = visibleLeaves(snapshotValues);
+            filter->setText("ROTATION"); // whatever the case
+            app.processEvents();
+            const int found = visibleLeaves(snapshotValues);
+            check(found >= 1 && found < all, "the filter keeps the values that match, whatever the case");
+            filter->setText("no such value");
+            app.processEvents();
+            check(visibleLeaves(snapshotValues) == 0, "and none when nothing does");
+            filter->clear();
+            app.processEvents();
+            check(visibleLeaves(snapshotValues) == all, "emptied, all are back");
+        }
+    }
     // The values that differ between two contents
     {
         Engine::Preset a, b;
@@ -137,6 +157,7 @@ int main(int argc, char **argv)
         check(StoredContent::differences(a, a).empty(), "none between a content and itself");
     }
     // Compare…: the one selected (the preset) with a snapshot, in a window
+    choose(Qt::UserRole + 8, presetId);
     if (QDialog *comparison = panel.showComparison(false, cueId)) {
         auto *table = comparison->findChild<QTableWidget *>("comparisonTable");
         auto *summary = comparison->findChild<QLabel *>("comparisonSummary");

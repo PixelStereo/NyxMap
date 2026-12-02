@@ -149,6 +149,7 @@ private:
     QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
     class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
     QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr, *m_compare = nullptr;
+    class QLineEdit *m_valuesFilter = nullptr;
     int m_changedCount = 0;  // the values that are not the show's, as the last look found them
     QString m_driftReason;   // a snapshot that matches in all its values but not in all (a layer more…)
     QVBoxLayout *m_detailLayout;

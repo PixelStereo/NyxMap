@@ -686,8 +686,23 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         statusButtons->addWidget(b);
     }
     statusButtons->addStretch();
+    m_valuesFilter = new QLineEdit;
+    m_valuesFilter->setObjectName(QStringLiteral("valuesFilter"));
+    m_valuesFilter->setPlaceholderText(QStringLiteral("Filter the values (%1)").arg(QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText)));
+    m_valuesFilter->setClearButtonEnabled(true);
+    m_valuesFilter->setToolTip(QStringLiteral("Only the values whose name or address holds this, whatever the case"));
+    connect(m_valuesFilter, &QLineEdit::textChanged, this, [this] { applyChangedOnly(); });
+    {   // The filter's own keys: ⌘F brings it forward, Esc empties it and gives the sheet back
+        auto *find = new QShortcut(QKeySequence::Find, m_valuesPanel);
+        find->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(find, &QShortcut::activated, this, [this] {
+            m_valuesFilter->setFocus();
+            m_valuesFilter->selectAll();
+        });
+    }
     statusLayout->addWidget(m_statusLabel);
     statusLayout->addWidget(m_usageLabel);
+    statusLayout->addWidget(m_valuesFilter);
     statusLayout->addLayout(statusButtons);
     panelLayout->addWidget(m_statusBar);
     panelLayout->addWidget(m_middle, 1);
@@ -1017,6 +1032,7 @@ void SnapshotPanel::refresh()
     else showInspector(selected());
     updateButtons();
     refreshStatus();
+    applyChangedOnly(); // the filter still holds over the rows made again
 }
 
 void SnapshotPanel::updateButtons()
@@ -1190,17 +1206,23 @@ int SnapshotPanel::markPresetChanged()
     return m_changedCount;
 }
 
-// Only the values that are not the show's, when asked: a group holding none is out too
+// Only the values that are not the show's, when asked, and those whose name or address holds what is typed: a group holding
+// none is out too
 void SnapshotPanel::applyChangedOnly()
 {
     const bool only = m_changedOnly && m_changedOnly->isChecked();
+    const QString needle = m_valuesFilter ? m_valuesFilter->text().trimmed().toCaseFolded() : QString();
     QTreeWidget *tree = m_middle->currentIndex() == 1 ? m_presetValues : m_layers;
     std::function<bool(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *item) {
         bool any = false;
-        if (item->childCount() == 0) any = item->data(0, ChangedRole).toBool();
-        else
+        if (item->childCount() == 0) {
+            const bool changed = !only || item->data(0, ChangedRole).toBool();
+            const bool named = needle.isEmpty() || item->text(0).toCaseFolded().contains(needle) || item->toolTip(0).toCaseFolded().contains(needle);
+            any = changed && named;
+        } else {
             for (int k = 0; k < item->childCount(); ++k) any = walk(item->child(k)) || any;
-        item->setHidden(only && !any);
+        }
+        item->setHidden((only || !needle.isEmpty()) && !any);
         return any;
     };
     for (int k = 0; k < tree->topLevelItemCount(); ++k) walk(tree->topLevelItem(k));
