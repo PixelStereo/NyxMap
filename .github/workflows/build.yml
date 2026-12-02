@@ -536,8 +536,8 @@ jobs:
     name: macOS (${{ matrix.label }}) + tests
     runs-on: ${{ matrix.runner }}
     needs: [scope, media]
-    # The Intel build is made for a release (a tag or a manual run) and attached when it passes; it never blocks the release
-    continue-on-error: ${{ matrix.optional || false }}
+    # Intel is built for a package release: a failed/missing Intel archive must block publishing. It stays optional for non-package validation.
+    continue-on-error: ${{ matrix.optional && needs.scope.outputs.package != 'true' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"},{"runner":"macos-15-intel","arch":"x64","label":"Intel","optional":true}]}' || '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"}]}') }}
@@ -761,6 +761,7 @@ jobs:
         with:
           name: NyxMap-macos-${{ matrix.arch }}
           path: NyxMap-macos*.zip
+          if-no-files-found: error
 
   windows:
     if: needs.scope.outputs.windows == 'true'
