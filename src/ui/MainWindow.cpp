@@ -1303,6 +1303,10 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
     if (o == qApp && e->type() == QEvent::FileOpen) {
         const QString path = static_cast<QFileOpenEvent *>(e)->file();
         if (path.isEmpty()) return false;
+        // Not a file: nothing to open, and no dialog to hold the application. (AppKit hands the application the arguments
+        // it was started with as files to open: a test run by name, `nyxmap_ui_tests show_look_ui`, got its own name, and
+        // waited forever on the error box.)
+        if (!QFileInfo::exists(path)) return true;
         const QString open = QFileInfo(m_engine->projectPath()).canonicalFilePath();
         if (open.isEmpty() || open != QFileInfo(path).canonicalFilePath()) { // the one open already: nothing to do
             if (maybeSave()) openProject(path);
