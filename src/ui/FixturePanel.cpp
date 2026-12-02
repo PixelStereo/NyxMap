@@ -30,6 +30,7 @@
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -65,6 +66,25 @@ void noDmxOutput(QWidget *parent)
 {
     QMessageBox::information(parent, QStringLiteral("No DMX Output"),
                              QStringLiteral("Make a DMX output in the Ports first: a fixture is sent on one."));
+}
+
+QIcon warningIcon() { return QApplication::style()->standardIcon(QStyle::SP_MessageBoxWarning); }
+
+// Whether a fixture on this output is sent, and why not: no output, switched off, or an output that cannot send (its error)
+struct SendStatus {
+    bool sends = false;
+    QString text;
+};
+
+SendStatus sendStatus(Engine *engine, const DmxOutput *out)
+{
+    if (!out) return {false, QStringLiteral("No output: nothing is sent")};
+    if (!out->enabled) return {false, QStringLiteral("%1 is switched off: nothing is sent").arg(out->name)};
+    const DmxOutputState state = engine->dmxOutputState(out->id);
+    if (state.level == DmxOutputState::Error)
+        return {false, QStringLiteral("%1 cannot send: %2").arg(out->name, state.text)};
+    if (state.level == DmxOutputState::Off) return {false, QStringLiteral("%1 is not started: nothing is sent").arg(out->name)};
+    return {true, QStringLiteral("%1 — %2 packets sent").arg(out->name).arg(state.packets)};
 }
 
 // The next address free on an output, after every fixture already patched to it (the application's universes count from 1)
@@ -385,6 +405,7 @@ FixturePanel::FixturePanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         if (!m_table->isVisible()) return;
         preview->looks = m_engine->fixtureLooks();
         m_table->viewport()->update();
+        if (++m_statusTick % 15 == 0) updateSendStatus(); // about twice a second: an output goes off or fails
     });
     live->start();
     refresh();
@@ -547,6 +568,29 @@ void FixturePanel::fillAddMenu()
     clean->setEnabled(!p.types.empty());
 }
 
+// The send status of each fixture's DMX cell, without making the table again: an output switched off, an error, the packets
+void FixturePanel::updateSendStatus()
+{
+    if (!m_table->isVisible() || m_updating) return;
+    const FixturePatch p = m_engine->fixturePatch();
+    const std::vector<DmxOutput> outputs = m_engine->dmxOutputs();
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        const QTableWidgetItem *name = m_table->item(r, ColName);
+        QTableWidgetItem *dmx = m_table->item(r, ColDmx);
+        const Fixture *f = name && !name->data(Qt::UserRole + 1).toULongLong() ? p.findFixture(name->data(Qt::UserRole).toULongLong()) : nullptr;
+        if (!f || !dmx) continue;
+        const SendStatus status = sendStatus(m_engine, findOutput(outputs, f->output));
+        const QString text = fixtureview::address(p, *f);
+        const bool clash = dmx->foreground().color() == QColor(255, 110, 95); // kept as the last refresh found it
+        const QSignalBlocker block(m_table);
+        if (dmx->text() != text) dmx->setText(text);
+        dmx->setIcon(status.sends ? QIcon() : warningIcon());
+        if (clash) continue;
+        dmx->setForeground(status.sends ? QColor(200, 200, 205) : QColor(255, 170, 80));
+        dmx->setToolTip(status.text);
+    }
+}
+
 void FixturePanel::refresh()
 {
     // Not under a rename in progress: tried again a moment later
@@ -705,7 +749,6 @@ void FixturePanel::refresh()
         name->setData(kMetaRole, t ? QStringLiteral("%1 · %2 px · %3 ch").arg(t->name).arg(t->pixelCount()).arg(t->channelCount())
                                    : QStringLiteral("Missing type"));
         QTableWidgetItem *dmx = cell(ColDmx, Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        dmx->setText(fixtureview::address(p, f));
         bool clash = false;
         for (const DmxSpan &s : footprints[f.id]) {
             for (int a = s.first; a <= s.last; ++a) clash |= users[{f.output, s.universe, a}] > 1;
@@ -713,10 +756,11 @@ void FixturePanel::refresh()
             universes.insert({f.output, s.universe});
         }
         const DmxOutput *out = findOutput(outputs, f.output);
-        dmx->setForeground(clash ? QColor(255, 110, 95) : out ? QColor(200, 200, 205) : QColor(120, 120, 125));
-        dmx->setToolTip(clash ? QStringLiteral("Its channels overlap another fixture's on this output")
-                        : out ? out->name
-                              : QStringLiteral("No output: nothing sent"));
+        const SendStatus status = sendStatus(m_engine, out);
+        dmx->setText(fixtureview::address(p, f));
+        dmx->setIcon(status.sends ? QIcon() : warningIcon());
+        dmx->setForeground(clash ? QColor(255, 110, 95) : !status.sends ? QColor(255, 170, 80) : QColor(200, 200, 205));
+        dmx->setToolTip(clash ? QStringLiteral("Its channels overlap another fixture's on this output") : status.text);
         conflicts += clash;
     }
     m_summary->setText(QStringLiteral("%1 fixtures, %2 channels in %3 universes%4")

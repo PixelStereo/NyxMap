@@ -70,5 +70,7 @@ private:
     QMenu *m_addMenu;
     QLabel *m_summary;
     QTimer *m_refreshTimer;
+    int m_statusTick = 0;
+    void updateSendStatus();
     bool m_updating = false;
 };
