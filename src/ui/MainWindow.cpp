@@ -627,18 +627,52 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomRow->setStretchFactor(0, 1);
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});
+    // The value chosen in the library is edited in the inspector, in its Value tab: the content, its timing and its value, one place
+    inspector->setValuePanels(m_snapshots->valuesPanel(), m_snapshots->detailPanel());
+    connect(m_snapshots, &SnapshotPanel::valueSelected, inspector, &StepInspector::showValue);
+    connect(inspector, &StepInspector::valuesRequested, m_snapshots, &SnapshotPanel::revealValue); // a line of the timing: its values
+    connect(inspector, &StepInspector::contentRequested, this, [this](bool preset, quint64 id) { // a step: to the values of what it recalls
+        m_workspaceTabs->setCurrentIndex(1); // the library
+        m_snapshots->selectContent(preset, id);
+    });
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);
     connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kLibraryTab, kTimelinesTab };
-    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
+    // Each tab keeps the proportions of its list and its inspector: the library is a narrow list and a wide inspector (that is where
+    // it is worked), the sequences a wide list of steps
+    struct SplitMemory {
+        QList<int> byTab[3];
+        int tab = 0; // the sequences' tab (a local class does not see the enumerators above for MSVC: no kSequencesTab here)
+    };
+    auto memory = std::make_shared<SplitMemory>();
+    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages, editorScroll, bottomRow, memory](int tab) {
+        {
+            const QList<int> now = bottomRow->sizes();
+            if (now.size() == 2 && now[1] > 0) memory->byTab[memory->tab] = now; // what the tab left had
+            memory->tab = tab;
+            const int total = now.size() == 2 ? now[0] + now[1] : 0;
+            if (total > 0 && now[1] > 0) { // (a folded inspector stays folded)
+                QList<int> want = memory->byTab[tab];
+                if (want.size() != 2 && tab == kLibraryTab) {
+                    const int list = std::clamp(total * 30 / 100, 340, 460);
+                    want = {list, total - list};
+                }
+                if (want.size() == 2 && want[0] + want[1] > 0) {
+                    const int sum = want[0] + want[1];
+                    bottomRow->setSizes({want[0] * total / sum, total - want[0] * total / sum});
+                }
+            }
+        }
         bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
         if (tab == kSequencesTab) return;
         const bool timelines = tab == kTimelinesTab;
         workspacePages->setCurrentIndex(timelines ? 1 : 0);
         libraryPages->setCurrentIndex(timelines ? 1 : 0);
+        editorScroll->setVisible(timelines); // the library's content is edited in the inspector: its list has the room
+
     });
     // What the list shows is chosen by the row selected (a snapshot, a preset): the tab is the library's either way
     connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int) { m_workspaceTabs->setCurrentIndex(kLibraryTab); });

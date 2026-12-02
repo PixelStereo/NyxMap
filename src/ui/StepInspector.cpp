@@ -1,4 +1,6 @@
 #include "StepInspector.h"
+#include <QSplitter>
+#include <set>
 #include "InspectorWidgets.h"
 #include "SequencePanel.h"
 #include "Widgets.h"
@@ -382,7 +384,26 @@ void StepInspector::build()
     m_usedIn->setStyleSheet(QStringLiteral("QPushButton { color:#9fd6de; border:1px solid #2c5860; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
     nameRow->addWidget(m_chipLabel);
     nameRow->addWidget(m_nameLabel);
+    m_copyHere = new QPushButton(QStringLiteral("Copy for this step"));
+    m_copyHere->setObjectName(QStringLiteral("stepCopyHere"));
+    m_copyHere->setFlat(true);
+    m_copyHere->setCursor(Qt::PointingHandCursor);
+    m_copyHere->setToolTip(QStringLiteral("This content is shared with other steps. Make a copy that this step alone recalls: editing it "
+                                          "leaves the others as they are."));
+    m_copyHere->setStyleSheet(QStringLiteral("QPushButton { color:#ffd9a0; border:1px solid #6b5230; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
+    m_copyHere->hide();
+    connect(m_copyHere, &QPushButton::clicked, this, [this] { m_sequences->makeLocalCopy(); });
+    m_editContent = new QPushButton(QStringLiteral("Edit content"));
+    m_editContent->setObjectName(QStringLiteral("stepEditContent"));
+    m_editContent->setFlat(true);
+    m_editContent->setCursor(Qt::PointingHandCursor);
+    m_editContent->setToolTip(QStringLiteral("Go to the values of what this step recalls, in the library"));
+    m_editContent->setStyleSheet(QStringLiteral("QPushButton { color:#a4a4ae; border:1px solid #3a3a42; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
+    m_editContent->hide();
+    connect(m_editContent, &QPushButton::clicked, this, [this] { if (m_valid && m_mode == Mode::Step) emit contentRequested(m_preset, m_id); });
     nameRow->addWidget(m_usedIn);
+    nameRow->addWidget(m_copyHere);
+    nameRow->addWidget(m_editContent);
     nameRow->addStretch();
     hv->addLayout(nameRow);
     m_tabs = new QTabBar;
@@ -390,9 +411,9 @@ void StepInspector::build()
     m_tabs->setDrawBase(false);
     m_tabs->setExpanding(false);
     m_tabs->addTab(QStringLiteral("Timing"));
-    m_tabs->addTab(QStringLiteral("Content"));
+    m_tabs->addTab(QStringLiteral("Value"));
     m_tabs->setStyleSheet(QStringLiteral(
-        "QTabBar::tab { background:transparent; color:#a4a4ae; padding:6px 2px; margin-right:16px; border-bottom:2px solid transparent; }"
+        "QTabBar::tab { background:transparent; color:#a4a4ae; padding:6px 2px; margin-right:16px; border:0; border-bottom:2px solid transparent; }"
         "QTabBar::tab:selected { color:#ececf0; border-bottom:2px solid #6fb9c4; }"));
     hv->addWidget(m_tabs);
     auto *rule = new QFrame;
@@ -562,6 +583,14 @@ void StepInspector::build()
     m_lanes->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     m_lanes->setMouseTracking(true);
     m_lanes->setContextMenuPolicy(Qt::CustomContextMenu);
+    // In the library the numbers are read only: a double-click goes to the values the line stands for
+    connect(m_lanes, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) {
+        if (m_mode != Mode::Content || !item) return;
+        for (int depth = 0; depth < 2 && item->data(0, RKind).toInt() < 2 && item->childCount() > 0; ++depth) item = item->child(0);
+        const QString owner = item->data(0, ROwner).toString();
+        const QString path = item->toolTip(0).split(QStringLiteral(", ")).value(0);
+        if (!owner.isEmpty()) emit valuesRequested(owner, path);
+    });
     for (int c : {ColValue, ColDelay, ColTime, ColCurve}) m_lanes->header()->setSectionResizeMode(c, QHeaderView::Fixed);
     m_lanes->setColumnWidth(ColValue, 172);
     m_lanes->setColumnWidth(ColDelay, 58);
@@ -652,12 +681,21 @@ void StepInspector::build()
     tv->addWidget(legend);
     m_pages->addWidget(m_timing);
 
-    // ---- The content page
-    m_content = new QListWidget;
-    m_content->setObjectName(QStringLiteral("stepInspectorContent"));
-    m_content->setSelectionMode(QAbstractItemView::NoSelection);
-    m_content->setFocusPolicy(Qt::NoFocus);
-    m_pages->addWidget(m_content);
+    // ---- The value page: a caption on what the content holds, then the value chosen in the library
+    m_valuePage = new QWidget;
+    m_valuePage->setObjectName(QStringLiteral("stepInspectorContent"));
+    m_valueLayout = new QVBoxLayout(m_valuePage);
+    m_valueLayout->setContentsMargins(12, 8, 12, 8);
+    m_valueLayout->setSpacing(8);
+    m_valueCaption = new QLabel;
+    m_valueCaption->setWordWrap(true);
+    m_valueCaption->setStyleSheet(QStringLiteral("font-size:11px; color:#a4a4ae;"));
+    m_valueLayout->addWidget(m_valueCaption);
+    m_valueSplit = new QSplitter(Qt::Vertical);
+    m_valueSplit->setObjectName(QStringLiteral("stepInspectorValueSplit"));
+    m_valueSplit->setChildrenCollapsible(false);
+    m_valueLayout->addWidget(m_valueSplit, 1);
+    m_pages->addWidget(m_valuePage);
 
     // ---- Nothing to show
     m_placeholder = new QLabel;
@@ -822,7 +860,28 @@ void StepInspector::showContent(bool preset, quint64 id)
     m_mode = Mode::Content;
     m_preset = preset;
     m_id = id;
+    QSignalBlocker blocker(m_tabs);
+    m_tabs->setCurrentIndex(1); // a row of the library: what it holds, its sheet (the timing is the other tab)
     refresh();
+}
+
+void StepInspector::showValue()
+{
+    if (m_mode != Mode::Content) return;
+    m_tabs->setTabVisible(1, true);
+    m_tabs->setCurrentIndex(1); // refreshes
+}
+
+void StepInspector::setValuePanels(QWidget *sheet, QWidget *detail)
+{
+    if (!m_valueSplit) return;
+    for (QWidget *panel : {sheet, detail})
+        if (panel) {
+            m_valueSplit->addWidget(panel);
+            panel->show();
+        }
+    m_valueSplit->setStretchFactor(0, 4); // the sheet has the room; the editor takes what it needs, and the handle moves it
+    m_valueSplit->setStretchFactor(1, 1);
 }
 
 void StepInspector::load()
@@ -918,7 +977,7 @@ void StepInspector::refresh()
             top->setFixedHeight(std::min(std::max(120, height() * 45 / 100), m_top->sizeHint().height() + 2));
     } else if (m_tabs->currentIndex() == 1) {
         fillContentTab();
-        m_pages->setCurrentWidget(m_content);
+        m_pages->setCurrentWidget(m_valuePage);
     } else {
         fillCard();
         fillUsage();
@@ -933,12 +992,17 @@ void StepInspector::refresh()
 
 void StepInspector::fillHeader()
 {
+    // The Value tab is the library's content: a step, or a profile, shows its timing
+    m_tabs->setTabVisible(1, m_mode == Mode::Content && m_valid);
+    if (!m_tabs->isTabVisible(1) && m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
     const bool step = m_mode == Mode::Step && m_valid;
     if (!m_valid) {
         m_crumb->setText(QStringLiteral("TIMING"));
         m_chipLabel->hide();
         m_nameLabel->setText(QString());
         m_usedIn->hide();
+        m_copyHere->hide();
+        m_editContent->hide();
         m_tabs->setEnabled(false);
         return;
     }
@@ -949,6 +1013,8 @@ void StepInspector::fillHeader()
         m_chipLabel->show();
         m_nameLabel->setText(m_name);
         m_usedIn->hide();
+        m_copyHere->hide();
+        m_editContent->hide();
         m_tabs->setEnabled(false);
         return;
     }
@@ -965,6 +1031,8 @@ void StepInspector::fillHeader()
     m_nameLabel->setText(m_name);
     const size_t uses = m_multi ? 0 : usagesOf(m_preset, m_id).size();
     m_usedIn->setVisible(step && !m_multi && uses > 1);
+    m_copyHere->setVisible(step && !m_multi && uses > 1); // shared with others: a copy of its own is offered
+    m_editContent->setVisible(step && !m_multi);
     m_usedIn->setText(QStringLiteral("Used in %1 steps").arg(uses));
 }
 
@@ -1383,23 +1451,14 @@ void StepInspector::fillProfileLines()
 
 void StepInspector::fillContentTab()
 {
-    m_content->clear();
-    std::map<QString, std::map<QString, int>> counts;
-    std::vector<QString> owners;
-    std::map<QString, QString> names;
+    std::set<QString> owners;
+    int values = 0;
     for (const Engine::StepTimingRow &row : m_report.rows) {
-        if (!names.count(row.owner)) { owners.push_back(row.owner); names[row.owner] = row.ownerName; }
-        counts[row.owner][row.categoryName] += int(row.paths.size());
+        owners.insert(row.owner);
+        values += int(row.paths.size());
     }
-    auto *intro = new QListWidgetItem(QStringLiteral("What this %1 recalls. Its values are shared by every step that recalls it; each step sets its own timing.").arg(m_preset ? "preset" : "snapshot"), m_content);
-    intro->setFlags(Qt::NoItemFlags);
-    for (const QString &owner : owners) {
-        QStringList parts;
-        for (const auto &[category, n] : counts[owner]) parts << QStringLiteral("%1 %2").arg(category).arg(n);
-        auto *item = new QListWidgetItem(QStringLiteral("%1 — %2").arg(names[owner], parts.join(QStringLiteral(" · "))), m_content);
-        item->setFlags(Qt::NoItemFlags);
-        item->setForeground(QColor(0xec, 0xec, 0xf0));
-    }
+    m_valueCaption->setText(QStringLiteral("%1 value(s) in %2 place(s) — edited here, the %3 itself changes")
+                                .arg(values).arg(int(owners.size())).arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")));
 }
 
 // ---------------------------------------------------------------------------

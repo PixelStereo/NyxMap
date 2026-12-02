@@ -10,6 +10,7 @@
 #include <QTabBar>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QTemporaryDir>
 #include <cstdio>
 
@@ -118,6 +119,27 @@ int main(int argc, char **argv)
             }
         if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty())
             workspace->grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/look-%1.png").arg(names[tab]));
+        if (tab == 1) { // a value chosen in the sheet of the snapshot: its editor comes forward, in the inspector
+            if (auto *values = workspace->findChild<QTreeWidget *>("snapshotValues")) {
+                QTreeWidgetItem *chosen = nullptr;
+                for (QTreeWidgetItemIterator it(values); *it && !chosen; ++it)
+                    if ((*it)->childCount() == 0 && (*it)->data(0, Qt::UserRole + 1).isValid()) chosen = *it;
+                if (chosen) {
+                    for (QTreeWidgetItem *p = chosen->parent(); p; p = p->parent()) p->setExpanded(true);
+                    values->setCurrentItem(chosen);
+                    QApplication::processEvents();
+                    if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty())
+                        workspace->grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/look-library-value.png"));
+                }
+            }
+            // The timing of the same snapshot, the other tab of the inspector
+            if (auto *inspectorTabs = workspace->findChild<QTabBar *>("stepInspectorTabs")) {
+                inspectorTabs->setCurrentIndex(0);
+                QApplication::processEvents();
+                if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty())
+                    workspace->grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/look-library-timing.png"));
+            }
+        }
     }
     tabs->setCurrentIndex(0);
     // A step played, one standing by, and one fading: the states a row shows

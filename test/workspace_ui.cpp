@@ -716,7 +716,12 @@ int main(int argc, char **argv)
             auto *sequencePage = window.findChild<QScrollArea *>("sequenceEditorScroll");
             auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
             check(sequencePage && bottomPages && bottomPages->indexOf(sequencePage) == 0, "the sequence editor lives in the bottom workspace");
+            // The library's content is edited in the inspector: its tab has no editor area, the list has the room; the timelines have theirs
             tabs->setCurrentIndex(1);
+            app.processEvents();
+            if (auto *editorArea = window.findChild<QScrollArea *>("showEditorScroll"))
+                check(editorArea->isHidden(), "the library tab gives the whole room to its list");
+            tabs->setCurrentIndex(2);
             app.processEvents();
             const QPoint inspectorOrigin = pages->mapTo(&window, QPoint());
             for (int tab : {1, 2, 1, 2, 0}) {
@@ -728,7 +733,7 @@ int main(int argc, char **argv)
                     continue;
                 }
                 check(bottomPages->currentIndex() == 1, "the library and editor follow the tabs");
-                check(pages->mapTo(&window, QPoint()) == inspectorOrigin, "inspection area stays in the same position");
+                if (tab == 2) check(pages->mapTo(&window, QPoint()) == inspectorOrigin, "the timelines' editor stays in the same position");
                 check(pages->currentIndex() == (tab == 2 ? 1 : 0), "workspace page follows tab");
                 if (tab == 1) check(lists->currentIndex() == 0, "the library tab shows the one list of snapshots and presets");
                 else check(timelines->editor()->isVisible(), "timeline editor replaces inspector in timeline tab");

@@ -2,6 +2,7 @@
 #include "EngineInternal.h"
 #include <QJsonDocument>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 using Owner = StoredContent::Owner;
@@ -301,6 +302,28 @@ void StoredContent::merge(Engine::Preset &preset, const Engine::Preset &added)
         remove(preset, {{0, QStringLiteral("@timeline/%1").arg(t.toObject().value("id").toString())}});
         preset.timelines.append(t);
     }
+}
+namespace {
+bool sameStored(const QJsonValue &a, const QJsonValue &b)
+{
+    if (a.isDouble() && b.isDouble()) return std::abs(a.toDouble() - b.toDouble()) < 1e-6;
+    return a == b;
+}
+} // namespace
+std::vector<StoredContent::Difference> StoredContent::differences(const Engine::Preset &first, const Engine::Preset &second)
+{
+    std::vector<Difference> out;
+    for (const auto &v : first.values) {
+        const int k = second.indexOf(v.layer, v.path);
+        if (k < 0)
+            out.push_back({v.layer, v.path, true, false, v.value, {}});
+        else if (!sameStored(v.value, second.values[size_t(k)].value))
+            out.push_back({v.layer, v.path, true, true, v.value, second.values[size_t(k)].value});
+    }
+    for (const auto &v : second.values)
+        if (first.indexOf(v.layer, v.path) < 0)
+            out.push_back({v.layer, v.path, false, true, {}, v.value});
+    return out;
 }
 Engine::Snapshot StoredContent::fromPreset(const Engine::Preset &preset)
 {

@@ -25,6 +25,15 @@ void merge(Engine::Snapshot &, const Engine::Snapshot &, const Engine::Snapshot 
 Engine::Preset select(const Engine::Preset &, const std::vector<PresetSelection> &);
 void remove(Engine::Preset &, const std::vector<PresetSelection> &);
 void merge(Engine::Preset &, const Engine::Preset &);
+// Where two contents (as presets: a snapshot goes through toPreset) differ in their values: one that only one of them holds, or
+// holds at another value
+struct Difference {
+    quint64 layer = 0;
+    QString path;
+    bool inFirst = false, inSecond = false;
+    QJsonValue first, second;
+};
+std::vector<Difference> differences(const Engine::Preset &first, const Engine::Preset &second);
 Engine::Snapshot fromPreset(const Engine::Preset &);
 Engine::Preset toPreset(const Engine::Snapshot &);
 // Remove entries whose final value is already set by the preceding cues.

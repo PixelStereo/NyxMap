@@ -74,6 +74,9 @@ public:
     };
     CurrentStep currentStep() const;
     void setCurrentStepFade(const StepFade &fade); // one undo step
+    // The step the list is on shares its snapshot or preset with other steps: it gets a copy of its own, recalled by it alone (one
+    // undo step: the copy in the library, then the step). The other steps keep the original
+    bool makeLocalCopy();
     // Every selected step that recalls a snapshot or a preset (the list's selection), and a change made to each one's timing
     // in one undo step
     std::vector<CurrentStep> selectedFadeSteps() const;

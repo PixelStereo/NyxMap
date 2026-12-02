@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTabBar>
 #include <QTableWidget>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -262,9 +263,61 @@ int main(int argc, char **argv)
     // The snapshot in the library: the steps that use it
     inspector.showContent(false, stormId);
     QCoreApplication::processEvents();
+    // A row of the library opens on its values; the steps that use it are in its timing
+    if (auto *tabBar = inspector.findChild<QTabBar *>("stepInspectorTabs")) {
+        check(tabBar->currentIndex() == 1, "a row of the library opens on its values");
+        tabBar->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+    }
     auto *usage = inspector.findChild<QListWidget *>("stepUsage");
     check(usage && usage->count() == 2 && !usage->isHidden(), "the library item lists the two steps that use it");
     check(lanes->topLevelItemCount() >= 1, "and its stored timing");
+
+    // From a step to the values of what it recalls
+    {
+        inspector.showStep();
+        steps->setCurrentCell(0, 1);
+        QCoreApplication::processEvents();
+        bool asked = false, askedPreset = true;
+        quint64 askedId = 0;
+        auto link = QObject::connect(&inspector, &StepInspector::contentRequested, &inspector, [&](bool preset, quint64 id) {
+            asked = true;
+            askedPreset = preset;
+            askedId = id;
+        });
+        auto *edit = button("stepEditContent");
+        check(edit && edit->isVisibleTo(&inspector), "a step offers to edit its content");
+        if (edit) edit->click();
+        check(asked && !askedPreset && askedId == current(0).snapshot, "and names the snapshot it recalls");
+        QObject::disconnect(link);
+    }
+
+    // A step that shares its snapshot with another: a copy of its own
+    {
+        inspector.showStep();
+        steps->setCurrentCell(0, 1);
+        QCoreApplication::processEvents();
+        auto *copy = button("stepCopyHere");
+        check(copy && copy->isVisibleTo(&inspector), "a step that shares its snapshot offers a copy for itself");
+        const int before = engine.snapshotCount();
+        const quint64 shared = current(0).snapshot;
+        if (copy) copy->click();
+        QCoreApplication::processEvents();
+        check(engine.snapshotCount() == before + 1, "the copy is in the library");
+        check(current(0).snapshot != shared && current(0).snapshot != 0 && current(1).snapshot == shared,
+              "this step recalls the copy, the other keeps the original");
+        const int at = engine.indexOfSnapshot(current(0).snapshot);
+        check(at >= 0 && engine.snapshot(at).name != engine.snapshot(engine.indexOfSnapshot(shared)).name, "the copy has a name of its own");
+        check(!button("stepCopyHere")->isVisibleTo(&inspector), "no longer shared: no copy to offer");
+        undo.undo();
+        QCoreApplication::processEvents();
+        check(engine.snapshotCount() == before && current(0).snapshot == shared, "one undo step brings the original back");
+        undo.redo();
+        QCoreApplication::processEvents();
+        check(engine.snapshotCount() == before + 1 && current(0).snapshot != shared, "and redo the copy");
+        undo.undo(); // as it was for what follows
+        QCoreApplication::processEvents();
+    }
 
     if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) {
         inspector.showStep();

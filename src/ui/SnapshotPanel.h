@@ -51,16 +51,24 @@ class SnapshotPanel : public QWidget
 public:
     SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent = nullptr);
     QWidget *listPanel() const; // shared library column; inspection stays in this panel
+    QWidget *valuesPanel() const; // what the selected snapshot or preset holds, and its status: the window may take it too
+    QWidget *detailPanel() const { return m_detail; } // the value chosen, on the right: the window may take it into its inspector
     void refresh(); // snapshots changed (project opened…)
     void setMode(int mode); // 0 Snapshots, 1 Presets; the main bottom tab controls which list/inspector is shown
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
     void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
+    // The value of a line of its timing (its owner, "layer:12", and an address) chosen in the sheet: opened, selected, in view
+    void revealValue(const QString &owner, const QString &path);
+    void selectContent(bool preset, quint64 id); // the snapshot or preset chosen in the list (from a step that recalls it)
+    // The values that differ between the one selected and another snapshot or preset, in a window of their own (none: nothing selected)
+    class QDialog *showComparison(bool otherPreset, quint64 otherId);
     int activeSnapshot() const { return m_active; } // last recalled (-1: none)
     void clearActive(); // another project: nothing recalled yet
 
 signals:
     void contentSelected(bool preset, quint64 id); // a snapshot or a preset of the list was chosen
+    void valueSelected(); // a value of what it holds was chosen: its editor is the detail pane
     void modeChanged(int mode); // if selection changes from an inspector/preset editor
     void edited();   // snapshots changed: the project is modified
     void recalled(); // the layers changed
@@ -99,7 +107,12 @@ private:
     void setTimelineIncluded(int i, quint64 id, bool included);
     void refreshRows(); // value and time texts of the tree, after an edit (no rebuild)
     QJsonValue liveValue(const MemField &f) const; // the value it stores, as it is now (undefined: not a live value)
-    void markChanged(); // the stored values no longer at their live value: orange, as in a preset
+    int markChanged(); // the stored values no longer at their live value: orange, as in a preset (their number)
+    int markPresetChanged(); // a preset's the same
+    void applyChangedOnly();
+    void focusDetail(); // Return in the sheet: the editor of the value chosen takes the focus
+    void refreshStatus();
+    void updatePresetSelected();
     void updateWithLive(); // the selected values take their live value
     int selected() const;
     int indexOf(QTreeWidgetItem *it) const;  // the snapshot a row shows (-1: a group, none)
@@ -137,9 +150,16 @@ private:
     QTreeWidget *m_presetValues;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
     QWidget *m_inspector, *m_detail;
+    QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
+    class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
+    QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr, *m_compare = nullptr;
+    class QLineEdit *m_valuesFilter = nullptr;
+    int m_changedCount = 0;  // the values that are not the show's, as the last look found them
+    QString m_driftReason;   // a snapshot that matches in all its values but not in all (a layer more…)
     QVBoxLayout *m_detailLayout;
     std::vector<MemField> m_fields;
     QSet<QString> m_expanded; // unfolded nodes (layer id / section), kept across refreshes
+    QSet<quint64> m_openedOnce; // the snapshots whose layers were opened for a first look
     QString m_selectedKey;    // value selected in the tree, kept across refreshes
     int m_active = -1;        // last recalled: its row
     quint64 m_activeId = 0;   // and its id, which the row follows (0: none)
