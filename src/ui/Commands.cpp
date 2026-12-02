@@ -522,7 +522,7 @@ void SetLayerAnim::apply(const std::optional<Animation> &a)
 // --- Presets -----------------------------------------------------------------
 
 RecallPreset::RecallPreset(Engine *e, quint64 preset, double fadeOverride)
-    : RecallPreset(e, preset, StepFade{fadeOverride, StepFade::Mode::Follow, -1})
+    : RecallPreset(e, preset, StepFade{fadeOverride, StepFade::Mode::Follow, -1, {}})
 {
 }
 

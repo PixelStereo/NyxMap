@@ -642,7 +642,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         int tab = 0; // the sequences' tab
     };
     auto memory = std::make_shared<SplitMemory>();
-    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, bottomRow, memory](int tab) {
+    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [bottomPages, bottomRow, memory](int tab) {
         const QList<int> now = bottomRow->sizes();
         if (now.size() == 2 && now[1] > 0) memory->byTab[memory->tab] = now; // what the tab left had
         memory->tab = tab;
