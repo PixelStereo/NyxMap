@@ -1,6 +1,9 @@
 #include "Engine.h"
 #include "PresetEditor.h"
 #include "SnapshotPanel.h"
+#include "StoredContent.h"
+#include <QDialog>
+#include <QTableWidget>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QLabel>
@@ -116,6 +119,33 @@ int main(int argc, char **argv)
     }
     // Who uses it
     check(!usage->isVisibleTo(&panel) || usage->text().isEmpty() || !usage->text().contains("Used in"), "a preset no step recalls: no usage note");
+    // The values that differ between two contents
+    {
+        Engine::Preset a, b;
+        a.values.push_back({layer, "opacity", .25, -1, QString(), 0});
+        a.values.push_back({layer, "rotation", .5, -1, QString(), 0});
+        b.values.push_back({layer, "opacity", .8, -1, QString(), 0});   // another value
+        b.values.push_back({layer, "scale", 1.0, -1, QString(), 0});    // one only b holds
+        const auto d = StoredContent::differences(a, b);
+        int changed = 0, onlyA = 0, onlyB = 0;
+        for (const auto &x : d) {
+            if (x.inFirst && x.inSecond) ++changed;
+            else if (x.inFirst) ++onlyA;
+            else ++onlyB;
+        }
+        check(d.size() == 3 && changed == 1 && onlyA == 1 && onlyB == 1, "differences: a value that differs, one only the first holds, one only the second");
+        check(StoredContent::differences(a, a).empty(), "none between a content and itself");
+    }
+    // Compare…: the one selected (the preset) with a snapshot, in a window
+    if (QDialog *comparison = panel.showComparison(false, cueId)) {
+        auto *table = comparison->findChild<QTableWidget *>("comparisonTable");
+        auto *summary = comparison->findChild<QLabel *>("comparisonSummary");
+        check(table && table->rowCount() > 0 && summary && summary->text().contains("differ"), "the comparison lists the values that differ");
+        check(comparison->windowTitle().contains("Look") && comparison->windowTitle().contains("Cue"), "and says which two");
+        comparison->close();
+    } else {
+        check(false, "a comparison opens");
+    }
     if (!failures) std::printf("values_status_ui: ok\n");
     return failures ? 1 : 0;
 }

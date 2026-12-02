@@ -19,6 +19,7 @@
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QDialog>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -35,6 +36,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
+#include <QTableWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -655,7 +657,31 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_changedOnly->setObjectName(QStringLiteral("valuesChangedOnly"));
     m_changedOnly->setCheckable(true);
     m_changedOnly->setToolTip(QStringLiteral("Show only the values that are not the show's (orange)"));
-    for (QPushButton *b : {m_updateAll, m_updateSelected, m_changedOnly}) {
+    m_compare = new QPushButton(QStringLiteral("Compare…"));
+    m_compare->setObjectName(QStringLiteral("valuesCompare"));
+    m_compare->setToolTip(QStringLiteral("The values that differ between this one and another snapshot or preset"));
+    {
+        auto *others = new QMenu(m_compare);
+        connect(others, &QMenu::aboutToShow, this, [this, others] { // the others: the library as it is now
+            others->clear();
+            const bool preset = m_middle->currentIndex() == 1;
+            const quint64 self = preset ? (selectedPreset() >= 0 ? m_engine->preset(selectedPreset()).id : 0)
+                                        : (selected() >= 0 ? m_engine->snapshot(selected()).id : 0);
+            for (int i = 0; i < m_engine->snapshotCount(); ++i) {
+                const Engine::Snapshot s = m_engine->snapshot(i);
+                if (!preset && s.id == self) continue;
+                others->addAction(QStringLiteral("S%1  %2").arg(i + 1).arg(s.name), this, [this, id = s.id] { showComparison(false, id); });
+            }
+            others->addSeparator();
+            for (int i = 0; i < m_engine->presetCount(); ++i) {
+                const Engine::Preset p = m_engine->preset(i);
+                if (preset && p.id == self) continue;
+                others->addAction(QStringLiteral("P%1  %2").arg(i + 1).arg(p.name), this, [this, id = p.id] { showComparison(true, id); });
+            }
+        });
+        m_compare->setMenu(others);
+    }
+    for (QPushButton *b : {m_updateAll, m_updateSelected, m_changedOnly, m_compare}) {
         fitText(b);
         statusButtons->addWidget(b);
     }
@@ -1187,7 +1213,7 @@ void SnapshotPanel::refreshStatus()
     const bool preset = m_middle->currentIndex() == 1;
     const int index = preset ? selectedPreset() : selected();
     const bool have = index >= 0;
-    for (QPushButton *b : {m_updateAll, m_updateSelected, m_changedOnly}) b->setEnabled(have);
+    for (QPushButton *b : {m_updateAll, m_updateSelected, m_changedOnly, m_compare}) b->setEnabled(have);
     if (!have) {
         m_statusLabel->setText(QStringLiteral("Select a snapshot or a preset in the library."));
         m_statusLabel->setStyleSheet(QStringLiteral("font-size:11px; color:#8a8a90;"));
@@ -1208,6 +1234,56 @@ void SnapshotPanel::refreshStatus()
     const int uses = LibraryRail::usesOf(m_engine, preset ? LibraryRail::Presets : LibraryRail::Snapshots, id);
     m_usageLabel->setVisible(uses > 0);
     m_usageLabel->setText(QStringLiteral("Used in %1 step(s): a change here applies to all of them.").arg(uses));
+}
+
+namespace {
+QString presetValueText(const QJsonValue &v); // (defined with the presets, below)
+}
+
+QDialog *SnapshotPanel::showComparison(bool otherPreset, quint64 otherId)
+{
+    const bool mine = m_middle->currentIndex() == 1;
+    const int index = mine ? selectedPreset() : selected();
+    const int otherIndex = otherPreset ? m_engine->indexOfPreset(otherId) : m_engine->indexOfSnapshot(otherId);
+    if (index < 0 || otherIndex < 0) return nullptr;
+    auto asPreset = [&](bool preset, int i) { return preset ? m_engine->preset(i) : StoredContent::toPreset(m_engine->snapshot(i)); };
+    const QString nameA = mine ? m_engine->preset(index).name : m_engine->snapshot(index).name;
+    const QString nameB = otherPreset ? m_engine->preset(otherIndex).name : m_engine->snapshot(otherIndex).name;
+    const auto differences = StoredContent::differences(asPreset(mine, index), asPreset(otherPreset, otherIndex));
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("comparisonDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("%1  ↔  %2").arg(nameA, nameB));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *summary = new QLabel(differences.empty() ? QStringLiteral("No difference in the values.")
+                                                    : QStringLiteral("%1 value(s) differ. A dash: the value is not in it.").arg(differences.size()));
+    summary->setObjectName(QStringLiteral("comparisonSummary"));
+    layout->addWidget(summary);
+    auto *table = new QTableWidget(int(differences.size()), 3);
+    table->setObjectName(QStringLiteral("comparisonTable"));
+    table->setHorizontalHeaderLabels({QStringLiteral("Value"), nameA, nameB});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->verticalHeader()->hide();
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->setColumnWidth(0, 260);
+    for (int row = 0; row < int(differences.size()); ++row) {
+        const StoredContent::Difference &d = differences[size_t(row)];
+        QString owner = d.layer ? QStringLiteral("(gone)") : QStringLiteral("Composition");
+        if (d.layer) {
+            Engine::Lock lk(&m_engine->mutex());
+            if (const Layer *l = m_engine->layer(m_engine->indexOfId(d.layer))) owner = l->name;
+        }
+        ParamInfo info;
+        const QString label = m_engine->parameterInfo(d.layer, d.path, &info) ? info.label : d.path;
+        table->setItem(row, 0, new QTableWidgetItem(owner + QStringLiteral(" › ") + label));
+        table->setItem(row, 1, new QTableWidgetItem(d.inFirst ? presetValueText(d.first) : QStringLiteral("—")));
+        table->setItem(row, 2, new QTableWidgetItem(d.inSecond ? presetValueText(d.second) : QStringLiteral("—")));
+    }
+    layout->addWidget(table, 1);
+    dialog->resize(640, 420);
+    dialog->show();
+    return dialog;
 }
 
 // The values selected in a preset take the show's: each its live value

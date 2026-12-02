@@ -58,6 +58,8 @@ public:
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
     void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
+    // The values that differ between the one selected and another snapshot or preset, in a window of their own (none: nothing selected)
+    class QDialog *showComparison(bool otherPreset, quint64 otherId);
     int activeSnapshot() const { return m_active; } // last recalled (-1: none)
     void clearActive(); // another project: nothing recalled yet
 
@@ -146,7 +148,7 @@ private:
     QWidget *m_inspector, *m_detail;
     QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
     class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
-    QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr;
+    QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr, *m_compare = nullptr;
     int m_changedCount = 0;  // the values that are not the show's, as the last look found them
     QString m_driftReason;   // a snapshot that matches in all its values but not in all (a layer more…)
     QVBoxLayout *m_detailLayout;
