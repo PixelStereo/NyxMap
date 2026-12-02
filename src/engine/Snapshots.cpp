@@ -648,11 +648,12 @@ void Engine::recallPresetCopy(Preset p)
         {
             Lock lock(&m_mutex);
             auto current = layerAnims(layerId);
-            const auto saved = [&](const QString &path) {
+            const quint64 savedLayerId = layerId;
+            const auto saved = [&, savedLayerId](const QString &path) {
                 return std::any_of(p.animations.begin(), p.animations.end(), [&](const Animation &animation) {
                     if (animation.tracks.empty()) return false;
                     const auto &track = animation.tracks.front();
-                    return track.layer == layerId && track.drives(path);
+                    return track.layer == savedLayerId && track.drives(path);
                 });
             };
             bool changed = false;
