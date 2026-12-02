@@ -131,7 +131,7 @@ void RemoteServer::onDesk(QTcpSocket *client, const QString &type, const QJsonOb
         if (!node || !node->set || !(node->access & 2)) return;
         const QJsonArray args = o.value("args").toArray();
         const bool trigger = node->type == QLatin1String("N");
-        if (!trigger && args.size() != node->type.size()) return;
+        if (!trigger && args.size() != static_cast<qsizetype>(node->type.size())) return;
         QVariantList values;
         for (int k = 0; !trigger && k < args.size(); ++k) {
             const QChar tag = node->type[k];
