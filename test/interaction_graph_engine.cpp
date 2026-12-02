@@ -4,6 +4,7 @@
 #include "SequenceFeedback.h"
 #include <pxs/Midi.h>
 #include <atomic>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QThread>
 #include <QNetworkDatagram>
@@ -236,9 +237,12 @@ int main(int argc, char **argv)
         const auto packet = osc::encode({QStringLiteral("/opacity"), QStringLiteral("f"), {0.375f}});
         check(engine.devices().online(id) && probe.writeDatagram(packet, QHostAddress::LocalHost, endpoint.port) == packet.size(),
               "send OSC to the device");
-        app.processEvents();
-        engine.renderFrame();
         double value = 0;
+        QElapsedTimer timeout;
+        timeout.start();
+        while ((!engine.devices().value(id, "/opacity", &value) || value != .375) && timeout.elapsed() < 1000)
+            app.processEvents();
+        engine.renderFrame();
         check(engine.devices().value(id, "/opacity", &value) && value == .375 &&
               engine.parameterValue(aid, "opacity").toDouble() == .375, "a device address routes into the interaction runner");
     }

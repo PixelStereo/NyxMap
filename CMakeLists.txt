@@ -712,6 +712,8 @@ if(NYXMAP_TESTS)
 
   # With the interface
   nyxmap_test_main(nyxmap_ui_tests interaction_graph_engine test/interaction_graph_engine.cpp)
+  # This test sends to the real application MIDI port, whose name is shared by NyxMap instances.
+  set_tests_properties(interaction_graph_engine PROPERTIES RUN_SERIAL TRUE)
   nyxmap_test_main(nyxmap_ui_tests output_color_state test/output_color_state.cpp)
   nyxmap_test_main(nyxmap_ui_tests color_timeline_ui test/color_timeline_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_events_ui test/timeline_events_ui.cpp)
