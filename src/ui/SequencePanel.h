@@ -127,7 +127,8 @@ private:
     QHBoxLayout *toolsLayout() const; // the flags, the clock when it fits, Edit mode
     void showEvent(QShowEvent *e) override;
     QWidget *m_clockBar = nullptr; // the show's clock: source, tempo, tap, beat
-    QHBoxLayout *m_toolbar = nullptr, *m_clockRow = nullptr;
+    QHBoxLayout *m_toolbar = nullptr, *m_clockRow = nullptr, *m_editRow = nullptr;
+    int m_toolbarState = -1; // 0: the clock beside the flags, 1: under them, 2: under them and Edit mode on a line of its own
     Sequencer::Step *stepAt(Sequencer::Sequence &s, int row) const;
     Sequencer::Step *targetAt(Sequencer::Sequence &s, int row) const;
     void insertStep(int row, bool before, quint64 snapshot = 0);

@@ -894,7 +894,9 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_sequences->setMinimumContentsLength(20); // room for 20 characters, no more
     m_sequences->setInsertPolicy(QComboBox::NoInsert);
     m_sequences->setCompleter(nullptr);
-    m_sequences->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    // Its 20 characters when there is room, but it gives way in a narrow pane (wider fonts must not widen the panel)
+    m_sequences->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    m_sequences->setMinimumWidth(96);
     m_sequences->setToolTip(QStringLiteral("The sequence GO / Stop controls. Other sequences keep playing in the background. Type here to rename it."));
     m_add = new QPushButton(QStringLiteral("+"));
     m_add->setObjectName(QStringLiteral("sequenceNew"));
@@ -979,6 +981,9 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_clockRow->addStretch();
     m_clockRow->addWidget(m_editMode);
     right->addLayout(m_clockRow); // under the menu's line until the room is there; relayoutToolbar() moves it
+    m_editRow = new QHBoxLayout; // Edit mode's line, when the clock and it do not fit on one
+    m_editRow->setContentsMargins(0, 0, 0, 0);
+    right->addLayout(m_editRow);
     clockRows->addWidget(m_clock);
     auto *clock = new QHBoxLayout;
     clock->setSpacing(4);
@@ -1440,19 +1445,33 @@ void SequenceWindow::relayoutToolbar()
     for (QWidget *w : {static_cast<QWidget *>(m_loop), static_cast<QWidget *>(m_tracking), static_cast<QWidget *>(m_beats)}) flags += w->sizeHint().width() + 10;
     const int room = width() - (m_rail && m_rail->isVisibleTo(this) ? LibraryRail::kWidth : 0) - 40;
     const bool wide = room >= fixed + flags + m_clockBar->sizeHint().width() + m_editMode->sizeHint().width() + 40;
-    const bool beside = tools->indexOf(m_clockBar) >= 0;
-    if (wide == beside) return;
+    // Under the flags, the clock and Edit mode share a line only if they fit on it: a wider font must not widen the panel
+    const bool together = width() - 40 >= m_clockBar->sizeHint().width() + m_editMode->sizeHint().width() + 12;
+    const int state = wide ? 0 : (together ? 1 : 2);
+    if (state == m_toolbarState) return;
+    m_toolbarState = state;
     tools->removeWidget(m_clockBar);
     tools->removeWidget(m_editMode);
     m_clockRow->removeWidget(m_clockBar);
     m_clockRow->removeWidget(m_editMode);
-    if (wide) {
+    m_editRow->removeWidget(m_editMode);
+    // the stretches of the previous state go: only the widgets are taken out above
+    for (QHBoxLayout *row : {tools, m_clockRow, m_editRow})
+        for (int k = row->count() - 1; k >= 0; --k)
+            if (row->itemAt(k)->spacerItem() && !(row == tools && k == 0)) delete row->takeAt(k);
+    if (state == 0) {
         tools->addWidget(m_clockBar);
         tools->addStretch();
         tools->addWidget(m_editMode);
+    } else if (state == 1) {
+        m_clockRow->insertWidget(0, m_clockBar);
+        m_clockRow->addStretch();
+        m_clockRow->addWidget(m_editMode);
     } else {
         m_clockRow->insertWidget(0, m_clockBar);
-        m_clockRow->addWidget(m_editMode);
+        m_clockRow->addStretch();
+        m_editRow->addStretch();
+        m_editRow->addWidget(m_editMode);
     }
     m_clockBar->show();
     m_editMode->show();
