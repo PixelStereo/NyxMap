@@ -447,8 +447,11 @@ void ChannelEditor::change(int index, const FixtureChannel &c)
     const bool roleChanged = r.now.role != c.role;
     r.now.role = c.role;
     r.now.value = c.value;
-    if (roleChanged) rebuild();
-    else showValues();
+    if (roleChanged) {
+        rebuild();
+    } else {
+        showValues();
+    }
     emit edited();
 }
 
