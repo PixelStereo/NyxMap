@@ -790,6 +790,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         if (m_filling) return;
         m_selectedKey = it ? it->data(0, KeyRole).toString() : QString();
         showDetail(it);
+        if (it) emit valueSelected();
     });
     // Unfolded nodes are kept from one refresh to the next
     auto remember = [this](QTreeWidgetItem *it, bool on) {
@@ -2269,6 +2270,7 @@ void SnapshotPanel::connectPresets()
         m_presetCurrent = it ? qMakePair(it->data(0, IdRole).toULongLong(), it->data(0, KeyRole).toString())
                              : qMakePair(quint64(0), QString());
         showPresetDetail(it);
+        if (it) emit valueSelected();
     });
     if (pe) {
         connect(m_presetEdit, &QPushButton::toggled, pe, &PresetEditor::setEditing);

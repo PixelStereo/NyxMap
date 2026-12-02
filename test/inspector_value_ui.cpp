@@ -1,0 +1,87 @@
+#include "SequencePanel.h"
+#include "SnapshotPanel.h"
+#include "StepInspector.h"
+#include <QApplication>
+#include <QTabBar>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
+#include <QUndoStack>
+#include <cstdio>
+
+// The value chosen in the library is edited in the inspector: its Value tab holds the editor, which comes forward when a value is
+// picked and gives way to the timing when another row of the library is chosen; a step has no Value tab
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    int failures = 0;
+    auto check = [&](bool ok, const char *why) { if (!ok) { ++failures; std::printf("FAIL inspector_value_ui: %s\n", why); } };
+
+    Engine engine;
+    engine.setFadesManual(true);
+    const quint64 layer = engine.layerId(engine.addLayer(QStringLiteral("Facade")));
+    engine.setParameter(layer, QStringLiteral("opacity"), 0.8);
+    Engine::Snapshot cue;
+    cue.name = QStringLiteral("Cue");
+    cue.layers = engine.captureLayers(true);
+    cue.composition = engine.captureComposition();
+    const quint64 cueId = engine.snapshot(engine.addSnapshot(cue)).id;
+    Sequencer::Sequence sequence;
+    sequence.name = QStringLiteral("Show");
+    sequence.steps.resize(1);
+    sequence.steps[0].snapshot = cueId;
+    engine.sequencer().setCurrent(engine.sequencer().add(sequence));
+
+    QUndoStack undo;
+    SequenceWindow list(&engine, nullptr, &undo);
+    StepInspector inspector(&engine, &list);
+    SnapshotPanel panel(&engine, &undo);
+    // As the main window wires them
+    inspector.setValuePanel(panel.detailPanel());
+    QObject::connect(&panel, &SnapshotPanel::valueSelected, &inspector, &StepInspector::showValue);
+    QObject::connect(&panel, &SnapshotPanel::contentSelected, &inspector, &StepInspector::showContent);
+    inspector.resize(520, 700);
+    inspector.show();
+    panel.resize(900, 600);
+    panel.show();
+    app.processEvents();
+
+    auto *tabs = inspector.findChild<QTabBar *>("stepInspectorTabs");
+    check(tabs && tabs->count() == 2 && tabs->tabText(1) == "Value", "the inspector has a Value tab");
+    check(panel.detailPanel() && inspector.isAncestorOf(panel.detailPanel()), "the value panel is in the inspector");
+
+    // A step: its timing, no Value tab
+    inspector.showStep();
+    app.processEvents();
+    check(tabs && !tabs->isTabVisible(1) && tabs->currentIndex() == 0, "a step has no Value tab");
+
+    // A row of the library: its timing; a value of it: the Value tab
+    auto *library = panel.listPanel()->findChild<QTreeWidget *>("snapshotList");
+    auto *values = panel.findChild<QTreeWidget *>("snapshotValues");
+    check(library && values, "the library and its values");
+    if (!library || !values) return 1;
+    for (QTreeWidgetItemIterator it(library); *it; ++it)
+        if ((*it)->data(0, Qt::UserRole + 6).toULongLong() == cueId) library->setCurrentItem(*it);
+    app.processEvents();
+    check(tabs->isTabVisible(1) && tabs->currentIndex() == 0, "a row of the library: its timing, and the Value tab is there");
+    QTreeWidgetItem *opacity = nullptr;
+    for (QTreeWidgetItemIterator it(values); *it; ++it)
+        if ((*it)->toolTip(0) == "opacity") opacity = *it;
+    check(opacity != nullptr, "the snapshot lists its opacity");
+    if (opacity) {
+        values->setCurrentItem(opacity);
+        app.processEvents();
+        check(tabs->currentIndex() == 1, "a value chosen brings the Value tab");
+        check(panel.detailPanel()->isVisibleTo(&inspector), "with its editor");
+    }
+    // Another row of the library: back to its timing
+    for (QTreeWidgetItemIterator it(library); *it; ++it)
+        if ((*it)->data(0, Qt::UserRole + 6).toULongLong() == cueId) {
+            library->setCurrentItem(nullptr);
+            library->setCurrentItem(*it);
+        }
+    app.processEvents();
+    check(tabs->currentIndex() == 0, "another row of the library gives the timing back");
+
+    if (!failures) std::printf("inspector_value_ui: ok\n");
+    return failures ? 1 : 0;
+}

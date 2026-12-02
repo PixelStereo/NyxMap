@@ -1,4 +1,5 @@
 #include "StepInspector.h"
+#include <set>
 #include "InspectorWidgets.h"
 #include "SequencePanel.h"
 #include "Widgets.h"
@@ -390,7 +391,7 @@ void StepInspector::build()
     m_tabs->setDrawBase(false);
     m_tabs->setExpanding(false);
     m_tabs->addTab(QStringLiteral("Timing"));
-    m_tabs->addTab(QStringLiteral("Content"));
+    m_tabs->addTab(QStringLiteral("Value"));
     m_tabs->setStyleSheet(QStringLiteral(
         "QTabBar::tab { background:transparent; color:#a4a4ae; padding:6px 2px; margin-right:16px; border-bottom:2px solid transparent; }"
         "QTabBar::tab:selected { color:#ececf0; border-bottom:2px solid #6fb9c4; }"));
@@ -652,12 +653,17 @@ void StepInspector::build()
     tv->addWidget(legend);
     m_pages->addWidget(m_timing);
 
-    // ---- The content page
-    m_content = new QListWidget;
-    m_content->setObjectName(QStringLiteral("stepInspectorContent"));
-    m_content->setSelectionMode(QAbstractItemView::NoSelection);
-    m_content->setFocusPolicy(Qt::NoFocus);
-    m_pages->addWidget(m_content);
+    // ---- The value page: a caption on what the content holds, then the value chosen in the library
+    m_valuePage = new QWidget;
+    m_valuePage->setObjectName(QStringLiteral("stepInspectorContent"));
+    m_valueLayout = new QVBoxLayout(m_valuePage);
+    m_valueLayout->setContentsMargins(12, 8, 12, 8);
+    m_valueLayout->setSpacing(8);
+    m_valueCaption = new QLabel;
+    m_valueCaption->setWordWrap(true);
+    m_valueCaption->setStyleSheet(QStringLiteral("font-size:11px; color:#a4a4ae;"));
+    m_valueLayout->addWidget(m_valueCaption);
+    m_pages->addWidget(m_valuePage);
 
     // ---- Nothing to show
     m_placeholder = new QLabel;
@@ -822,7 +828,23 @@ void StepInspector::showContent(bool preset, quint64 id)
     m_mode = Mode::Content;
     m_preset = preset;
     m_id = id;
+    QSignalBlocker blocker(m_tabs);
+    m_tabs->setCurrentIndex(0); // another row of the library: its timing; a value of it brings the Value tab (showValue)
     refresh();
+}
+
+void StepInspector::showValue()
+{
+    if (m_mode != Mode::Content) return;
+    m_tabs->setTabVisible(1, true);
+    m_tabs->setCurrentIndex(1); // refreshes
+}
+
+void StepInspector::setValuePanel(QWidget *panel)
+{
+    if (!panel || !m_valueLayout) return;
+    m_valueLayout->addWidget(panel, 1);
+    panel->show();
 }
 
 void StepInspector::load()
@@ -918,7 +940,7 @@ void StepInspector::refresh()
             top->setFixedHeight(std::min(std::max(120, height() * 45 / 100), m_top->sizeHint().height() + 2));
     } else if (m_tabs->currentIndex() == 1) {
         fillContentTab();
-        m_pages->setCurrentWidget(m_content);
+        m_pages->setCurrentWidget(m_valuePage);
     } else {
         fillCard();
         fillUsage();
@@ -933,6 +955,9 @@ void StepInspector::refresh()
 
 void StepInspector::fillHeader()
 {
+    // The Value tab is the library's content: a step, or a profile, shows its timing
+    m_tabs->setTabVisible(1, m_mode == Mode::Content && m_valid);
+    if (!m_tabs->isTabVisible(1) && m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
     const bool step = m_mode == Mode::Step && m_valid;
     if (!m_valid) {
         m_crumb->setText(QStringLiteral("TIMING"));
@@ -1383,23 +1408,15 @@ void StepInspector::fillProfileLines()
 
 void StepInspector::fillContentTab()
 {
-    m_content->clear();
-    std::map<QString, std::map<QString, int>> counts;
-    std::vector<QString> owners;
-    std::map<QString, QString> names;
+    std::set<QString> owners;
+    int values = 0;
     for (const Engine::StepTimingRow &row : m_report.rows) {
-        if (!names.count(row.owner)) { owners.push_back(row.owner); names[row.owner] = row.ownerName; }
-        counts[row.owner][row.categoryName] += int(row.paths.size());
+        owners.insert(row.owner);
+        values += int(row.paths.size());
     }
-    auto *intro = new QListWidgetItem(QStringLiteral("What this %1 recalls. Its values are shared by every step that recalls it; each step sets its own timing.").arg(m_preset ? "preset" : "snapshot"), m_content);
-    intro->setFlags(Qt::NoItemFlags);
-    for (const QString &owner : owners) {
-        QStringList parts;
-        for (const auto &[category, n] : counts[owner]) parts << QStringLiteral("%1 %2").arg(category).arg(n);
-        auto *item = new QListWidgetItem(QStringLiteral("%1 — %2").arg(names[owner], parts.join(QStringLiteral(" · "))), m_content);
-        item->setFlags(Qt::NoItemFlags);
-        item->setForeground(QColor(0xec, 0xec, 0xf0));
-    }
+    m_valueCaption->setText(QStringLiteral("This %1 holds %2 value(s) in %3 place(s). A change here is the content's own: "
+                                           "it applies to every step that recalls it. Choose a value in the list on the left.")
+                                .arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")).arg(values).arg(int(owners.size())));
 }
 
 // ---------------------------------------------------------------------------

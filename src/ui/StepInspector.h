@@ -15,6 +15,7 @@ class QPushButton;
 class QStackedWidget;
 class QTabBar;
 class QToolButton;
+class QVBoxLayout;
 class QTreeWidget;
 class QTreeWidgetItem;
 class NumberBox;
@@ -30,12 +31,16 @@ class StepInspector : public QWidget
     Q_OBJECT
 public:
     StepInspector(Engine *engine, SequenceWindow *sequences, QWidget *parent = nullptr);
+    // The editor of the value chosen in the library (its value, time, delay and curve), in the Value tab: the inspector of a
+    // snapshot or a preset holds it, as it holds its timing
+    void setValuePanel(QWidget *panel);
 
 public slots:
     void showProfile(quint64 id);              // a timing profile, edited here
     void showStep();                           // the sequence list's current step
     void showContent(bool preset, quint64 id); // a snapshot or a preset of the library
     void refresh();                            // something changed: the same subject, read again
+    void showValue();                          // the Value tab: a value of the content chosen in the library
 
 private:
     enum class Mode { None, Step, Content, Profile };
@@ -104,7 +109,10 @@ private:
     QWidget *m_timing = nullptr, *m_top = nullptr, *m_card = nullptr;
     QFrame *m_banner = nullptr;
     QLabel *m_bannerText = nullptr;
-    QListWidget *m_usage = nullptr, *m_content = nullptr;
+    QListWidget *m_usage = nullptr;
+    QWidget *m_valuePage = nullptr;   // the Value tab: what the content holds, and the value chosen in the library
+    QVBoxLayout *m_valueLayout = nullptr;
+    QLabel *m_valueCaption = nullptr;
     SegmentedControl *m_modes = nullptr;
     NumberBox *m_seconds = nullptr;
     QToolButton *m_curve = nullptr;

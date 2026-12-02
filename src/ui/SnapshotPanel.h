@@ -51,6 +51,7 @@ class SnapshotPanel : public QWidget
 public:
     SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent = nullptr);
     QWidget *listPanel() const; // shared library column; inspection stays in this panel
+    QWidget *detailPanel() const { return m_detail; } // the value chosen, on the right: the window may take it into its inspector
     void refresh(); // snapshots changed (project opened…)
     void setMode(int mode); // 0 Snapshots, 1 Presets; the main bottom tab controls which list/inspector is shown
     void recall(int i, double fadeOverride = -1);
@@ -61,6 +62,7 @@ public:
 
 signals:
     void contentSelected(bool preset, quint64 id); // a snapshot or a preset of the list was chosen
+    void valueSelected(); // a value of what it holds was chosen: its editor is the detail pane
     void modeChanged(int mode); // if selection changes from an inspector/preset editor
     void edited();   // snapshots changed: the project is modified
     void recalled(); // the layers changed
