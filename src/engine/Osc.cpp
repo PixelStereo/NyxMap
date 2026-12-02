@@ -543,6 +543,9 @@ void OscNamespace::build()
                 n.set = setter([e, id](const QVariantList &a) { return a.size() >= 3 && e->setControlColor(id, num(a[0]), num(a[1]), num(a[2])); });
                 break;
             }
+            case ShowControl::Kind::Text:
+                // Text controls have no numeric OSC address.
+                break;
             }
         }
         m_tree.add(toUtf8(QString("/control"))).description = toUtf8(QString("Controls"));
@@ -767,7 +770,7 @@ void OscNamespace::complete()
             else if (path == "/clock/running" || name == "mode" || name == "active") hi = name == "mode" ? 2 : 1;
             else if (name == "step" || name == "current") lo = 1;
             else if (path == "/composition/fps/measured") hi = 1000;
-            for (int k = 0; k < node->type.size(); ++k) node->range.push_back(minMax(lo, hi));
+            for (size_t k = 0; k < node->type.size(); ++k) node->range.push_back(minMax(lo, hi));
             if (node->clip.empty() && (node->access & 2)) node->clip = "both";
         }
         if (node->access == 3 && !node->defaultValue) {
