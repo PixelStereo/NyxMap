@@ -536,11 +536,11 @@ jobs:
     name: macOS (${{ matrix.label }}) + tests
     runs-on: ${{ matrix.runner }}
     needs: [scope, media]
-    # The Intel build is made for a release (a tag or a manual run) and attached when it passes; it never blocks the release
-    continue-on-error: ${{ matrix.optional || false }}
+    # Intel failures are allowed only outside package builds.
+    continue-on-error: ${{ matrix.arch == 'x64' && needs.scope.outputs.package != 'true' }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"},{"runner":"macos-15-intel","arch":"x64","label":"Intel","optional":true}]}' || '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"}]}') }}
+      matrix: ${{ fromJSON((github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"},{"runner":"macos-15-intel","arch":"x64","label":"Intel"}]}' || '{"include":[{"runner":"macos-latest","arch":"arm64","label":"Apple Silicon"}]}') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -556,7 +556,7 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
-        run: brew install ffmpeg pkg-config ccache
+        run: brew install ffmpeg pkg-config ccache nasm
       - uses: ./.github/actions/qt
       - name: Compiler cache
         uses: ./.github/actions/ccache
@@ -761,6 +761,7 @@ jobs:
         with:
           name: NyxMap-macos-${{ matrix.arch }}
           path: NyxMap-macos*.zip
+          if-no-files-found: error
 
   windows:
     if: needs.scope.outputs.windows == 'true'
