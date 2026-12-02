@@ -301,7 +301,7 @@ void TimelineTrackRow::selectColor(const QString &path)
     t.event = false;
     t.axes.clear();
     t.oscillator = false;
-    AnimKey key{0, 0, 0, {}}
+    AnimKey key{0, 0, 0, {}};
     m_e->animColorValue(t.layer, path, &key.rgb);
     t.keys = {key};
     fill();

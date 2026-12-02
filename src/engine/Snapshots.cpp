@@ -1262,9 +1262,25 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
         if (locked) continue; // a locked layer is not changed by a snapshot
         if (idx < 0 && !o.contains("source") && !o.value("group").toBool())
             continue;
-        if (idx < 0) { // removed since: recreated at the bottom (its animations as the snapshot has them)
+        if (idx < 0) { // removed since: recreated at its place in the snapshot's order (its animations as the snapshot has them)
             takeOver(id, {}, true);
-            const int at = insertLayerJson(layerCount(), incomingState({}));
+            int where = -1;
+            {
+                Lock lk(&m_mutex);
+                int pos = 0;
+                while (pos < layers.size() && layers.at(pos).toObject().value("id").toString().toULongLong() != id) ++pos;
+                // Right after the nearest layer before it in the snapshot that still exists (the ones before it were already
+                // put back); else right before the nearest one after it
+                for (int k = pos - 1; k >= 0 && where < 0; --k) {
+                    const int found = indexOfId(layers.at(k).toObject().value("id").toString().toULongLong());
+                    if (found >= 0) where = found + 1;
+                }
+                for (int k = pos + 1; k < layers.size() && where < 0; ++k) {
+                    const int found = indexOfId(layers.at(k).toObject().value("id").toString().toULongLong());
+                    if (found >= 0) where = found;
+                }
+            }
+            const int at = insertLayerJson(where >= 0 ? where : layerCount(), incomingState({}));
             scheduleIncoming();
             Lock lk(&m_mutex);
             if (Layer *l = layer(at))
