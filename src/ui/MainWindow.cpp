@@ -635,6 +635,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         m_workspaceTabs->setCurrentIndex(1); // the library
         m_snapshots->selectContent(preset, id);
     });
+    connect(inspector, &StepInspector::contentEditRequested, m_snapshots, &SnapshotPanel::selectContent); // a step's Edit view: its content, in the sheet
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);

@@ -16,6 +16,7 @@ class QStackedWidget;
 class QTabBar;
 class QToolButton;
 class QVBoxLayout;
+class QTableWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class NumberBox;
@@ -42,6 +43,9 @@ signals:
     void valuesRequested(const QString &owner, const QString &path);
     // The step's content is to be edited: the snapshot or preset it recalls, to be chosen in the library
     void contentRequested(bool preset, quint64 id);
+    // The Edit view of a step's content: the snapshot or preset it recalls is to be chosen in the library, for its values to show here
+    // (the library keeps its tab, and the inspector stays on the step)
+    void contentEditRequested(bool preset, quint64 id);
 
 public slots:
     void showProfile(quint64 id);              // a timing profile, edited here
@@ -62,7 +66,9 @@ private:
     void fillCard();
     void fillLanes();
     void fillUsage();
-    void fillContentTab();
+    void fillContentTab();                         // the Content tab: Inspect, Edit or Diff for a step, the sheet for the library
+    void fillInspect();                            // Inspect: what the step's content holds, read only
+    void fillDiff();                               // Diff: what differs from the content of the step before
     void updateBulk();
     std::vector<Usage> usagesOf(bool preset, quint64 id) const;
     void edit(const std::function<void(StepFade &)> &change); // the step's timing changed: one undo step
@@ -95,6 +101,10 @@ private:
     std::vector<SequenceWindow::CurrentStep> m_selected;
     bool m_preset = false;
     quint64 m_id = 0;
+    quint64 m_prevSnapshot = 0, m_prevPreset = 0; // what the step before the one shown recalls
+    bool m_holdStep = false;      // the library is being asked to select the step's content: the inspector stays on the step
+    bool m_editShown = false, m_editPreset = false;
+    quint64 m_editId = 0;         // the content the sheet was last asked to show for the Edit view
     QString m_number;          // the step's, in the list
     QString m_name, m_chip;
     StepFade m_fade;           // what the step says (or the profile's, or none): what is edited
@@ -124,6 +134,13 @@ private:
     QVBoxLayout *m_valueLayout = nullptr;
     class QSplitter *m_valueSplit = nullptr;
     QLabel *m_valueCaption = nullptr;
+    SegmentedControl *m_contentModes = nullptr; // a step's content: Inspect, Edit, Diff vs the step before
+    QStackedWidget *m_contentPages = nullptr;
+    QTreeWidget *m_inspectTree = nullptr;
+    QWidget *m_diffPage = nullptr;
+    QVBoxLayout *m_diffLayout = nullptr;
+    QLabel *m_diffSummary = nullptr;
+    QTableWidget *m_diffTable = nullptr;
     SegmentedControl *m_modes = nullptr;
     NumberBox *m_seconds = nullptr;
     QToolButton *m_curve = nullptr;

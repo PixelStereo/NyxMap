@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QTabBar>
 #include <QTableWidget>
 #include <QToolButton>
@@ -86,7 +87,7 @@ int main(int argc, char **argv)
     }
 
     // The mode, from the step's card: Scale starts from the snapshot's whole length (6 s: 1 s + 5 s)
-    auto *mode = inspector.findChild<SegmentedControl *>();
+    auto *mode = inspector.findChild<SegmentedControl *>("stepTimingModes");
     QToolButton *scale = nullptr;
     if (mode) for (auto *b : mode->findChildren<QToolButton *>()) if (b->text() == "Scale") scale = b;
     check(scale != nullptr, "the mode buttons");
@@ -176,7 +177,7 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents();
         auto *note = inspector.findChild<QLabel *>("stepInspectorMultiNote");
         check(note && !note->isHidden() && lanes->isHidden(), "several steps: their lines give way to a note");
-        auto *seg = inspector.findChild<SegmentedControl *>();
+        auto *seg = inspector.findChild<SegmentedControl *>("stepTimingModes");
         QToolButton *uniform = nullptr;
         if (seg) for (auto *b : seg->findChildren<QToolButton *>()) if (b->text() == "Uniform") uniform = b;
         check(uniform != nullptr, "the mode buttons stay");
@@ -220,7 +221,7 @@ int main(int argc, char **argv)
             check(played.mode == StepFade::Mode::Uniform && std::abs(played.seconds - 0.5) < 1e-9, "it plays the profile's timing");
             check(std::abs(engine.sequencer().stepDuration(current(0)) - 0.5) < 1e-6, "and lasts as the profile says");
             // Follow chosen over the profile's Uniform: the step's own
-            auto *seg = inspector.findChild<SegmentedControl *>();
+            auto *seg = inspector.findChild<SegmentedControl *>("stepTimingModes");
             QToolButton *follow = nullptr;
             if (seg) for (auto *b : seg->findChildren<QToolButton *>()) if (b->text() == "Follow") follow = b;
             if (follow) {
@@ -290,6 +291,44 @@ int main(int argc, char **argv)
         if (edit) edit->click();
         check(asked && !askedPreset && askedId == current(0).snapshot, "and names the snapshot it recalls");
         QObject::disconnect(link);
+    }
+
+    // A step's content: inspect it, edit it, or see what it changes from the step before
+    {
+        inspector.showStep();
+        steps->setCurrentCell(1, 1);
+        QCoreApplication::processEvents();
+        auto *tabBar = inspector.findChild<QTabBar *>("stepInspectorTabs");
+        check(tabBar && tabBar->isTabVisible(1) && tabBar->tabText(1) == "Content", "a step has a Content tab");
+        check(list.currentStep().prevSnapshot == current(0).snapshot && list.currentStep().prevSnapshot != 0, "a step knows the one before it");
+        if (tabBar) tabBar->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        auto *pages = inspector.findChild<QStackedWidget *>("stepContentPages");
+        auto *modes = inspector.findChild<SegmentedControl *>("stepContentModes");
+        check(pages && modes && modes->isVisibleTo(&inspector), "the Content tab offers Inspect, Edit and Diff");
+        if (pages && modes) {
+            check(pages->currentIndex() == 0, "it opens on Inspect");
+            auto *tree = inspector.findChild<QTreeWidget *>("stepContentInspect");
+            check(tree && tree->topLevelItemCount() >= 1, "Inspect lists what the content holds");
+            modes->setCurrentIndex(2);
+            emit modes->activated(2);
+            QCoreApplication::processEvents();
+            check(pages->currentIndex() == 2 && inspector.findChild<QTableWidget *>("stepContentDiffTable"), "Diff compares with the step before");
+            steps->setCurrentCell(0, 1);
+            QCoreApplication::processEvents();
+            check(!inspector.findChild<QTableWidget *>("stepContentDiffTable"), "the first step has nothing before it");
+            bool asked = false;
+            auto link = QObject::connect(&inspector, &StepInspector::contentEditRequested, &inspector, [&](bool, quint64 id) { asked = id == current(0).snapshot; });
+            modes->setCurrentIndex(1);
+            emit modes->activated(1);
+            QCoreApplication::processEvents();
+            check(pages->currentIndex() == 1 && asked, "Edit shows the sheet of the step's content, the inspector staying on the step");
+            QObject::disconnect(link);
+            modes->setCurrentIndex(0);
+            emit modes->activated(0);
+        }
+        if (tabBar) tabBar->setCurrentIndex(0);
+        QCoreApplication::processEvents();
     }
 
     // A step that shares its snapshot with another: a copy of its own

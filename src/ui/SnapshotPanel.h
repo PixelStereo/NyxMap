@@ -21,6 +21,15 @@ class QTreeWidgetItem;
 class QPushButton;
 class QVBoxLayout;
 
+class QTableWidget;
+// A stored content (a preset, or a snapshot through StoredContent::toPreset) as lists: where a value is named, how it reads, and the
+// table of the values that differ between two of them (a dash: not in it). The comparison window and the step inspector show the same
+QString contentValueText(const QJsonValue &value);
+QString contentValueName(Engine *engine, quint64 layer, const QString &path); // "Layer › Label"
+Engine::Preset contentAsPreset(Engine *engine, bool preset, quint64 id, QString *name = nullptr); // empty and nameless if it is gone
+QTableWidget *contentDifferenceTable(Engine *engine, const Engine::Preset &first, const Engine::Preset &second,
+                                     const QString &nameFirst, const QString &nameSecond, int *count = nullptr);
+
 // Drag and drop of a snapshot (onto a step of a sequence): its id, as text
 inline constexpr const char *kSnapshotMime = "application/x-nyxmap-snapshot";
 

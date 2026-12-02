@@ -3,6 +3,7 @@
 #include <set>
 #include "InspectorWidgets.h"
 #include "SequencePanel.h"
+#include "SnapshotPanel.h"
 #include "Widgets.h"
 
 #include <QAction>
@@ -26,6 +27,7 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTableWidget>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -495,6 +497,7 @@ void StepInspector::build()
     auto *modeLabel = new QLabel(QStringLiteral("Mode"));
     modeLabel->setProperty("dim", true);
     m_modes = new SegmentedControl;
+    m_modes->setObjectName(QStringLiteral("stepTimingModes"));
     m_modes->setFixedHeight(26);
     m_modes->addItem(QStringLiteral("Follow"), 0, QStringLiteral("Values with a time of their own keep it; the others take the step's time"));
     m_modes->addItem(QStringLiteral("Scale"), 1, QStringLiteral("Every stored time and delay stretched together: the longest ends at the step's time"));
@@ -687,14 +690,48 @@ void StepInspector::build()
     m_valueLayout = new QVBoxLayout(m_valuePage);
     m_valueLayout->setContentsMargins(12, 8, 12, 8);
     m_valueLayout->setSpacing(8);
+    // A step's content is looked at three ways: what it holds, edited, or what it changes from the step before
+    m_contentModes = new SegmentedControl;
+    m_contentModes->setObjectName(QStringLiteral("stepContentModes"));
+    m_contentModes->addItem(QStringLiteral("Inspect"), {}, QStringLiteral("What this step's snapshot or preset holds, read only"));
+    m_contentModes->addItem(QStringLiteral("Edit"), {}, QStringLiteral("Change its values: the snapshot or preset itself changes"));
+    m_contentModes->addItem(QStringLiteral("Diff"), {}, QStringLiteral("What differs from the content of the step before"));
+    m_contentModes->setCurrentIndex(0);
+    m_valueLayout->addWidget(m_contentModes);
     m_valueCaption = new QLabel;
     m_valueCaption->setWordWrap(true);
     m_valueCaption->setStyleSheet(QStringLiteral("font-size:11px; color:#a4a4ae;"));
     m_valueLayout->addWidget(m_valueCaption);
+    m_contentPages = new QStackedWidget;
+    m_contentPages->setObjectName(QStringLiteral("stepContentPages"));
+    m_inspectTree = new QTreeWidget;
+    m_inspectTree->setObjectName(QStringLiteral("stepContentInspect"));
+    m_inspectTree->setColumnCount(3);
+    m_inspectTree->setHeaderLabels({QStringLiteral("Value"), QStringLiteral("Stored"), QStringLiteral("Time")});
+    m_inspectTree->setRootIsDecorated(true);
+    m_inspectTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_inspectTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_inspectTree->header()->setStretchLastSection(false);
+    m_inspectTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_inspectTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_inspectTree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_contentPages->addWidget(m_inspectTree);
     m_valueSplit = new QSplitter(Qt::Vertical);
     m_valueSplit->setObjectName(QStringLiteral("stepInspectorValueSplit"));
     m_valueSplit->setChildrenCollapsible(false);
-    m_valueLayout->addWidget(m_valueSplit, 1);
+    m_contentPages->addWidget(m_valueSplit);
+    m_diffPage = new QWidget;
+    m_diffPage->setObjectName(QStringLiteral("stepContentDiff"));
+    m_diffLayout = new QVBoxLayout(m_diffPage);
+    m_diffLayout->setContentsMargins(0, 0, 0, 0);
+    m_diffLayout->setSpacing(6);
+    m_diffSummary = new QLabel;
+    m_diffSummary->setObjectName(QStringLiteral("stepContentDiffSummary"));
+    m_diffSummary->setWordWrap(true);
+    m_diffLayout->addWidget(m_diffSummary);
+    m_contentPages->addWidget(m_diffPage);
+    m_valueLayout->addWidget(m_contentPages, 1);
+    connect(m_contentModes, &SegmentedControl::activated, this, [this] { refresh(); });
     m_pages->addWidget(m_valuePage);
 
     // ---- Nothing to show
@@ -844,6 +881,10 @@ void StepInspector::build()
 
 void StepInspector::showStep()
 {
+    if (m_mode != Mode::Step) { // from the library or a profile: the timing first
+        QSignalBlocker blocker(m_tabs);
+        m_tabs->setCurrentIndex(0);
+    }
     m_mode = Mode::Step;
     refresh();
 }
@@ -857,6 +898,7 @@ void StepInspector::showProfile(quint64 id)
 
 void StepInspector::showContent(bool preset, quint64 id)
 {
+    if (m_holdStep) return; // the Edit view chose it in the library: the inspector stays on the step
     m_mode = Mode::Content;
     m_preset = preset;
     m_id = id;
@@ -908,6 +950,8 @@ void StepInspector::load()
         m_fade = cs.fade;
         m_resolved = m_engine->sequencer().resolvedFade(m_fade);
         m_number = cs.number;
+        m_prevSnapshot = cs.prevSnapshot;
+        m_prevPreset = cs.prevPreset;
     } else if (m_mode == Mode::Content) {
         m_fade = StepFade();
         m_resolved = StepFade();
@@ -992,8 +1036,9 @@ void StepInspector::refresh()
 
 void StepInspector::fillHeader()
 {
-    // The Value tab is the library's content: a step, or a profile, shows its timing
-    m_tabs->setTabVisible(1, m_mode == Mode::Content && m_valid);
+    // The second tab is the content: the library's (Value: its sheet) or a step's (Content: inspect, edit, diff); a profile has none
+    m_tabs->setTabVisible(1, (m_mode == Mode::Content || (m_mode == Mode::Step && !m_multi)) && m_valid);
+    m_tabs->setTabText(1, m_mode == Mode::Step ? QStringLiteral("Content") : QStringLiteral("Value"));
     if (!m_tabs->isTabVisible(1) && m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
     const bool step = m_mode == Mode::Step && m_valid;
     if (!m_valid) {
@@ -1451,6 +1496,18 @@ void StepInspector::fillProfileLines()
 
 void StepInspector::fillContentTab()
 {
+    const bool step = m_mode == Mode::Step;
+    m_contentModes->setVisible(step);
+    const int view = step ? m_contentModes->currentIndex() : 1; // the library's content is its sheet, edited
+    m_contentPages->setCurrentIndex(view);
+    if (view == 0) {
+        fillInspect();
+        return;
+    }
+    if (view == 2) {
+        fillDiff();
+        return;
+    }
     std::set<QString> owners;
     int values = 0;
     for (const Engine::StepTimingRow &row : m_report.rows) {
@@ -1459,6 +1516,67 @@ void StepInspector::fillContentTab()
     }
     m_valueCaption->setText(QStringLiteral("%1 value(s) in %2 place(s) — edited here, the %3 itself changes")
                                 .arg(values).arg(int(owners.size())).arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")));
+    if (step && (!m_editShown || m_editPreset != m_preset || m_editId != m_id)) { // the sheet shows this step's content
+        m_editShown = true;
+        m_editPreset = m_preset;
+        m_editId = m_id;
+        m_holdStep = true;
+        emit contentEditRequested(m_preset, m_id);
+        m_holdStep = false;
+    }
+}
+
+void StepInspector::fillInspect()
+{
+    m_inspectTree->clear();
+    QString name;
+    const Engine::Preset content = contentAsPreset(m_engine, m_preset, m_id, &name);
+    m_valueCaption->setText(QStringLiteral("%1 value(s) in %2 — read only. Edit changes them, Diff compares with the step before")
+                                .arg(int(content.values.size())).arg(name));
+    std::map<quint64, QTreeWidgetItem *> owners;
+    std::vector<quint64> order;
+    for (const Engine::PresetValue &v : content.values) {
+        const QString full = contentValueName(m_engine, v.layer, v.path);
+        const int cut = full.indexOf(QStringLiteral(" › "));
+        auto found = owners.find(v.layer);
+        if (found == owners.end()) {
+            auto *top = new QTreeWidgetItem(m_inspectTree, {cut < 0 ? full : full.left(cut)});
+            QFont f = top->font(0);
+            f.setBold(true);
+            top->setFont(0, f);
+            found = owners.emplace(v.layer, top).first;
+        }
+        const QString time = v.time < 0 ? QStringLiteral("follow") : QStringLiteral("%1 s").arg(secondsText(v.time));
+        auto *item = new QTreeWidgetItem(found->second, {cut < 0 ? full : full.mid(cut + 3), contentValueText(v.value), time});
+        item->setToolTip(0, v.path);
+    }
+    m_inspectTree->expandAll();
+}
+
+void StepInspector::fillDiff()
+{
+    if (m_diffTable) {
+        m_diffLayout->removeWidget(m_diffTable);
+        delete m_diffTable;
+        m_diffTable = nullptr;
+    }
+    const bool preset = m_prevPreset != 0;
+    const quint64 previous = preset ? m_prevPreset : m_prevSnapshot;
+    if (!previous) {
+        m_valueCaption->setText(QStringLiteral("Nothing before this step to compare with."));
+        m_diffSummary->setText(QStringLiteral("This is the first step that recalls a snapshot or a preset."));
+        return;
+    }
+    QString thisName, beforeName;
+    const Engine::Preset now = contentAsPreset(m_engine, m_preset, m_id, &thisName);
+    const Engine::Preset before = contentAsPreset(m_engine, preset, previous, &beforeName);
+    int count = 0;
+    m_diffTable = contentDifferenceTable(m_engine, before, now, QStringLiteral("Before: %1").arg(beforeName), QStringLiteral("This step: %1").arg(thisName), &count);
+    m_diffTable->setObjectName(QStringLiteral("stepContentDiffTable"));
+    m_diffLayout->addWidget(m_diffTable, 1);
+    m_valueCaption->setText(QStringLiteral("This step's content against the step before it"));
+    m_diffSummary->setText(count == 0 ? QStringLiteral("No difference in the values.")
+                                      : QStringLiteral("%1 value(s) change. A dash: the value is not in it.").arg(count));
 }
 
 // ---------------------------------------------------------------------------

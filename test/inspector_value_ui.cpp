@@ -47,14 +47,14 @@ int main(int argc, char **argv)
     app.processEvents();
 
     auto *tabs = inspector.findChild<QTabBar *>("stepInspectorTabs");
-    check(tabs && tabs->count() == 2 && tabs->tabText(1) == "Value", "the inspector has a Value tab");
+    check(tabs && tabs->count() == 2, "the inspector has a second tab");
     check(panel.detailPanel() && inspector.isAncestorOf(panel.detailPanel()) && panel.valuesPanel() && inspector.isAncestorOf(panel.valuesPanel()),
           "the sheet of values and the editor of a value are in the inspector");
 
-    // A step: its timing, no Value tab
+    // A step: its timing first, and a Content tab (inspect, edit, diff)
     inspector.showStep();
     app.processEvents();
-    check(tabs && !tabs->isTabVisible(1) && tabs->currentIndex() == 0, "a step has no Value tab");
+    check(tabs && tabs->currentIndex() == 0, "a step opens on its timing");
 
     // A row of the library: its timing; a value of it: the Value tab
     auto *library = panel.listPanel()->findChild<QTreeWidget *>("snapshotList");
@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     for (QTreeWidgetItemIterator it(library); *it; ++it)
         if ((*it)->data(0, Qt::UserRole + 6).toULongLong() == cueId) library->setCurrentItem(*it);
     app.processEvents();
-    check(tabs->isTabVisible(1) && tabs->currentIndex() == 1, "a row of the library opens on its values");
+    check(tabs->isTabVisible(1) && tabs->currentIndex() == 1 && tabs->tabText(1) == "Value", "a row of the library opens on its values (Value tab)");
     tabs->setCurrentIndex(0); // the timing, when asked for
     QTreeWidgetItem *opacity = nullptr;
     for (QTreeWidgetItemIterator it(values); *it; ++it)

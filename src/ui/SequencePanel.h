@@ -70,6 +70,7 @@ public:
         int sequence = -1;
         QString number;   // "4", "2.2"
         quint64 snapshot = 0, preset = 0;
+        quint64 prevSnapshot = 0, prevPreset = 0; // what the step before it recalls (none: the first one)
         StepFade fade;
     };
     CurrentStep currentStep() const;

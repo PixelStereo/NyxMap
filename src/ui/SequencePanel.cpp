@@ -1804,6 +1804,13 @@ SequenceWindow::CurrentStep SequenceWindow::currentStep() const
     c.preset = st->preset;
     c.fade = st->fade();
     if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
+    for (int before = row - 1; before >= 0; --before) { // the step before it that recalls something
+        const Sequencer::Step *p = stepAt(s, before);
+        if (!p || !p->actions.empty() || !(p->snapshot || p->preset)) continue;
+        c.prevSnapshot = p->snapshot;
+        c.prevPreset = p->preset;
+        break;
+    }
     return c;
 }
 

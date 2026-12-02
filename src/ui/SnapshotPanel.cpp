@@ -1366,50 +1366,27 @@ void SnapshotPanel::refreshStatus()
                                     : QStringLiteral("· used in %1 steps: a change here applies to all of them").arg(uses));
 }
 
-namespace {
-QString presetValueText(const QJsonValue &v); // (defined with the presets, below)
-}
-
 QDialog *SnapshotPanel::showComparison(bool otherPreset, quint64 otherId)
 {
     const bool mine = m_middle->currentIndex() == 1;
     const int index = mine ? selectedPreset() : selected();
     const int otherIndex = otherPreset ? m_engine->indexOfPreset(otherId) : m_engine->indexOfSnapshot(otherId);
     if (index < 0 || otherIndex < 0) return nullptr;
-    auto asPreset = [&](bool preset, int i) { return preset ? m_engine->preset(i) : StoredContent::toPreset(m_engine->snapshot(i)); };
     const QString nameA = mine ? m_engine->preset(index).name : m_engine->snapshot(index).name;
     const QString nameB = otherPreset ? m_engine->preset(otherIndex).name : m_engine->snapshot(otherIndex).name;
-    const auto differences = StoredContent::differences(asPreset(mine, index), asPreset(otherPreset, otherIndex));
+    int count = 0;
+    auto *table = contentDifferenceTable(m_engine, contentAsPreset(m_engine, mine, mine ? m_engine->preset(index).id : m_engine->snapshot(index).id),
+                                         contentAsPreset(m_engine, otherPreset, otherId), nameA, nameB, &count);
     auto *dialog = new QDialog(this);
     dialog->setObjectName(QStringLiteral("comparisonDialog"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QStringLiteral("%1  ↔  %2").arg(nameA, nameB));
     auto *layout = new QVBoxLayout(dialog);
-    auto *summary = new QLabel(differences.empty() ? QStringLiteral("No difference in the values.")
-                                                    : QStringLiteral("%1 value(s) differ. A dash: the value is not in it.").arg(differences.size()));
+    auto *summary = new QLabel(count == 0 ? QStringLiteral("No difference in the values.")
+                                          : QStringLiteral("%1 value(s) differ. A dash: the value is not in it.").arg(count));
     summary->setObjectName(QStringLiteral("comparisonSummary"));
     layout->addWidget(summary);
-    auto *table = new QTableWidget(int(differences.size()), 3);
-    table->setObjectName(QStringLiteral("comparisonTable"));
-    table->setHorizontalHeaderLabels({QStringLiteral("Value"), nameA, nameB});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->verticalHeader()->hide();
-    table->horizontalHeader()->setStretchLastSection(true);
-    table->setColumnWidth(0, 260);
-    for (int row = 0; row < int(differences.size()); ++row) {
-        const StoredContent::Difference &d = differences[size_t(row)];
-        QString owner = d.layer ? QStringLiteral("(gone)") : QStringLiteral("Composition");
-        if (d.layer) {
-            Engine::Lock lk(&m_engine->mutex());
-            if (const Layer *l = m_engine->layer(m_engine->indexOfId(d.layer))) owner = l->name;
-        }
-        ParamInfo info;
-        const QString label = m_engine->parameterInfo(d.layer, d.path, &info) ? info.label : d.path;
-        table->setItem(row, 0, new QTableWidgetItem(owner + QStringLiteral(" › ") + label));
-        table->setItem(row, 1, new QTableWidgetItem(d.inFirst ? presetValueText(d.first) : QStringLiteral("—")));
-        table->setItem(row, 2, new QTableWidgetItem(d.inSecond ? presetValueText(d.second) : QStringLiteral("—")));
-    }
+    table->setParent(dialog);
     layout->addWidget(table, 1);
     dialog->resize(640, 420);
     dialog->show();
@@ -2530,6 +2507,56 @@ QString presetValueText(const QJsonValue &v)
     return QStringLiteral("—");
 }
 } // namespace
+
+QString contentValueText(const QJsonValue &value) { return presetValueText(value); }
+
+QString contentValueName(Engine *engine, quint64 layer, const QString &path)
+{
+    QString owner = layer ? QStringLiteral("(gone)") : QStringLiteral("Composition");
+    if (layer) {
+        Engine::Lock lk(&engine->mutex());
+        if (const Layer *l = engine->layer(engine->indexOfId(layer))) owner = l->name;
+    }
+    ParamInfo info;
+    const QString label = engine->parameterInfo(layer, path, &info) ? info.label : path;
+    return owner + QStringLiteral(" › ") + label;
+}
+
+Engine::Preset contentAsPreset(Engine *engine, bool preset, quint64 id, QString *name)
+{
+    if (preset) {
+        const int i = engine->indexOfPreset(id);
+        if (i < 0) return {};
+        if (name) *name = engine->preset(i).name;
+        return engine->preset(i);
+    }
+    const int i = engine->indexOfSnapshot(id);
+    if (i < 0) return {};
+    if (name) *name = engine->snapshot(i).name;
+    return StoredContent::toPreset(engine->snapshot(i));
+}
+
+QTableWidget *contentDifferenceTable(Engine *engine, const Engine::Preset &first, const Engine::Preset &second,
+                                     const QString &nameFirst, const QString &nameSecond, int *count)
+{
+    const auto differences = StoredContent::differences(first, second);
+    if (count) *count = int(differences.size());
+    auto *table = new QTableWidget(int(differences.size()), 3);
+    table->setObjectName(QStringLiteral("comparisonTable"));
+    table->setHorizontalHeaderLabels({QStringLiteral("Value"), nameFirst, nameSecond});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->verticalHeader()->hide();
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->setColumnWidth(0, 260);
+    for (int row = 0; row < int(differences.size()); ++row) {
+        const StoredContent::Difference &d = differences[size_t(row)];
+        table->setItem(row, 0, new QTableWidgetItem(contentValueName(engine, d.layer, d.path)));
+        table->setItem(row, 1, new QTableWidgetItem(d.inFirst ? presetValueText(d.first) : QStringLiteral("—")));
+        table->setItem(row, 2, new QTableWidgetItem(d.inSecond ? presetValueText(d.second) : QStringLiteral("—")));
+    }
+    return table;
+}
 
 QWidget *SnapshotPanel::buildPresetView()
 {
