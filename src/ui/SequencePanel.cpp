@@ -933,18 +933,18 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     auto *clockRows = new QVBoxLayout;
     m_loop = new FlagBox(QStringLiteral("Loop"));
     m_loop->setToolTip(QStringLiteral("GO on the last step plays the first"));
-    top->addWidget(m_loop);
+    options->addWidget(m_loop);
     m_tracking = new FlagBox(QStringLiteral("Tracking"));
     m_tracking->setObjectName(QStringLiteral("sequenceTracking"));
     m_tracking->setToolTip(QStringLiteral("A step played out of order (double-click, OSC, GO BACK, the timecode jumping) "
                                           "first gets the show where the steps before it would have left it: the last "
                                           "snapshot before it, then each preset and timeline action after it, at once"));
-    top->addWidget(m_tracking);
+    options->addWidget(m_tracking);
     m_beats = new FlagBox(QStringLiteral("Beats"));
     m_beats->setObjectName(QStringLiteral("sequenceBeats"));
     m_beats->setToolTip(QStringLiteral("The pre-wait and post-wait of this sequence's steps are counted in beats of the show's clock, "
                                        "taken at its tempo when each step starts"));
-    top->addWidget(m_beats);
+    options->addWidget(m_beats);
     popupLayout->addLayout(options);
     popupLayout->addLayout(clockRows);
     // The clock it follows: its steps with a timecode get their GO when it gets there
