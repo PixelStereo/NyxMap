@@ -530,6 +530,7 @@ void Engine::recallPresetCopy(Preset p)
     if (!p.views.isEmpty()) emit viewsRecalled(p.views);
     resumeAfterStop();
     const double fade = std::max(0.0, p.fade);
+    if (!p.timelines.isEmpty()) recallTimelines(p.timelines);
     std::map<quint64, QJsonObject> meshes; // the meshes it holds, by layer: moved there below, not set at once
     for (auto it = p.categories.begin(); it != p.categories.end(); ++it) {
         const QStringList key = it.key().split(QLatin1Char(':'));
@@ -591,7 +592,12 @@ void Engine::recallPresetCopy(Preset p)
             // An interaction's values ("interaction/<id>/…"): faded in the preset's time, each one's own if it has one
             std::map<quint64, QJsonObject> byInteraction;
             QJsonObject controls; // the operator's controls: they fade in the preset's time, as any value
+            QJsonObject fixtureValues; // a fixture's ("fixture/<id>/intensity"): faded as a snapshot's are
             for (auto it = params.begin(); it != params.end(); ++it) {
+                if (it.key().startsWith(QLatin1String("fixture/")) && it.key().count(QLatin1Char('/')) == 2) {
+                    fixtureValues.insert(it.key(), it.value());
+                    continue;
+                }
                 if (it.key().startsWith(QLatin1String("interaction/"))) {
                     byInteraction[it.key().section('/', 1, 1).toULongLong()].insert(it.key(), it.value());
                     continue;
@@ -610,6 +616,10 @@ void Engine::recallPresetCopy(Preset p)
                 }
             }
             if (!controls.isEmpty()) applyStoredValues(QString(), {}, controls, timing, easing, fade, delays);
+            if (!fixtureValues.isEmpty()) {
+                Lock lk(&m_mutex);
+                applyStoredValues(QString(), {}, fixtureValues, timing, easing, fade, delays);
+            }
             if (!byInteraction.empty()) {
                 {
                     Lock lk(&m_mutex);
@@ -799,12 +809,12 @@ int Engine::addSnapshot(const Snapshot &m, int at)
                     nodes.insert(nodes.begin() + long(k) + 1, node);
                     return true;
                 }
-                if (!nodes[k].snapshot && place(nodes[k].children)) return true;
+                if (!nodes[k].snapshot && !nodes[k].preset && place(nodes[k].children)) return true;
             }
             return false;
         };
-        if (!before || !place(m_snapshotTree)) m_snapshotTree.insert(m_snapshotTree.begin(), node);
-        normalizeSnapshotTree();
+        if (!before || !place(m_libraryTree)) m_libraryTree.insert(m_libraryTree.begin(), node);
+        normalizeLibraryTree();
         at = indexOfSnapshot(copy.id);
     }
     emit snapshotsChanged();
@@ -817,7 +827,7 @@ void Engine::removeSnapshot(int i)
         Lock lk(&m_mutex);
         if (i < 0 || i >= int(m_snapshots.size())) return;
         m_snapshots.erase(m_snapshots.begin() + i);
-        normalizeSnapshotTree();
+        normalizeLibraryTree();
     }
     emit snapshotsChanged();
 }
@@ -873,7 +883,7 @@ QJsonArray Engine::captureRecallLayers(int snapshotIndex) const
         const Layer &l = *m_layers[size_t(i)];
         if (l.isViewport || isLocked(i)) continue; // recall also skips locked/viewport layers
         const bool touchedByState = included.contains(l.id);
-        const bool hiddenByRecall = !m_snapshots[size_t(snapshotIndex)].partial && !named.contains(l.id) && l.enabled;
+        const bool hiddenByRecall = !named.contains(l.id) && l.enabled;
         if (!touchedByState && !hiddenByRecall) continue;
 
         // This is an undo, not a snapshot capture: animation-driven values
@@ -1129,26 +1139,13 @@ void Engine::recallSnapshotCopy(const Snapshot &m, int i)
         m_recalledPreset = 0;
     }
     if (!m.views.isEmpty()) emit viewsRecalled(m.views);
-    recallTimelines(m.timelines);
-    // A whole snapshot without layers switches every layer off (a partial one leaves them alone)
-    const bool hideAll = m.layers.isEmpty() && !m.partial;
-    if (!hideAll && m.layers.isEmpty() && m.composition.isEmpty() && m.interactions.isEmpty() && m.fixtures.isEmpty() &&
-        interactions().empty())
-        return;
-    if (!m.layers.isEmpty() || !m.partial)
-        applyLayers(m.layers, m.fade, !m.partial);
+    recallTimelines(m.timelines, true);
+    // A snapshot is the whole scene: the layers it does not hold (none at all, even) are switched off. What holds only a
+    // few values is a preset
+    applyLayers(m.layers, m.fade, true);
     applyComposition(m.composition, m.fade);
-    auto interactionStates = m.interactions;
-    if (m.partial) {
-        QSet<QString> held;
-        for (const auto &state : interactionStates)
-            held.insert(state.toObject().value("id").toString());
-        for (const auto &live : interactions())
-            if (!held.contains(QString::number(live.id)))
-                interactionStates.append(QJsonObject{{"id", QString::number(live.id)}, {"included", false}});
-    }
-    applyInteractions(interactionStates, m.fade);
-    applyFixtures(m.fixtures, m.fade);
+    applyInteractions(m.interactions, m.fade);
+    applyFixtures(m.fixtures, m.fade, true);
     {
         Lock lk(&m_mutex);
         m_recalledSnapshot = m.id;
@@ -1210,8 +1207,7 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
         // Source replacement must not install delayed target values as its initial state.
         // Common addresses retain their live value; new-source-only addresses retain the source default.
         auto incomingState = [&](const QJsonObject &live) {
-            const bool partial = o.value("_partial").toBool();
-            QJsonObject state = partial ? live : o, initial = partial ? live.value("params").toObject() : params;
+            QJsonObject state = o, initial = params;
             for (auto it = o.begin(); it != o.end(); ++it)
                 state[it.key()] = it.value();
             for (auto it = params.begin(); it != params.end(); ++it)
@@ -1446,7 +1442,7 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
         if (o.contains("masks") && masksTo != l->masks)
             fadeMasks(*job, *l, l->masks, masksTo, timeOf(timing, QStringLiteral("masks"), fade), easingOf(easing, QStringLiteral("masks")));
         // A whole snapshot that holds no masks switches the layer's masks off: they stay, ready to be switched on again, and
-        // do not cut the picture of a scene that has none. (A partial one, that holds only what it names, leaves them alone.)
+        // do not cut the picture of a scene that has none.
         else if (hideOthers && !o.contains("masks")) {
             bool any = false;
             for (Mask &mask : l->masks) {
@@ -1818,8 +1814,6 @@ QJsonObject Engine::snapshotToJson(const Snapshot &m, const QString &dir) const
         layers.append(o);
     }
     QJsonObject out{{"id", QString::number(m.id)}, {"name", m.name}, {"fade", m.fade}, {"layers", layers}};
-    if (m.partial)
-        out["partial"] = true;
     if (!m.composition.isEmpty()) out["composition"] = m.composition;
     if (!m.interactions.isEmpty()) out["interactions"] = m.interactions;
     if (!m.fixtures.isEmpty()) out["fixtures"] = m.fixtures;
@@ -1841,7 +1835,6 @@ Engine::Snapshot Engine::snapshotFromJson(const QJsonObject &o, const QString &d
     m.id = o.value("id").toString().toULongLong(); // addSnapshot gives one when missing or taken
     m.name = o.value("name").toString();
     m.fade = std::clamp(o.value("fade").toDouble(1.0), 0.0, 600.0);
-    m.partial = o.value("partial").toBool(false);
     m.thumbnail.loadFromData(QByteArray::fromBase64(o.value("thumbnail").toString().toLatin1()), "PNG");
     m.composition = o.value("composition").toObject();
     m.interactions = o.value("interactions").toArray();
@@ -2169,9 +2162,16 @@ QJsonArray Engine::captureFixtures() const
     return out;
 }
 
-void Engine::applyFixtures(const QJsonArray &states, double fade)
+void Engine::applyFixtures(const QJsonArray &states, double fade, bool disableOthers)
 {
     Lock lk(&m_mutex);
+    if (disableOthers) {
+        QSet<quint64> held;
+        for (const QJsonValue &v : states) held.insert(v.toObject().value("id").toString().toULongLong());
+        for (const Fixture &f : m_fixtures.fixtures)
+            if (!held.contains(f.id))
+                if (Parameter *p = findParameter(0, QStringLiteral("fixture/%1/enable").arg(f.id))) p->setJson(false);
+    }
     for (const QJsonValue &v : states) {
         const QJsonObject o = v.toObject();
         const quint64 id = o.value("id").toString().toULongLong();
@@ -2313,7 +2313,7 @@ bool Engine::snapshotMatches(quint64 id, QString *reason) const
     }
     for (int row = 0; row < int(m_layers.size()); ++row) {
         const auto &layer = m_layers[size_t(row)];
-        if (!snapshot.partial && !layer->isViewport && !named.contains(layer->id) && !isLocked(row) && layer->enabled)
+        if (!layer->isViewport && !named.contains(layer->id) && !isLocked(row) && layer->enabled)
             return mismatch(QStringLiteral("Additional visible layer"));
     }
     if (!snapshot.composition.isEmpty() && snapshot.composition.value("included").toBool(true)) {
@@ -2332,7 +2332,7 @@ bool Engine::snapshotMatches(quint64 id, QString *reason) const
         if (!paramsMatch(0, stored.value("params").toObject(), QStringLiteral("interaction/%1/").arg(interaction))) return false;
     }
     for (const auto &interaction : m_interactions)
-        if (!snapshot.partial && interaction.enabled && !interactionIds.contains(interaction.id))
+        if (interaction.enabled && !interactionIds.contains(interaction.id))
             return mismatch(QStringLiteral("Additional enabled interaction"));
     for (const auto &value : snapshot.fixtures) {
         const auto stored = value.toObject();
@@ -2368,8 +2368,9 @@ void Engine::setSnapshots(const std::vector<Snapshot> &all, const std::vector<Sn
         for (const auto &snapshot : all) m_snapshots.push_back(linkMedia(snapshot));
         for (const auto &snapshot : all)
             m_nextSnapshotId = std::max(m_nextSnapshotId, snapshot.id + 1);
-        m_snapshotTree = tree;
+        m_libraryTree = tree;
+        normalizeLibraryTree();
     }
-    setSnapshotTree(tree);
     emit snapshotsChanged();
+    emit presetsChanged();
 }

@@ -70,7 +70,7 @@ int main(int argc, char **argv)
         const int pi = engine.addPreset(preset);
         panel.setMode(1);
         app.processEvents();
-        auto *presets = panel.findChild<QTreeWidget *>("presetList");
+        auto *presets = panel.findChild<QTreeWidget *>("snapshotList") /* the presets are rows of the one list */;
         auto *presetValues = panel.findChild<QTreeWidget *>("presetValues");
         check(presets && presetValues, "preset list and values present");
         if (presets && presetValues) {

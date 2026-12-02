@@ -82,34 +82,43 @@ int main(int argc, char **argv)
         engine.setParameter(id, "enable", true);
         auto reduced = original;
         remove(reduced, opacity);
-        check(reduced.partial, "removing content makes snapshot partial");
-        // Remove all structural ownership as well; missing fields must not reset live state.
+        check(reduced.layers == original.layers, "a single value cannot be taken out of a snapshot (that is a preset's job)");
         remove(reduced, {{Owner::Layer, QString::number(id), {"source"}},
                          {Owner::Layer, QString::number(id), {"fx"}},
-                         {Owner::Layer, QString::number(id), {"masks"}},
-                         {Owner::Layer, QString::number(id), {"anims"}},
-                         {Owner::Layer, QString::number(id), {"viewports"}},
-                         {Owner::Layer, QString::number(otherId), {}}});
+                         {Owner::Layer, QString::number(otherId), {"params", "opacity"}}});
+        check(reduced.layers == original.layers, "nor its source, its effects or any other part of a layer");
+        // A whole layer can: the snapshot is the scene without it, and the recall switches it off
+        remove(reduced, {{Owner::Layer, QString::number(otherId), {}}});
+        check(reduced.layers.size() == original.layers.size() - 1, "a whole layer is taken out");
         const int snap = engine.addSnapshot(reduced);
         engine.setParameter(id, "opacity", .8);
         engine.setParameter(id, "rotation", .9);
         engine.setParameter(otherId, "opacity", .7);
         engine.recallSnapshot(snap);
-        check(near(engine.parameterValue(id, "opacity").toDouble(), .8), "removed value stays live on recall");
-        check(near(engine.parameterValue(id, "rotation").toDouble(), .35), "retained value still recalled");
-        check(engine.layer(engine.indexOfId(otherId))->enabled &&
-                  near(engine.parameterValue(otherId, "opacity").toDouble(), .7),
-              "removed owner is not hidden by recall");
+        engine.advanceFades(3); // the opacity has its own time (2 s) and delay (0.4 s)
+        check(near(engine.parameterValue(id, "opacity").toDouble(), .25), "every value of a held layer is recalled");
+        check(near(engine.parameterValue(id, "rotation").toDouble(), .35), "rotation too");
+        check(!engine.layer(engine.indexOfId(otherId))->enabled, "the layer taken out is switched off by the recall");
         QTemporaryDir directory;
-        const auto path = directory.filePath("partial.nyxmap");
-        check(engine.saveProject(path, {}, &error), "save partial snapshot");
-        check(engine.loadProject(path, nullptr, &error), "load partial snapshot");
-        check(engine.snapshot(0).partial, "partial semantics persisted");
-        bool omitted = false;
-        for (const auto &v : engine.snapshot(0).layers)
-            if (v.toObject().value("id").toString() == QString::number(id))
-                omitted = !v.toObject().contains("source") && !v.toObject().contains("fx");
-        check(omitted, "project load does not recreate deleted structures");
+        const auto path = directory.filePath("snapshot.nyxmap");
+        check(engine.saveProject(path, {}, &error), "save the snapshot");
+        check(engine.loadProject(path, nullptr, &error), "load the snapshot");
+        bool kept = false, gone = true;
+        for (const auto &v : engine.snapshot(0).layers) {
+            if (v.toObject().value("id").toString() == QString::number(id)) kept = v.toObject().contains("source");
+            if (v.toObject().value("id").toString() == QString::number(otherId)) gone = false;
+        }
+        check(kept && gone, "project load keeps what the snapshot holds and not what was taken out");
+        // A few pasted values of a layer the snapshot lacks: completed with the show, or left out
+        Engine::Snapshot empty;
+        merge(empty, fragment);
+        check(empty.layers.isEmpty(), "a few values of what a snapshot lacks, with no show to complete them: left out");
+        Engine::Snapshot live;
+        live.layers = engine.captureLayers();
+        merge(empty, fragment, &live);
+        const auto whole = empty.layers.size() == 1 ? empty.layers[0].toObject() : QJsonObject();
+        check(whole.contains("source") && !whole.contains("_partial") && whole.value("params").toObject().size() > 1,
+              "completed with the show, whole, with no mark of a fragment");
         // Group dispatch: same GO, longest static duration, continuation after group.
         engine.newProject();
         engine.setFadesManual(true);

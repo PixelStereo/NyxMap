@@ -398,6 +398,7 @@ set(UI_SOURCES
   src/ui/SnapshotPanel.cpp
   src/ui/SequencePanel.cpp
   src/ui/LibraryRail.cpp
+  src/ui/MiddleDragPan.cpp
   src/ui/StepInspector.cpp
   src/ui/TimelineActivity.cpp
   src/ui/ShowMenus.cpp
@@ -721,6 +722,12 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests animation_drivers test/animation_drivers.cpp)
   nyxmap_test_main(nyxmap_ui_tests interaction_filters_ui test/interaction_filters_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests snapshot_update_ui test/snapshot_update_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests rail_update_ui test/rail_update_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests library_tree test/library_tree.cpp)
+  nyxmap_test_main(nyxmap_ui_tests middle_pan_ui test/middle_pan_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests preset_remove_menu_ui test/preset_remove_menu_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests snapshot_remove_value_ui test/snapshot_remove_value_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests preset_timelines_fixtures test/preset_timelines_fixtures.cpp)
   nyxmap_test_main(nyxmap_ui_tests preset_snapshot_integrity test/preset_snapshot_integrity.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_activity test/timeline_activity.cpp)
   nyxmap_test_main(nyxmap_ui_tests sequence_ui test/sequence_ui.cpp)

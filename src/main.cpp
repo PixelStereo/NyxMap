@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "AppConsole.h"
+#include "MiddleDragPan.h"
 #include "EnduranceLogger.h"
 #include "MainWindow.h"
 #include "NetVideo.h"
@@ -52,6 +53,7 @@ int main(int argc, char *argv[])
     app.setWindowIcon(QIcon(QStringLiteral(":/branding/nyxmap.png")));
 #endif
     theme::applyToApplication(app);
+    MiddleDragPan::install(&app); // the middle button pans any scrolling area
 
     QCommandLineParser cli;
     cli.setApplicationDescription("NyxMap — multi-layer video mapping, FFmpeg playback, ISF shaders");

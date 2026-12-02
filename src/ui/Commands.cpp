@@ -369,13 +369,15 @@ RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, const StepFade &fade)
     m_beforeComposition = e->captureComposition();
     m_beforeInteractions = e->captureInteractions();
     m_beforeFixtures = e->captureFixtures();
+    m_beforeTimelines = e->captureTimelines();
     setText(QStringLiteral("Recall \"%1\"").arg(e->snapshot(snapshot).name));
 }
 
 RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, const QJsonArray &before, const QJsonObject &beforeComposition,
-                               const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures)
+                               const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures,
+                               const QJsonValue &beforeTimelines)
     : m_e(e), m_snapshot(e->snapshot(snapshot).id), m_before(before), m_beforeComposition(beforeComposition),
-      m_beforeInteractions(beforeInteractions), m_beforeFixtures(beforeFixtures), m_done(true)
+      m_beforeInteractions(beforeInteractions), m_beforeFixtures(beforeFixtures), m_beforeTimelines(beforeTimelines), m_done(true)
 {
     setText(QStringLiteral("Recall \"%1\"").arg(e->snapshot(snapshot).name));
 }
@@ -389,10 +391,11 @@ void RecallSnapshot::redo()
         if (!m_done) m_e->recallSnapshot(index, m_fade);
     } else {
         const Engine::Snapshot m = m_e->snapshot(index);
-        if (!m.layers.isEmpty()) m_e->applyLayers(m.layers, 0, true);
+        m_e->applyLayers(m.layers, 0, true); // the whole scene: what it does not hold is off, even when it holds no layer
         m_e->applyComposition(m.composition, 0);
         m_e->applyInteractions(m.interactions, 0);
-        m_e->applyFixtures(m.fixtures, 0);
+        m_e->applyFixtures(m.fixtures, 0, true);
+        m_e->recallTimelines(m.timelines, true);
     }
 }
 
@@ -616,9 +619,26 @@ static bool samePresets(const std::vector<Engine::Preset> &a, const std::vector<
 
 SetPresets::SetPresets(Engine *e, std::vector<Engine::Preset> before, std::vector<Engine::Preset> after, const QString &text,
                        const QString &mergeKey)
-    : m_e(e), m_before(std::move(before)), m_after(std::move(after)), m_mergeKey(mergeKey), m_time(nowMs())
+    : m_e(e), m_before(std::move(before)), m_after(std::move(after)), m_treeBefore(e->libraryTree()), m_mergeKey(mergeKey),
+      m_time(nowMs())
 {
     setText(text);
+}
+
+void SetPresets::undo()
+{
+    m_e->setPresets(m_before);
+    m_e->setLibraryTree(m_treeBefore); // a preset taken out comes back where it was
+}
+
+void SetPresets::redo()
+{
+    m_e->setPresets(m_after);
+    if (m_haveAfter) m_e->setLibraryTree(m_treeAfter);
+    else {
+        m_treeAfter = m_e->libraryTree();
+        m_haveAfter = true;
+    }
 }
 
 bool SetPresets::mergeWith(const QUndoCommand *other)
@@ -626,6 +646,7 @@ bool SetPresets::mergeWith(const QUndoCommand *other)
     auto *o = static_cast<const SetPresets *>(other);
     if (o->m_mergeKey != m_mergeKey || o->m_time - m_time > kMergeWindowMs) return false;
     m_after = o->m_after;
+    m_treeAfter = o->m_treeAfter;
     m_time = o->m_time;
     return true;
 }
@@ -671,7 +692,7 @@ namespace {
 struct SnapshotLibraryState {
     std::vector<Engine::Snapshot> snapshots;
     std::vector<Engine::SnapshotNode> tree;
-    explicit SnapshotLibraryState(Engine *engine) : tree(engine->snapshotTree())
+    explicit SnapshotLibraryState(Engine *engine) : tree(engine->libraryTree())
     {
         for (int i = 0; i < engine->snapshotCount(); ++i)
             snapshots.push_back(engine->snapshot(i));

@@ -10,29 +10,37 @@
 
 bool Engine::SnapshotNode::operator==(const SnapshotNode &o) const
 {
-    return snapshot == o.snapshot && group == o.group && name == o.name && open == o.open && children == o.children;
+    return snapshot == o.snapshot && preset == o.preset && group == o.group && name == o.name && open == o.open &&
+           children == o.children;
 }
 
-std::vector<Engine::SnapshotNode> Engine::snapshotTree() const
+namespace {
+using Node = Engine::SnapshotNode;
+bool isGroup(const Node &n) { return !n.snapshot && !n.preset; }
+
+} // namespace
+
+std::vector<Engine::SnapshotNode> Engine::libraryTree() const
 {
     Lock lk(&m_mutex);
-    return m_snapshotTree;
+    return m_libraryTree;
+}
+
+void Engine::setLibraryTree(const std::vector<SnapshotNode> &tree)
+{
+    {
+        Lock lk(&m_mutex);
+        m_libraryTree = tree;
+        normalizeLibraryTree();
+    }
+    emit snapshotsChanged();
+    emit presetsChanged();
 }
 
 quint64 Engine::newSnapshotGroupId()
 {
     Lock lk(&m_mutex);
     return m_nextSnapshotGroupId++;
-}
-
-void Engine::setSnapshotTree(const std::vector<SnapshotNode> &tree)
-{
-    {
-        Lock lk(&m_mutex);
-        m_snapshotTree = tree;
-        normalizeSnapshotTree();
-    }
-    emit snapshotsChanged();
 }
 
 // A tree as its list holds now: what is gone left out, what is new at the end
@@ -65,38 +73,6 @@ static std::vector<Engine::SnapshotNode> arrangedTree(const std::vector<Engine::
     return out;
 }
 
-std::vector<Engine::SnapshotNode> Engine::presetTree() const
-{
-    Lock lk(&m_mutex);
-    std::vector<quint64> ids;
-    for (const Preset &p : m_presets) ids.push_back(p.id);
-    return arrangedTree(m_presetTree, ids);
-}
-
-void Engine::setPresetTree(const std::vector<SnapshotNode> &tree)
-{
-    {
-        Lock lk(&m_mutex);
-        m_presetTree = tree;
-        std::vector<SnapshotNode> arranged = presetTree();
-        std::vector<Preset> ordered;
-        std::function<void(const std::vector<SnapshotNode> &)> walk = [&](const std::vector<SnapshotNode> &nodes) {
-            for (const SnapshotNode &n : nodes) {
-                if (!n.snapshot) {
-                    m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, n.group + 1);
-                    walk(n.children);
-                    continue;
-                }
-                for (const Preset &p : m_presets)
-                    if (p.id == n.snapshot) ordered.push_back(p);
-            }
-        };
-        walk(arranged);
-        m_presets = std::move(ordered);
-    }
-    emit presetsChanged();
-}
-
 std::vector<Engine::SnapshotNode> Engine::timelineTree() const
 {
     Lock lk(&m_mutex);
@@ -122,20 +98,31 @@ void Engine::setTimelineTree(const std::vector<SnapshotNode> &tree)
     emit animationsChanged();
 }
 
-void Engine::normalizeSnapshotTree()
+void Engine::normalizeLibraryTree()
 {
-    QSet<quint64> known, seen, groups;
-    for (const Snapshot &m : m_snapshots) known.insert(m.id);
-    std::vector<quint64> order;
+    QSet<quint64> knownSnapshots, knownPresets, seenSnapshots, seenPresets, groups;
+    for (const Snapshot &m : m_snapshots) knownSnapshots.insert(m.id);
+    for (const Preset &p : m_presets) knownPresets.insert(p.id);
+    std::vector<quint64> snapshotOrder, presetOrder;
     std::function<void(std::vector<SnapshotNode> &)> clean = [&](std::vector<SnapshotNode> &nodes) {
         for (auto it = nodes.begin(); it != nodes.end();) {
             if (it->snapshot) {
-                if (!known.contains(it->snapshot) || seen.contains(it->snapshot)) {
+                if (!knownSnapshots.contains(it->snapshot) || seenSnapshots.contains(it->snapshot)) {
                     it = nodes.erase(it);
                     continue;
                 }
-                seen.insert(it->snapshot);
-                order.push_back(it->snapshot);
+                seenSnapshots.insert(it->snapshot);
+                snapshotOrder.push_back(it->snapshot);
+                it->children.clear();
+                it->preset = 0;
+                it->group = 0;
+            } else if (it->preset) {
+                if (!knownPresets.contains(it->preset) || seenPresets.contains(it->preset)) {
+                    it = nodes.erase(it);
+                    continue;
+                }
+                seenPresets.insert(it->preset);
+                presetOrder.push_back(it->preset);
                 it->children.clear();
                 it->group = 0;
             } else {
@@ -147,20 +134,33 @@ void Engine::normalizeSnapshotTree()
             ++it;
         }
     };
-    clean(m_snapshotTree);
+    clean(m_libraryTree);
     for (const Snapshot &m : m_snapshots) // not in it yet: at the end
-        if (!seen.contains(m.id)) {
+        if (!seenSnapshots.contains(m.id)) {
             SnapshotNode n;
             n.snapshot = m.id;
-            m_snapshotTree.push_back(n);
-            order.push_back(m.id);
+            m_libraryTree.push_back(n);
+            snapshotOrder.push_back(m.id);
         }
-    std::vector<Snapshot> sorted;
-    sorted.reserve(m_snapshots.size());
-    for (quint64 id : order)
+    for (const Preset &p : m_presets)
+        if (!seenPresets.contains(p.id)) {
+            SnapshotNode n;
+            n.preset = p.id;
+            m_libraryTree.push_back(n);
+            presetOrder.push_back(p.id);
+        }
+    std::vector<Snapshot> sortedSnapshots;
+    sortedSnapshots.reserve(m_snapshots.size());
+    for (quint64 id : snapshotOrder)
         for (const Snapshot &m : m_snapshots)
-            if (m.id == id) sorted.push_back(m);
-    m_snapshots.swap(sorted);
+            if (m.id == id) sortedSnapshots.push_back(m);
+    m_snapshots.swap(sortedSnapshots);
+    std::vector<Preset> sortedPresets;
+    sortedPresets.reserve(m_presets.size());
+    for (quint64 id : presetOrder)
+        for (const Preset &p : m_presets)
+            if (p.id == id) sortedPresets.push_back(p);
+    m_presets.swap(sortedPresets);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +194,7 @@ void Engine::setPresets(const std::vector<Preset> &all)
         m_presets.clear();
         for (const Preset &p : all) m_presets.push_back(linkMedia(p)); // their files: named by their Media Bin items
         for (const Preset &p : m_presets) m_nextPresetId = std::max(m_nextPresetId, p.id + 1);
+        normalizeLibraryTree();
     }
     emit presetsChanged();
 }
@@ -234,7 +235,29 @@ int Engine::addPreset(const Preset &p, int at)
         for (const Preset &o : m_presets) taken = taken || o.id == copy.id;
         if (taken) copy.id = m_nextPresetId++;
         m_nextPresetId = std::max(m_nextPresetId, copy.id + 1);
+        // In the tree: after the preset before it (in its group); the first of all at the end (after the snapshots), a
+        // new first among others first
+        SnapshotNode node;
+        node.preset = copy.id;
+        const quint64 before = at > 0 ? m_presets[size_t(at - 1)].id : 0;
+        const bool firstOfAll = m_presets.empty();
         m_presets.insert(m_presets.begin() + at, copy);
+        std::function<bool(std::vector<SnapshotNode> &)> place = [&](std::vector<SnapshotNode> &nodes) {
+            for (size_t k = 0; k < nodes.size(); ++k) {
+                if (nodes[k].preset && nodes[k].preset == before) {
+                    nodes.insert(nodes.begin() + long(k) + 1, node);
+                    return true;
+                }
+                if (isGroup(nodes[k]) && place(nodes[k].children)) return true;
+            }
+            return false;
+        };
+        if (!before || !place(m_libraryTree)) {
+            if (firstOfAll) m_libraryTree.push_back(node);
+            else m_libraryTree.insert(m_libraryTree.begin(), node);
+        }
+        normalizeLibraryTree();
+        at = indexOfPreset(copy.id);
     }
     emit presetsChanged();
     return at;
@@ -246,6 +269,7 @@ void Engine::removePreset(int i)
         Lock lk(&m_mutex);
         if (i < 0 || i >= int(m_presets.size())) return;
         m_presets.erase(m_presets.begin() + i);
+        normalizeLibraryTree();
     }
     emit presetsChanged();
 }
@@ -303,7 +327,7 @@ QJsonObject presetToJson(const Engine::Preset &p)
     for (const Interaction &it : p.interactions) interactions.append(it.toJson());
     return QJsonObject{{"id", QString::number(p.id)}, {"name", p.name}, {"fade", p.fade},
                        {"values", values}, {"animations", animations}, {"interactions", interactions}, {"geometry", p.geometry},
-                       {"categories", p.categories}, {"views", p.views}};
+                       {"categories", p.categories}, {"views", p.views}, {"timelines", p.timelines}};
 }
 
 Engine::Preset presetFromJson(const QJsonObject &o)
@@ -314,6 +338,7 @@ Engine::Preset presetFromJson(const QJsonObject &o)
     p.geometry = o.value("geometry").toObject();
     p.categories = o.value("categories").toObject();
     p.views = o.value("views").toObject();
+    p.timelines = o.value("timelines").toArray();
     p.fade = std::clamp(o.value("fade").toDouble(1.0), 0.0, 600.0);
     for (const QJsonValue &x : o.value("values").toArray()) {
         const QJsonObject vo = x.toObject();
@@ -343,6 +368,7 @@ QJsonArray snapshotTreeToJson(const std::vector<Engine::SnapshotNode> &nodes)
     QJsonArray a;
     for (const Engine::SnapshotNode &n : nodes) {
         if (n.snapshot) a.append(QString::number(n.snapshot));
+        else if (n.preset) a.append(QStringLiteral("p%1").arg(n.preset)); // a preset in the library's tree
         else
             a.append(QJsonObject{{"group", n.name}, {"id", QString::number(n.group)}, {"open", n.open},
                                  {"children", snapshotTreeToJson(n.children)}});
@@ -356,8 +382,10 @@ std::vector<Engine::SnapshotNode> snapshotTreeFromJson(const QJsonArray &a)
     for (const QJsonValue &v : a) {
         Engine::SnapshotNode n;
         if (v.isString()) {
-            n.snapshot = v.toString().toULongLong();
-            if (!n.snapshot) continue;
+            const QString text = v.toString();
+            if (text.startsWith(QLatin1Char('p'))) n.preset = text.mid(1).toULongLong();
+            else n.snapshot = text.toULongLong();
+            if (!n.snapshot && !n.preset) continue;
         } else {
             const QJsonObject o = v.toObject();
             n.name = o.value("group").toString();

@@ -147,8 +147,7 @@ public:
                       QStringLiteral("QTabBar::tab, QTabBar::tab:selected, QTabBar::tab:hover:!selected {"
                                      " border-color: transparent; border-bottom-color: transparent; }"));
         addCueTab(QStringLiteral("Sequences"), theme::CueKind::Sequence);
-        addCueTab(QStringLiteral("Snapshots"), theme::CueKind::Snapshot);
-        addCueTab(QStringLiteral("Presets"), theme::CueKind::Preset);
+        addCueTab(QStringLiteral("Library"), theme::CueKind::Snapshot); // the snapshots and the presets, one list
         addCueTab(QStringLiteral("Timelines"), theme::CueKind::Timeline);
     }
 
@@ -630,20 +629,19 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomRow->setSizes({1000, 520});
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
+    connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);
     connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
-    enum { kSequencesTab, kSnapshotsTab, kPresetsTab, kTimelinesTab };
+    enum { kSequencesTab, kLibraryTab, kTimelinesTab };
     connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
         bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
         if (tab == kSequencesTab) return;
         const bool timelines = tab == kTimelinesTab;
         workspacePages->setCurrentIndex(timelines ? 1 : 0);
         libraryPages->setCurrentIndex(timelines ? 1 : 0);
-        if (!timelines) m_snapshots->setMode(tab == kPresetsTab ? 1 : 0);
     });
-    connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int mode) {
-        m_workspaceTabs->setCurrentIndex(mode == 1 ? kPresetsTab : kSnapshotsTab);
-    });
+    // What the list shows is chosen by the row selected (a snapshot, a preset): the tab is the library's either way
+    connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int) { m_workspaceTabs->setCurrentIndex(kLibraryTab); });
     // Left column | preview and inspector, all above the bottom workspace, which spans the whole width. The bottom's
     // height is its own: its split with the columns above does not follow the left column's width.
     top->setObjectName("topSplit3");
@@ -1004,7 +1002,8 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_engine->sequencer().setRecallRecorder([this](int snapshot, const Sequencer::RecallBefore &before) {
         if (snapshot < 0 || snapshot >= m_engine->snapshotCount()) return;
         m_undo->push(new cmd::RecallSnapshot(m_engine, snapshot, before.value("layers").toArray(), before.value("composition").toObject(),
-                                                 before.value("interactions").toArray(), before.value("fixtures").toArray()));
+                                                 before.value("interactions").toArray(), before.value("fixtures").toArray(),
+                                                 before.value("timelines")));
         scheduleRecallRefresh();
         m_cueUndoIndex = m_undo->index();
         m_seqWindow->setModified(false);
@@ -1304,6 +1303,10 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e)
     if (o == qApp && e->type() == QEvent::FileOpen) {
         const QString path = static_cast<QFileOpenEvent *>(e)->file();
         if (path.isEmpty()) return false;
+        // Not a file: nothing to open, and no dialog to hold the application. (AppKit hands the application the arguments
+        // it was started with as files to open: a test run by name, `nyxmap_ui_tests show_look_ui`, got its own name, and
+        // waited forever on the error box.)
+        if (!QFileInfo::exists(path)) return true;
         const QString open = QFileInfo(m_engine->projectPath()).canonicalFilePath();
         if (open.isEmpty() || open != QFileInfo(path).canonicalFilePath()) { // the one open already: nothing to do
             if (maybeSave()) openProject(path);
@@ -3656,7 +3659,7 @@ void MainWindow::openSequences()
 
 void MainWindow::openTimelines()
 {
-    m_workspaceTabs->setCurrentIndex(3);
+    m_workspaceTabs->setCurrentIndex(2);
     m_timelineWindow->editor()->setFocus();
 }
 

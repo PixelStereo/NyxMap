@@ -63,7 +63,8 @@ public:
         return QJsonObject{{"layers", m_e.captureRecallLayersById(id)},
                            {"composition", m_e.captureComposition()},
                            {"interactions", m_e.captureInteractions()},
-                           {"fixtures", m_e.captureFixtures()}};
+                           {"fixtures", m_e.captureFixtures()},
+                           {"timelines", m_e.captureTimelines()}};
     }
     int indexOfPreset(quint64 id) const override { return m_e.indexOfPreset(id); }
     void recallPreset(int index, double fade) override { m_e.recallPreset(index, fade); }

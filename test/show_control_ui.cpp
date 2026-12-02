@@ -135,7 +135,7 @@ int runShowControlUiTests(Engine &engine)
         auto *workspaceTabs = window.findChild<QTabBar *>("showWorkspaceTabs");
         auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
         auto *left = window.findChild<QTabWidget *>("workspaceLeftTabs");
-        check(workspaceTabs && workspaceTabs->count() == 4 && workspaceTabs->tabText(0) == "Sequences" && bottomPages,
+        check(workspaceTabs && workspaceTabs->count() == 3 && workspaceTabs->tabText(0) == "Sequences" && bottomPages,
               "Sequences is the first tab of the workspace");
         check(left && left->indexOf(window.findChild<QWidget *>("sequenceEditorScroll")) < 0,
               "the sequence editor is not a tab of the left column");

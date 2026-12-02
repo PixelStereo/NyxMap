@@ -270,13 +270,15 @@ public:
     RecallSnapshot(Engine *e, int snapshot, const StepFade &fade); // as a step times it
     // Already recalled elsewhere (the cue clock), with the state it replaced: the first redo does nothing
     RecallSnapshot(Engine *e, int snapshot, const QJsonArray &before, const QJsonObject &beforeComposition,
-                   const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures = {});
+                   const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures = {},
+                   const QJsonValue &beforeTimelines = QJsonValue::Undefined);
     void undo() override
     {
         m_e->restoreRecallLayers(m_before);
         m_e->applyComposition(m_beforeComposition, 0);
         m_e->applyInteractions(m_beforeInteractions, 0);
         m_e->applyFixtures(m_beforeFixtures, 0);
+        if (!m_beforeTimelines.isUndefined()) m_e->recallTimelines(m_beforeTimelines.toArray(), true); // as they were: playing, paused, stopped
     }
     void redo() override;
 
@@ -288,6 +290,7 @@ private:
     QJsonObject m_beforeComposition;
     QJsonArray m_beforeInteractions;
     QJsonArray m_beforeFixtures;
+    QJsonValue m_beforeTimelines; // undefined: not known (the timelines are left as they are)
     bool m_first = true;
     bool m_done = false; // recalled before it was pushed
 };
@@ -423,24 +426,6 @@ private:
     bool m_hasInteractions = false;
 };
 
-// The snapshots rearranged (dragged, grouped, a group renamed or removed)
-class SetSnapshotTree : public QUndoCommand
-{
-public:
-    SetSnapshotTree(Engine *e, std::vector<Engine::SnapshotNode> before, std::vector<Engine::SnapshotNode> after,
-                    const QString &text)
-        : m_e(e), m_before(std::move(before)), m_after(std::move(after))
-    {
-        setText(text);
-    }
-    void undo() override { m_e->setSnapshotTree(m_before); }
-    void redo() override { m_e->setSnapshotTree(m_after); }
-
-private:
-    Engine *m_e;
-    std::vector<Engine::SnapshotNode> m_before, m_after;
-};
-
 // A library's list rearranged (the presets', the timelines')
 class SetLibraryTree : public QUndoCommand
 {
@@ -466,14 +451,16 @@ class SetPresets : public QUndoCommand
 public:
     SetPresets(Engine *e, std::vector<Engine::Preset> before, std::vector<Engine::Preset> after, const QString &text,
                const QString &mergeKey = QString());
-    void undo() override { m_e->setPresets(m_before); }
-    void redo() override { m_e->setPresets(m_after); }
+    void undo() override; // the presets as they were, each where it was in the library's tree
+    void redo() override;
     int id() const override { return m_mergeKey.isEmpty() ? -1 : 9501; }
     bool mergeWith(const QUndoCommand *other) override;
 
 private:
     Engine *m_e;
     std::vector<Engine::Preset> m_before, m_after;
+    std::vector<Engine::SnapshotNode> m_treeBefore, m_treeAfter;
+    bool m_haveAfter = false;
     QString m_mergeKey;
     qint64 m_time;
 };

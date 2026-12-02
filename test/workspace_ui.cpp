@@ -675,7 +675,7 @@ int main(int argc, char **argv)
                       !sequencePane->horizontalScrollBar()->isVisible(),
                   "show and sequence panes do not expose horizontal scrollbars");
             if (editor && tabs) {
-                for (int mode : {1, 2, 3}) {
+                for (int mode : {1, 2}) {
                     tabs->setCurrentIndex(mode);
                     app.processEvents();
                     check(editor->widget()->width() <= editor->viewport()->width(),
@@ -710,7 +710,7 @@ int main(int argc, char **argv)
         }
         if (tabs && pages && lists && inspector && sequences && timelines) {
             check(!sequences->isWindow() && !timelines->isWindow(), "editors embedded rather than floating");
-            check(tabs->count() == 4 && tabs->tabText(0) == "Sequences" && tabs->tabText(1) == "Snapshots" && tabs->tabText(2) == "Presets" && tabs->tabText(3) == "Timelines", "four named workspace tabs");
+            check(tabs->count() == 3 && tabs->tabText(0) == "Sequences" && tabs->tabText(1) == "Library" && tabs->tabText(2) == "Timelines", "four named workspace tabs");
             auto *workspace = window.findChild<QWidget *>("showWorkspace");
             check(workspace && tabs->parentWidget() == workspace, "the tabs span the bottom workspace, above its pages");
             auto *sequencePage = window.findChild<QScrollArea *>("sequenceEditorScroll");
@@ -719,7 +719,7 @@ int main(int argc, char **argv)
             tabs->setCurrentIndex(1);
             app.processEvents();
             const QPoint inspectorOrigin = pages->mapTo(&window, QPoint());
-            for (int tab : {1, 2, 3, 1, 3, 2, 0}) {
+            for (int tab : {1, 2, 1, 2, 0}) {
                 tabs->setCurrentIndex(tab); app.processEvents();
                 if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) // each tab, for a look
                     window.grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/tab%1.png").arg(tab));
@@ -729,8 +729,8 @@ int main(int argc, char **argv)
                 }
                 check(bottomPages->currentIndex() == 1, "the library and editor follow the tabs");
                 check(pages->mapTo(&window, QPoint()) == inspectorOrigin, "inspection area stays in the same position");
-                check(pages->currentIndex() == (tab == 3 ? 1 : 0), "workspace page follows tab");
-                if (tab < 3) check(lists->currentIndex() == tab - 1 && inspector->currentIndex() == tab - 1, "list and inspector follow Snapshots/Presets tab");
+                check(pages->currentIndex() == (tab == 2 ? 1 : 0), "workspace page follows tab");
+                if (tab == 1) check(lists->currentIndex() == 0, "the library tab shows the one list of snapshots and presets");
                 else check(timelines->editor()->isVisible(), "timeline editor replaces inspector in timeline tab");
             }
             tabs->setCurrentIndex(0);
@@ -1063,8 +1063,8 @@ int main(int argc, char **argv)
         // The controller is a direct MainWindow child and may die before the reparented lists.
         delete window.findChild<PresetEditor *>();
         if (lists) {
-            if (auto *presetList = lists->widget(1)->findChild<QTreeWidget *>())
-                presetList->setCurrentItem(nullptr);
+            if (auto *library = lists->widget(0)->findChild<QTreeWidget *>())
+                library->setCurrentItem(nullptr);
         }
         app.processEvents();
         window.hide();

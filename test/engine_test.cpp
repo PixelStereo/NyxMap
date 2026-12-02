@@ -928,9 +928,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             R"({"app":"NyxMap","format_version":1,"layers":[{"name":"Live","source":{"type":"none"}}],"snapshots":[{"id":"12","name":"Look 1","fade":0,"layers":[]},{"id":"13","name":"Look 2","fade":0,"layers":[]}],"snapshot_tree":["12",{"group":"Act","id":"44","open":true,"children":["13"]}]})");
         QString treeLoadError;
         CHECK(e.loadProject(treeProject, nullptr, &treeLoadError));
-        CHECK(e.snapshotCount() == 2 && e.snapshotTree().size() == 2);
-        CHECK(e.snapshotTree().size() == 2 && e.snapshotTree()[1].group == 44 &&
-              e.snapshotTree()[1].children.size() == 1 && e.snapshotTree()[1].children[0].snapshot == 13);
+        CHECK(e.snapshotCount() == 2 && e.libraryTree().size() == 2);
+        CHECK(e.libraryTree().size() == 2 && e.libraryTree()[1].group == 44 &&
+              e.libraryTree()[1].children.size() == 1 && e.libraryTree()[1].children[0].snapshot == 13);
     }
     // Collect Files: the project and every file it uses in one folder, copied, then moved
     {
@@ -2186,7 +2186,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(std::abs(e.layer(V + 0)->opacity - 0.8f) < 1e-6 && e.layer(V + 0)->color.temp == 0.0f);
         CHECK(QLineF(e.layer(V + 0)->mapping.corner(0), QPointF(0.3, 0.3)).length() > 1e-6); // the corner came back
         CHECK(e.layer(V + 0)->effects.empty() && !e.layer(V + 1)->enabled);
-        // A snapshot without layers switches every layer off (a partial one leaves them alone)
+        // A snapshot without layers switches every layer off
         {
             Engine::Snapshot none;
             none.name = "Empty";
@@ -3790,7 +3790,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             m.name = QStringLiteral("S%1").arg(k);
             ids[k] = e.snapshot(e.addSnapshot(m)).id;
         }
-        CHECK(e.snapshotTree().size() == 3 && e.snapshotTree()[2].snapshot == ids[2]);
+        CHECK(e.libraryTree().size() == 3 && e.libraryTree()[2].snapshot == ids[2]);
         using N = Engine::SnapshotNode;
         auto leaf = [](quint64 id) {
             N n;
@@ -3804,23 +3804,23 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         N outer;
         outer.name = "Outer";
         outer.children = {leaf(ids[2]), inner};
-        e.setSnapshotTree({outer, leaf(ids[1]), leaf(999)}); // 999: unknown, dropped
-        const auto t = e.snapshotTree();
+        e.setLibraryTree({outer, leaf(ids[1]), leaf(999)}); // 999: unknown, dropped
+        const auto t = e.libraryTree();
         CHECK(t.size() == 2 && t[0].group && t[0].children.size() == 2 && t[0].children[1].group &&
               t[0].children[1].group != t[0].group);
         CHECK(e.snapshot(0).id == ids[2] && e.snapshot(1).id == ids[0] && e.snapshot(2).id == ids[1]); // depth first
         // A snapshot stored after one in a group goes in that group, right after it
         m.name = "S3";
         const int at = e.addSnapshot(m, 2); // after S0 (index 1, in Inner)
-        CHECK(at == 2 && e.snapshotTree()[0].children[1].children.size() == 2);
+        CHECK(at == 2 && e.libraryTree()[0].children[1].children.size() == 2);
         e.removeSnapshot(e.indexOfSnapshot(ids[0]));
-        CHECK(e.snapshotTree()[0].children[1].children.size() == 1 && e.snapshotCount() == 3);
+        CHECK(e.libraryTree()[0].children[1].children.size() == 1 && e.snapshotCount() == 3);
         CHECK(e.saveProject(tmp + "/tree.nyxmap", {}, &err));
-        const auto saved = e.snapshotTree();
+        const auto saved = e.libraryTree();
         e.newProject();
-        CHECK(e.snapshotTree().empty());
+        CHECK(e.libraryTree().empty());
         CHECK(e.loadProject(tmp + "/tree.nyxmap", nullptr, &err));
-        CHECK(e.snapshotTree() == saved);
+        CHECK(e.libraryTree() == saved);
 
         // Presets: a few values, recalled with their fade (each its own time), the others left alone
         const int l = e.addLayer("P");
@@ -4270,7 +4270,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             none.remove("masks");
             e.applyLayers(QJsonArray{none}, 1.0, true); // a whole snapshot (the others are hidden)
             CHECK(M().size() == 1 && !M()[0].enabled);
-            // A partial snapshot (it holds only what it names) leaves them as they are
+            // A recall that leaves the other layers alone (hideOthers off: an undo) leaves them as they are
             e.setLayerMasks(lid, {moved});
             e.applyLayers(QJsonArray{none}, 0.0, false);
             CHECK(M().size() == 1 && M()[0].enabled);

@@ -462,7 +462,6 @@ public:
         quint64 id = 0;     // stable (sequences refer to it); given by addSnapshot
         QString name;
         double fade = 1.0;  // seconds
-        bool partial = false; // edited subset: unmentioned layers/interactions are left alone
         QImage thumbnail;   // output at the time it was stored
         QJsonArray layers;  // layerJson of the layers, with "included" (false: left alone by the recall)
         // The composition: its opacity and the sound volume, with "included" and "timing" as a layer's
@@ -501,10 +500,12 @@ public:
     QJsonArray captureTimelines() const;  // every timeline's definition and transport, as a snapshot holds them
     // A snapshot's timelines: each one included (its 'included' not false), after its 'delay' (seconds), gets its
     // definition, then its transport; a later recall drops the delayed ones of an earlier one
-    void recallTimelines(const QJsonArray &stored);
+    // stopOthers: a whole scene (a snapshot): the timelines it does not hold are stopped; those it holds but leaves out stay as they are
+    void recallTimelines(const QJsonArray &stored, bool stopOthers = false);
     void recallTimeline(const QJsonObject &o); // one of them, now
     // The recall's part for the fixtures: the intensity fades in its time, on / off and solo are set at once
-    void applyFixtures(const QJsonArray &states, double fade);
+    // disableOthers: a whole scene (a snapshot): the fixtures it does not hold are switched off
+    void applyFixtures(const QJsonArray &states, double fade, bool disableOthers = false);
     static QStringList fixtureKeys();     // the keys of a fixture's values: "enable", "solo", "intensity"
     bool snapshotMatches(quint64 id, QString *reason = nullptr) const; // static state, ignores playheads and active drivers
     int snapshotCount() const;
@@ -528,26 +529,26 @@ public:
     // the layers the state holds but leaves out ("included": false), not the locked ones.
     void applyLayers(const QJsonArray &layers, double fade, bool hideOthers = false);
     int indexOfSnapshot(quint64 id) const; // -1: none
-    // How the snapshots are arranged: groups (nested) and snapshots, in order. The snapshots' own order (their indexes,
-    // their numbers) is this tree's, depth first. A snapshot node has `snapshot` (its id); a group, `group` (its id)
+    // How the library is arranged: groups (nested), snapshots and presets, in order. Each kind keeps its own numbering: the
+    // snapshots' order (their indexes) and the presets' are this tree's, depth first, each among its own kind. A snapshot node
+    // has `snapshot` (its id), a preset node `preset` (its id: the two kinds count their ids apart), a group `group` (its id)
     struct SnapshotNode {
         quint64 snapshot = 0;
+        quint64 preset = 0;
         quint64 group = 0;
         QString name; // a group's
         bool open = true;
         std::vector<SnapshotNode> children;
         bool operator==(const SnapshotNode &o) const;
     };
-    std::vector<SnapshotNode> snapshotTree() const;
-    void setSnapshots(const std::vector<Snapshot> &all, const std::vector<SnapshotNode> &tree);
-    // Rearranged (dragged, grouped): a group without an id gets one; a snapshot missing from it goes at the end, one
-    // it does not have is dropped; the snapshots' order follows
-    void setSnapshotTree(const std::vector<SnapshotNode> &tree);
+    // The library as it is arranged, and rearranged (dragged, grouped): a group without an id gets one; a member missing from
+    // it goes at the end, one it does not have is dropped; the snapshots' and the presets' order follow
+    std::vector<SnapshotNode> libraryTree() const;
+    void setLibraryTree(const std::vector<SnapshotNode> &tree);
+    void setSnapshots(const std::vector<Snapshot> &all, const std::vector<SnapshotNode> &libraryTree);
     quint64 newSnapshotGroupId(); // for a group about to be put in the tree
-    // The presets and the timelines in their groups, as the snapshots' (a node's `snapshot` holds the member's id). A member
-    // missing from a tree comes at the end, one it does not have is left out. The presets' order follows theirs.
-    std::vector<SnapshotNode> presetTree() const;
-    void setPresetTree(const std::vector<SnapshotNode> &tree);
+    // The timelines' tree, a node's `snapshot` holding the timeline's id. A timeline missing from it comes at the end, one it
+    // does not have is left out.
     std::vector<SnapshotNode> timelineTree() const;
     void setTimelineTree(const std::vector<SnapshotNode> &tree);
 
@@ -573,6 +574,9 @@ public:
         QJsonObject categories; // layer:part -> structural source/FX/mask/routing state
         QJsonObject geometry; // layer id -> mesh topology/offsets; corner/position values are in values
         QJsonObject views;    // the interface's views it shows (how many, what each shows, zoom…); empty: none
+        // Timelines as a snapshot holds them (definition and transport: playing, paused where it was, stopped): the preset
+        // starts them at recall. A fixture's values are values here too ("fixture/<id>/intensity"…)
+        QJsonArray timelines;
         int indexOf(quint64 layer, const QString &path) const; // -1: not in it
     };
     int presetCount() const;
@@ -1267,11 +1271,11 @@ private:
     std::unique_ptr<AudioInput> m_audioInput = std::make_unique<AudioInput>();
     PlayMode m_defaultPlayMode = PlayMode::Loop;
     std::vector<Snapshot> m_snapshots;
-    std::vector<SnapshotNode> m_snapshotTree;
+    std::vector<SnapshotNode> m_libraryTree; // snapshots, presets and their groups
     quint64 m_nextSnapshotGroupId = 1;
-    void normalizeSnapshotTree(); // lock held: every snapshot once, their order the tree's
+    void normalizeLibraryTree(); // lock held: every snapshot and every preset once, their order the tree's
     std::vector<Preset> m_presets;
-    std::vector<SnapshotNode> m_presetTree, m_timelineTree;
+    std::vector<SnapshotNode> m_timelineTree;
     quint64 m_nextPresetId = 1;
     std::vector<std::shared_ptr<FadeJob>> m_fades;
     QString m_gpuRenderer, m_gpuApi, m_gpuVendor; // the graphics device's name, the API, the vendor (the renderer's start)
