@@ -345,13 +345,9 @@ int main(int argc, char **argv)
               "a group whose last step left goes");
         undo.undo();
         steps->setCurrentCell(3, 1);
-        QPushButton *up = nullptr;
-        for (auto *button : window.findChildren<QPushButton *>())
-            if (button->text() == QStringLiteral("▲")) up = button;
-        check(up != nullptr, "the move button");
-        if (up) up->click();
+        shortcut(steps, QKeySequence(Qt::ALT | Qt::Key_Up)); // the move up key: the buttons under the table are gone
         check(engine.sequencer().sequence(qi).steps.size() == 1 && engine.sequencer().sequence(qi).steps[0].actions.size() == 3,
-              "▲ takes a step into the open group above it");
+              "Alt-Up takes a step into the open group above it");
         undo.undo();
         // A group played one GO per step (Start First And Enter): its steps stay steps of the sequence
         {
