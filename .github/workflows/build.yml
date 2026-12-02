@@ -556,7 +556,7 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
-        run: brew install ffmpeg pkg-config ccache
+        run: brew install ffmpeg pkg-config ccache nasm
       - uses: ./.github/actions/qt
       - name: Compiler cache
         uses: ./.github/actions/ccache
