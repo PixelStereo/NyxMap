@@ -2912,8 +2912,13 @@ void SnapshotPanel::convertToPreset(int index, const std::vector<StoredContent::
     Engine::Preset preset = StoredContent::presetWithout(snapshot, items);
     const quint64 oldId = snapshot.id;
     quint64 newId = 0;
-    for (const Engine::Preset &p : m_engine->presets()) newId = std::max(newId, p.id);
+    QStringList taken; // a preset of that name is there: this one is numbered, as a duplicate is ("Cue A 2")
+    for (const Engine::Preset &p : m_engine->presets()) {
+        newId = std::max(newId, p.id);
+        taken << p.name;
+    }
     preset.id = ++newId;
+    if (taken.contains(preset.name)) preset.name = numberedName(preset.name, taken);
     const auto treeBefore = m_engine->libraryTree();
     // The steps that recalled the snapshot recall the preset (and back, undone)
     auto relink = [this](quint64 from, quint64 to, bool toPreset) {

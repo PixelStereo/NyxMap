@@ -110,6 +110,35 @@ int main(int argc, char **argv)
     undo.redo();
     check(engine.snapshotCount() == 1 && engine.presetCount() == 1, "redone");
 
+    // A preset of that name is already there: the new one is numbered, as a duplicate is
+    {
+        Engine::Preset same;
+        same.name = "Cue B";
+        engine.addPreset(same);
+        for (QTreeWidgetItemIterator it(library); *it; ++it)
+            if ((*it)->data(0, Qt::UserRole + 6).toULongLong() == otherId) library->setCurrentItem(*it);
+        app.processEvents();
+        QTreeWidgetItem *row = nullptr;
+        for (QTreeWidgetItemIterator it(values); *it; ++it)
+            if ((*it)->toolTip(0) == "rotation") row = *it;
+        check(row != nullptr, "the other snapshot lists its rotation");
+        if (row) {
+            values->setCurrentItem(row);
+            QTimer::singleShot(0, [&] {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                if (menu)
+                    for (QAction *a : menu->actions())
+                        if (a->text().startsWith("Remove from Snapshot")) a->trigger();
+                if (menu) menu->close();
+            });
+            emit values->customContextMenuRequested(values->visualItemRect(row).center());
+            app.processEvents();
+            QStringList names;
+            for (int i = 0; i < engine.presetCount(); ++i) names << engine.preset(i).name;
+            check(engine.snapshotCount() == 0 && names.count("Cue B") == 1 && names.contains("Cue B 2"), "the converted one is Cue B 2, the other stays Cue B");
+        }
+    }
+
     if (!failures) std::printf("snapshot_remove_value_ui: ok\n");
     return failures ? 1 : 0;
 }
