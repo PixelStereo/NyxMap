@@ -156,6 +156,7 @@ private:
     QVBoxLayout *m_detailLayout;
     std::vector<MemField> m_fields;
     QSet<QString> m_expanded; // unfolded nodes (layer id / section), kept across refreshes
+    QSet<quint64> m_openedOnce; // the snapshots whose layers were opened for a first look
     QString m_selectedKey;    // value selected in the tree, kept across refreshes
     int m_active = -1;        // last recalled: its row
     quint64 m_activeId = 0;   // and its id, which the row follows (0: none)

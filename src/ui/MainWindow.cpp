@@ -636,7 +636,31 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kLibraryTab, kTimelinesTab };
-    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages, editorScroll](int tab) {
+    // Each tab keeps the proportions of its list and its inspector: the library is a narrow list and a wide inspector (that is where
+    // it is worked), the sequences a wide list of steps
+    struct SplitMemory {
+        QList<int> byTab[3];
+        int tab = kSequencesTab;
+    };
+    auto memory = std::make_shared<SplitMemory>();
+    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages, editorScroll, bottomRow, memory](int tab) {
+        {
+            const QList<int> now = bottomRow->sizes();
+            if (now.size() == 2 && now[1] > 0) memory->byTab[memory->tab] = now; // what the tab left had
+            memory->tab = tab;
+            const int total = now.size() == 2 ? now[0] + now[1] : 0;
+            if (total > 0 && now[1] > 0) { // (a folded inspector stays folded)
+                QList<int> want = memory->byTab[tab];
+                if (want.size() != 2 && tab == kLibraryTab) {
+                    const int list = std::clamp(total * 30 / 100, 340, 460);
+                    want = {list, total - list};
+                }
+                if (want.size() == 2 && want[0] + want[1] > 0) {
+                    const int sum = want[0] + want[1];
+                    bottomRow->setSizes({want[0] * total / sum, total - want[0] * total / sum});
+                }
+            }
+        }
         bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
         if (tab == kSequencesTab) return;
         const bool timelines = tab == kTimelinesTab;

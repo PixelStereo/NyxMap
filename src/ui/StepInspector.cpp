@@ -853,8 +853,8 @@ void StepInspector::setValuePanels(QWidget *sheet, QWidget *detail)
             m_valueSplit->addWidget(panel);
             panel->show();
         }
-    m_valueSplit->setStretchFactor(0, 3);
-    m_valueSplit->setStretchFactor(1, 2);
+    m_valueSplit->setStretchFactor(0, 4); // the sheet has the room; the editor takes what it needs, and the handle moves it
+    m_valueSplit->setStretchFactor(1, 1);
 }
 
 void StepInspector::load()
@@ -1424,9 +1424,8 @@ void StepInspector::fillContentTab()
         owners.insert(row.owner);
         values += int(row.paths.size());
     }
-    m_valueCaption->setText(QStringLiteral("This %1 holds %2 value(s) in %3 place(s). A change here is the content's own: "
-                                           "it applies to every step that recalls it.")
-                                .arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")).arg(values).arg(int(owners.size())));
+    m_valueCaption->setText(QStringLiteral("%1 value(s) in %2 place(s) — edited here, the %3 itself changes")
+                                .arg(values).arg(int(owners.size())).arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")));
 }
 
 // ---------------------------------------------------------------------------

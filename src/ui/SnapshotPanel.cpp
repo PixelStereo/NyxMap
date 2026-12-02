@@ -685,7 +685,6 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         fitText(b);
         statusButtons->addWidget(b);
     }
-    statusButtons->addStretch();
     m_valuesFilter = new QLineEdit;
     m_valuesFilter->setObjectName(QStringLiteral("valuesFilter"));
     m_valuesFilter->setPlaceholderText(QStringLiteral("Filter the values (%1)").arg(QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText)));
@@ -700,9 +699,13 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
             m_valuesFilter->selectAll();
         });
     }
-    statusLayout->addWidget(m_statusLabel);
-    statusLayout->addWidget(m_usageLabel);
-    statusLayout->addWidget(m_valuesFilter);
+    // Two lines: how it stands and who uses it, then the filter and the buttons (the filter takes what they leave)
+    auto *statusRow = new QHBoxLayout;
+    statusRow->setSpacing(10);
+    statusRow->addWidget(m_statusLabel);
+    statusRow->addWidget(m_usageLabel, 1);
+    statusLayout->addLayout(statusRow);
+    statusButtons->insertWidget(0, m_valuesFilter, 1);
     statusLayout->addLayout(statusButtons);
     panelLayout->addWidget(m_statusBar);
     panelLayout->addWidget(m_middle, 1);
@@ -986,6 +989,7 @@ void SnapshotPanel::refresh()
                     const int i = m_engine->indexOfPreset(node.preset);
                     const Engine::Preset p = m_engine->preset(i);
                     it->setText(0, QStringLiteral("P%1").arg(i + 1));
+                    it->setForeground(0, theme::cueColor(theme::CueKind::Preset)); // as in the sequences' rail: the kind by its colour
                     it->setText(1, p.name);
                     it->setText(2, QStringLiteral("%1 s").arg(p.fade, 0, 'f', 1));
                     it->setData(0, PresetRole, p.id);
@@ -1003,6 +1007,7 @@ void SnapshotPanel::refresh()
                     const int i = m_engine->indexOfSnapshot(node.snapshot);
                     const Engine::Snapshot m = m_engine->snapshot(i);
                     it->setText(0, QString::number(i + 1));
+                    it->setForeground(0, theme::cueColor(theme::CueKind::Snapshot));
                     it->setText(1, m.name);
                     if (!m.thumbnail.isNull()) it->setIcon(1, QIcon(thumbnail(m.thumbnail))); // the picture taken when it was stored
                     it->setText(2, QStringLiteral("%1 s").arg(m.fade, 0, 'f', 1));
@@ -1063,6 +1068,12 @@ void SnapshotPanel::showInspector(int i)
     fillInteractions(m.interactions);
     fillFixtures(m.fixtures);
     fillTimelines(m.timelines);
+    // The first time a snapshot with a few layers is looked at, they are open: its values are what one comes for (the sheet is not
+    // a table of contents). What the user then folds stays folded
+    if (m.layers.size() <= 6 && !m_openedOnce.contains(m.id)) {
+        m_openedOnce.insert(m.id);
+        for (const QJsonValue &v : m.layers) m_expanded.insert(QStringLiteral("L") + v.toObject().value("id").toString());
+    }
     for (int row = 0; row < m.layers.size(); ++row) {
         const QJsonObject o = m.layers[row].toObject();
         auto *it = new QTreeWidgetItem(
@@ -1268,7 +1279,8 @@ void SnapshotPanel::refreshStatus()
     const quint64 id = preset ? m_engine->preset(index).id : m_engine->snapshot(index).id;
     const int uses = LibraryRail::usesOf(m_engine, preset ? LibraryRail::Presets : LibraryRail::Snapshots, id);
     m_usageLabel->setVisible(uses > 0);
-    m_usageLabel->setText(QStringLiteral("Used in %1 step(s): a change here applies to all of them.").arg(uses));
+    m_usageLabel->setText(uses == 1 ? QStringLiteral("· used in 1 step: a change here applies to it")
+                                    : QStringLiteral("· used in %1 steps: a change here applies to all of them").arg(uses));
 }
 
 namespace {
