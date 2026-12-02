@@ -1705,7 +1705,11 @@ static QImage readBack(QRhi *rhi, QRhiTexture *tex, bool deep = false)
         img = QImage(data, w, h, w * 4, QImage::Format_RGBA8888).copy();
         if (deep) img = img.convertToFormat(QImage::Format_RGBA64);
     }
-    return img.mirrored(false, true); // stored bottom row first
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    return img.flipped(Qt::Vertical); // stored bottom row first
+#else
+    return img.mirrored(false, true); // stored bottom row first; Qt 6.7 and 6.8
+#endif
 }
 
 QImage RhiRenderer::grabViewport(quint64 viewport, bool deep)
