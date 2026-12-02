@@ -51,7 +51,7 @@ class SnapshotPanel : public QWidget
 public:
     SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent = nullptr);
     QWidget *listPanel() const; // shared library column; inspection stays in this panel
-    QWidget *valuesPanel() const; // what the selected snapshot or preset holds: the window may take it too
+    QWidget *valuesPanel() const; // what the selected snapshot or preset holds, and its status: the window may take it too
     QWidget *detailPanel() const { return m_detail; } // the value chosen, on the right: the window may take it into its inspector
     void refresh(); // snapshots changed (project opened…)
     void setMode(int mode); // 0 Snapshots, 1 Presets; the main bottom tab controls which list/inspector is shown
@@ -102,7 +102,11 @@ private:
     void setTimelineIncluded(int i, quint64 id, bool included);
     void refreshRows(); // value and time texts of the tree, after an edit (no rebuild)
     QJsonValue liveValue(const MemField &f) const; // the value it stores, as it is now (undefined: not a live value)
-    void markChanged(); // the stored values no longer at their live value: orange, as in a preset
+    int markChanged(); // the stored values no longer at their live value: orange, as in a preset (their number)
+    int markPresetChanged(); // a preset's the same
+    void applyChangedOnly();
+    void refreshStatus();
+    void updatePresetSelected();
     void updateWithLive(); // the selected values take their live value
     int selected() const;
     int indexOf(QTreeWidgetItem *it) const;  // the snapshot a row shows (-1: a group, none)
@@ -140,6 +144,11 @@ private:
     QTreeWidget *m_presetValues;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
     QWidget *m_inspector, *m_detail;
+    QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
+    class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
+    QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr;
+    int m_changedCount = 0;  // the values that are not the show's, as the last look found them
+    QString m_driftReason;   // a snapshot that matches in all its values but not in all (a layer more…)
     QVBoxLayout *m_detailLayout;
     std::vector<MemField> m_fields;
     QSet<QString> m_expanded; // unfolded nodes (layer id / section), kept across refreshes
