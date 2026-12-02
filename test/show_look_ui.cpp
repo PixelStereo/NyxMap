@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QTabBar>
 #include <QTableWidget>
+#include <QTreeWidget>
 #include <QTemporaryDir>
 #include <cstdio>
 
@@ -110,6 +111,11 @@ int main(int argc, char **argv)
     for (int tab = 0; tab < 4; ++tab) {
         tabs->setCurrentIndex(tab);
         QApplication::processEvents();
+        if (tab == 1 || tab == 2) // a row chosen, as a user does
+            if (auto *list = workspace->findChild<QTreeWidget *>(tab == 1 ? "snapshotList" : "presetList"); list && list->topLevelItemCount() > 0) {
+                list->setCurrentItem(list->topLevelItem(1 < list->topLevelItemCount() ? 1 : 0));
+                QApplication::processEvents();
+            }
         if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty())
             workspace->grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/look-%1.png").arg(names[tab]));
     }
