@@ -2185,6 +2185,12 @@ void SnapshotPanel::takeLiveValues(Engine::Preset &p) const
     }
     for (auto &interaction : p.interactions)
         for (const auto &live : m_engine->interactions()) if (live.id == interaction.id) interaction = live;
+    {
+        const QJsonArray now = m_engine->captureTimelines(); // the timelines it holds, as they are now (a gone one stays)
+        for (int k = 0; k < p.timelines.size(); ++k)
+            for (const QJsonValue &live : now)
+                if (live.toObject().value("id") == p.timelines[k].toObject().value("id")) p.timelines[k] = live;
+    }
     for (Engine::PresetValue &v : p.values) {
         if (Engine::isRecallAction(v.path)) continue; // an action: what the preset holds stays
         const QJsonValue now = m_engine->presetValue(v.layer, v.path).value;
@@ -2621,6 +2627,14 @@ void SnapshotPanel::showPreset()
     for (const auto &interaction : p.interactions) {
         auto *item = extra(0, QStringLiteral("@interaction/%1").arg(interaction.id), QStringLiteral("Definition"), interaction.name);
         showStoredSettings(item, QStringLiteral("Settings"), interaction.toJson())->setExpanded(true);
+    }
+    for (const QJsonValue &v : p.timelines) {
+        const QJsonObject t = v.toObject();
+        const QString state = t.value("state").toString();
+        auto *item = extra(0, QStringLiteral("@timeline/") + t.value("id").toString(),
+                           QStringLiteral("Timeline › ") + t.value("name").toString(),
+                           state == QLatin1String("playing") ? QStringLiteral("Plays") : state == QLatin1String("paused") ? QStringLiteral("Paused") : QStringLiteral("Stopped"));
+        showStoredSettings(item, QStringLiteral("Settings"), t)->setExpanded(false);
     }
     // The value shown on the right, selected again (its pane rebuilt, unless the edit came from it)
     QTreeWidgetItem *current = nullptr;

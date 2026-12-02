@@ -202,6 +202,10 @@ Engine::Preset StoredContent::select(const Engine::Preset &preset, const std::ve
             for (const auto &i : preset.interactions)
                 if (i.id == item.key.mid(13).toULongLong())
                     result.interactions.push_back(i);
+        if (item.key.startsWith("@timeline/"))
+            for (const auto &t : preset.timelines)
+                if (t.toObject().value("id").toString() == item.key.mid(10))
+                    result.timelines.append(t);
     }
     return result;
 }
@@ -233,6 +237,12 @@ void StoredContent::remove(Engine::Preset &preset, const std::vector<PresetSelec
                                                                     [&](const auto &r) { return r.id == i.id; });
                                              }),
                               preset.interactions.end());
+    for (int k = int(preset.timelines.size()) - 1; k >= 0; --k)
+        for (const auto &r : removed.timelines)
+            if (r.toObject().value("id") == preset.timelines[k].toObject().value("id")) {
+                preset.timelines.removeAt(k);
+                break;
+            }
 }
 void StoredContent::merge(Engine::Preset &preset, const Engine::Preset &added)
 {
@@ -259,12 +269,17 @@ void StoredContent::merge(Engine::Preset &preset, const Engine::Preset &added)
         remove(preset, {{0, QStringLiteral("@interaction/%1").arg(i.id)}});
         preset.interactions.push_back(i);
     }
+    for (const auto &t : added.timelines) {
+        remove(preset, {{0, QStringLiteral("@timeline/%1").arg(t.toObject().value("id").toString())}});
+        preset.timelines.append(t);
+    }
 }
 Engine::Snapshot StoredContent::fromPreset(const Engine::Preset &preset)
 {
     Engine::Snapshot out;
     out.partial = true;
     out.fade = preset.fade;
+    out.timelines = preset.timelines;
     auto layerRow = [&](quint64 layer) {
         Selection selection{Owner::Layer, QString::number(layer), {}};
         auto row = object(out, selection);
@@ -346,6 +361,8 @@ Engine::Preset StoredContent::toPreset(const Engine::Snapshot &snapshot)
     Engine::Preset out;
     out.fade = snapshot.fade;
     out.views = snapshot.views;
+    for (const auto &t : snapshot.timelines)
+        if (t.toObject().value("included").toBool(true)) out.timelines.append(t);
     auto values = [&](quint64 layer, const QString &prefix, const QJsonObject &params, const QJsonObject &row) {
         for (auto it = params.begin(); it != params.end(); ++it) {
             Engine::PresetValue value;
@@ -467,7 +484,8 @@ QByteArray StoredContent::encode(const Engine::Snapshot &fragment)
                                      {"layers", fragment.layers},
                                      {"composition", fragment.composition},
                                      {"interactions", fragment.interactions},
-                                     {"fixtures", fragment.fixtures}})
+                                     {"fixtures", fragment.fixtures},
+                                     {"timelines", fragment.timelines}})
         .toJson(QJsonDocument::Compact);
 }
 bool StoredContent::decode(const QByteArray &bytes, Engine::Snapshot *out)
@@ -491,6 +509,7 @@ bool StoredContent::decode(const QByteArray &bytes, Engine::Snapshot *out)
     fragment.layers = object.value("layers").toArray();
     fragment.interactions = object.value("interactions").toArray();
     fragment.fixtures = object.value("fixtures").toArray();
+    fragment.timelines = object.value("timelines").toArray(); // absent in an older copy: none
     fragment.composition = object.value("composition").toObject();
     for (auto owner : {Owner::Layer, Owner::Interaction, Owner::Fixture})
         for (const auto &row : rows(fragment, owner))

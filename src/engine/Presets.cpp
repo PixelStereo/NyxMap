@@ -303,7 +303,7 @@ QJsonObject presetToJson(const Engine::Preset &p)
     for (const Interaction &it : p.interactions) interactions.append(it.toJson());
     return QJsonObject{{"id", QString::number(p.id)}, {"name", p.name}, {"fade", p.fade},
                        {"values", values}, {"animations", animations}, {"interactions", interactions}, {"geometry", p.geometry},
-                       {"categories", p.categories}, {"views", p.views}};
+                       {"categories", p.categories}, {"views", p.views}, {"timelines", p.timelines}};
 }
 
 Engine::Preset presetFromJson(const QJsonObject &o)
@@ -314,6 +314,7 @@ Engine::Preset presetFromJson(const QJsonObject &o)
     p.geometry = o.value("geometry").toObject();
     p.categories = o.value("categories").toObject();
     p.views = o.value("views").toObject();
+    p.timelines = o.value("timelines").toArray();
     p.fade = std::clamp(o.value("fade").toDouble(1.0), 0.0, 600.0);
     for (const QJsonValue &x : o.value("values").toArray()) {
         const QJsonObject vo = x.toObject();

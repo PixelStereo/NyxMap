@@ -573,6 +573,9 @@ public:
         QJsonObject categories; // layer:part -> structural source/FX/mask/routing state
         QJsonObject geometry; // layer id -> mesh topology/offsets; corner/position values are in values
         QJsonObject views;    // the interface's views it shows (how many, what each shows, zoom…); empty: none
+        // Timelines as a snapshot holds them (definition and transport: playing, paused where it was, stopped): the preset
+        // starts them at recall. A fixture's values are values here too ("fixture/<id>/intensity"…)
+        QJsonArray timelines;
         int indexOf(quint64 layer, const QString &path) const; // -1: not in it
     };
     int presetCount() const;

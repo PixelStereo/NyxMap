@@ -530,6 +530,7 @@ void Engine::recallPresetCopy(Preset p)
     if (!p.views.isEmpty()) emit viewsRecalled(p.views);
     resumeAfterStop();
     const double fade = std::max(0.0, p.fade);
+    if (!p.timelines.isEmpty()) recallTimelines(p.timelines);
     std::map<quint64, QJsonObject> meshes; // the meshes it holds, by layer: moved there below, not set at once
     for (auto it = p.categories.begin(); it != p.categories.end(); ++it) {
         const QStringList key = it.key().split(QLatin1Char(':'));
@@ -591,7 +592,12 @@ void Engine::recallPresetCopy(Preset p)
             // An interaction's values ("interaction/<id>/…"): faded in the preset's time, each one's own if it has one
             std::map<quint64, QJsonObject> byInteraction;
             QJsonObject controls; // the operator's controls: they fade in the preset's time, as any value
+            QJsonObject fixtureValues; // a fixture's ("fixture/<id>/intensity"): faded as a snapshot's are
             for (auto it = params.begin(); it != params.end(); ++it) {
+                if (it.key().startsWith(QLatin1String("fixture/")) && it.key().count(QLatin1Char('/')) == 2) {
+                    fixtureValues.insert(it.key(), it.value());
+                    continue;
+                }
                 if (it.key().startsWith(QLatin1String("interaction/"))) {
                     byInteraction[it.key().section('/', 1, 1).toULongLong()].insert(it.key(), it.value());
                     continue;
@@ -610,6 +616,10 @@ void Engine::recallPresetCopy(Preset p)
                 }
             }
             if (!controls.isEmpty()) applyStoredValues(QString(), {}, controls, timing, easing, fade, delays);
+            if (!fixtureValues.isEmpty()) {
+                Lock lk(&m_mutex);
+                applyStoredValues(QString(), {}, fixtureValues, timing, easing, fade, delays);
+            }
             if (!byInteraction.empty()) {
                 {
                     Lock lk(&m_mutex);

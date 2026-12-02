@@ -50,6 +50,7 @@ public:
     void fillAddElements(QMenu *menu);
     void fillInteractionMenu(QMenu *menu, quint64 interaction);
     void addInteraction(quint64 id, bool newPreset);
+    void addTimeline(quint64 id, bool newPreset); // the timeline, its definition and transport, goes in the preset
     void capturePresetDrivers(Engine::Preset &preset, quint64 layer, const QStringList &paths) const;
     void addToNew(quint64 layer, const QStringList &paths);
     void addToSelected(quint64 layer, const QStringList &paths);

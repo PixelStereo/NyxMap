@@ -607,6 +607,14 @@ void PresetEditor::fillAddElements(QMenu *menu)
         for (const Interaction &it : interactions)
             sub->addAction(it.name, this, [this, id = it.id] { addInteraction(id, false); });
     }
+    if (m_engine->animationCount() > 0) {
+        QMenu *sub = menu->addMenu(QStringLiteral("Timelines"));
+        for (int i = 0; i < m_engine->animationCount(); ++i) {
+            const Engine::Animation a = m_engine->animation(i);
+            sub->addAction(a.name.isEmpty() ? QStringLiteral("Timeline %1").arg(i + 1) : a.name, this,
+                           [this, id = a.id] { addTimeline(id, false); });
+        }
+    }
     if (m_engine->sequencer().count() > 0) {
         QMenu *sub = menu->addMenu(QStringLiteral("Sequences"));
         for (int i = 0; i < m_engine->sequencer().count(); ++i) {
@@ -671,6 +679,33 @@ void PresetEditor::addInteraction(quint64 id, bool newPreset)
         for (auto &preset : all) if (preset.id == selected) {
             auto it = std::find_if(preset.interactions.begin(), preset.interactions.end(), [id](const Interaction &item) { return item.id == id; });
             if (it == preset.interactions.end()) preset.interactions.push_back(*found); else *it = *found;
+        }
+    });
+    select(selected);
+}
+
+void PresetEditor::addTimeline(quint64 id, bool newPreset)
+{
+    QJsonObject stored;
+    QString name;
+    for (const QJsonValue &v : m_engine->captureTimelines())
+        if (v.toObject().value("id").toString() == QString::number(id)) {
+            stored = v.toObject();
+            name = stored.value("name").toString();
+        }
+    if (stored.isEmpty()) return;
+    quint64 selected = m_selected;
+    if (newPreset || m_engine->indexOfPreset(selected) < 0) selected = 0;
+    cmd::editPresets(m_undo, m_engine, QStringLiteral("Store Timeline in Preset"), [&](std::vector<Engine::Preset> &all) {
+        if (!selected) {
+            Engine::Preset p; p.name = name;
+            p.id = 1; for (const auto &item : all) p.id = std::max(p.id, item.id + 1);
+            selected = p.id; all.push_back(p);
+        }
+        for (auto &preset : all) if (preset.id == selected) {
+            for (int k = int(preset.timelines.size()) - 1; k >= 0; --k)
+                if (preset.timelines[k].toObject().value("id") == stored.value("id")) preset.timelines.removeAt(k);
+            preset.timelines.append(stored);
         }
     });
     select(selected);
