@@ -763,7 +763,7 @@ void Engine::collectScene(const std::vector<Layer *> &members, std::vector<Scene
             // Its placement FX: Follow Path, Duplicate (a copy on each point of its Path: the same meshes, drawn again,
             // not built again) and Transform 3D, in the order they are listed
             for (const QMatrix4x4 &frame : placementFrames(*m, parent, true)) {
-                Scene3D::Item item{model, placement, amount, mid, frame};
+                Scene3D::Item item{model, placement, amount, mid, frame, {}};
                 item.shape = shape;
                 if (placement.sharedMaterial && look->material) item.material = look->material;
                 item.pictureLayer = pic ? pic->id : 0;
@@ -900,7 +900,7 @@ void Engine::frame(double dt)
         std::vector<RhiRenderer::PreviewRequest> asked;
         for (size_t i = 0; i < m_previewSlots.size(); ++i) {
             const PreviewSlot &slot = m_previewSlots[i];
-            if (slot.asked && !slot.sceneView && (!slot.id || indexOfId(slot.id) >= 0)) asked.push_back({int(i), slot.id, 1024});
+            if (slot.asked && !slot.sceneView && (!slot.id || indexOfId(slot.id) >= 0)) asked.push_back({int(i), slot.id, 1024, QSize{}});
         }
         // The pixel readers' pictures, read back too (the offscreen frame completes at once, so they are this frame's)
         constexpr int sonificationSlot = 1000, pixelMappingSlot = 2000, sourcePreviewSlot = 4000, publishSlot = 5000, compositionSlot = 6000;
@@ -922,19 +922,19 @@ void Engine::frame(double dt)
             }
         }
         for (size_t i = 0; i < listened.size(); ++i) {
-            RhiRenderer::PreviewRequest q{sonificationSlot + int(i), listened[i], 16};
+            RhiRenderer::PreviewRequest q{sonificationSlot + int(i), listened[i], 16, QSize{}};
             q.exact = QSize(16, 16);
             asked.push_back(q);
         }
-        if (!m_fixturePoints.empty()) asked.push_back({pixelMappingSlot, 0, 1 << 20});
+        if (!m_fixturePoints.empty()) asked.push_back({pixelMappingSlot, 0, 1 << 20, QSize{}});
         const bool sourcePreviewDue = m_previewId && m_frameStampNs >= m_previewNextNs;
         if (sourcePreviewDue) {
             m_previewNextNs = m_frameStampNs + 66'666'667;
-            RhiRenderer::PreviewRequest q{sourcePreviewSlot, m_previewId, std::max(1, m_previewSide)};
+            RhiRenderer::PreviewRequest q{sourcePreviewSlot, m_previewId, std::max(1, m_previewSide), QSize{}};
             q.tap = RhiRenderer::PreviewRequest::Raw;
             asked.push_back(q);
         }
-        if (qint64(RealtimeTiming::nowNs()) < m_compositionWantedUntilNs.load()) asked.push_back({compositionSlot, 0, 1600}); // the mapping view
+        if (qint64(RealtimeTiming::nowNs()) < m_compositionWantedUntilNs.load()) asked.push_back({compositionSlot, 0, 1600, QSize{}}); // the mapping view
         // The viewports being published (NDI, OMT, DeckLink, Syphon, Spout: pixels)
         std::vector<std::pair<quint64, PublishSettings>> publish;
         std::vector<quint64> published; // by slot
@@ -943,7 +943,7 @@ void Engine::frame(double dt)
             if (l->isViewport) {
                 publish.push_back({l->id, l->vpPublish});
                 if (m_publishing.wantsPixels(l->id) || m_publishing.wantsShare(l->id)) {
-                    asked.push_back({publishSlot + int(published.size()), l->id, 1 << 20});
+                    asked.push_back({publishSlot + int(published.size()), l->id, 1 << 20, QSize{}});
                     published.push_back(l->id);
                     const auto tc = m_atc.find(l->id);
                     atc.push_back(tc != m_atc.end() ? tc->second() : std::nullopt);
