@@ -132,6 +132,13 @@ int main(int argc, char **argv)
                         workspace->grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/look-library-value.png"));
                 }
             }
+            // The timing of the same snapshot, the other tab of the inspector
+            if (auto *inspectorTabs = workspace->findChild<QTabBar *>("stepInspectorTabs")) {
+                inspectorTabs->setCurrentIndex(0);
+                QApplication::processEvents();
+                if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty())
+                    workspace->grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/look-library-timing.png"));
+            }
         }
     }
     tabs->setCurrentIndex(0);

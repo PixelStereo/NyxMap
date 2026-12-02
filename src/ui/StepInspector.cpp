@@ -394,7 +394,7 @@ void StepInspector::build()
     m_tabs->addTab(QStringLiteral("Timing"));
     m_tabs->addTab(QStringLiteral("Value"));
     m_tabs->setStyleSheet(QStringLiteral(
-        "QTabBar::tab { background:transparent; color:#a4a4ae; padding:6px 2px; margin-right:16px; border-bottom:2px solid transparent; }"
+        "QTabBar::tab { background:transparent; color:#a4a4ae; padding:6px 2px; margin-right:16px; border:0; border-bottom:2px solid transparent; }"
         "QTabBar::tab:selected { color:#ececf0; border-bottom:2px solid #6fb9c4; }"));
     hv->addWidget(m_tabs);
     auto *rule = new QFrame;

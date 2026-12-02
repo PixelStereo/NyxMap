@@ -279,7 +279,36 @@ protected:
     void paintRow(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const
     {
         const QModelIndex first = index.siblingAtColumn(0);
-        if (index.column() != 1 || !(first.data(SnapshotRole).toULongLong() || first.data(PresetRole).toULongLong())) {
+        const bool member = first.data(SnapshotRole).toULongLong() || first.data(PresetRole).toULongLong();
+        if (index.column() == 0 && member) { // its number as a chip of its kind, as in the sequences' rail
+            QStyleOptionViewItem o(opt);
+            initStyleOption(&o, index);
+            const QString number = o.text;
+            o.text.clear();
+            (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &o, p, opt.widget);
+            const bool preset = first.data(PresetRole).toULongLong() != 0;
+            const QString label = preset ? number : QStringLiteral("S") + number; // a preset's already reads P1
+            const QColor kind = theme::cueColor(preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
+            const bool live = first.data(ActiveRole).toBool();
+            p->save();
+            p->setRenderHint(QPainter::Antialiasing);
+            QFont small = opt.font;
+            small.setPixelSize(10);
+            small.setBold(true);
+            p->setFont(small);
+            const int w = std::max(26, QFontMetrics(small).horizontalAdvance(label) + 12);
+            const QRectF chip(opt.rect.right() - w - 6, opt.rect.center().y() - 9, w, 18);
+            QColor fill = live ? kLiveSnapshot : kind;
+            fill.setAlpha(live ? 60 : 55);
+            p->setPen(Qt::NoPen);
+            p->setBrush(fill);
+            p->drawRoundedRect(chip, 5, 5);
+            p->setPen(live ? kLiveSnapshot : kind.lighter(150));
+            p->drawText(chip, Qt::AlignCenter, label);
+            p->restore();
+            return;
+        }
+        if (index.column() != 1 || !member) {
             QStyledItemDelegate::paint(p, opt, index);
             return;
         }
@@ -468,6 +497,8 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_list->setColumnCount(3);
     m_list->setIconSize(QSize(56, 32));
     m_list->setHeaderLabels({QStringLiteral("#"), QStringLiteral("Name"), QStringLiteral("Fade")});
+    m_list->headerItem()->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter); // over the numbers and the times they head
+    m_list->headerItem()->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
     m_list->setRootIsDecorated(true);
     m_list->setIndentation(12);
     m_list->setUniformRowHeights(true);
