@@ -32,6 +32,7 @@
 #include "LogPanel.h"
 #include "SnapshotPanel.h"
 #include "StepInspector.h"
+#include "LibraryRail.h"
 #include "SequencePanel.h"
 #include "SequenceFeedback.h"
 #include "TimelinePanel.h"
@@ -612,6 +613,8 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
+    connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
+    connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kSnapshotsTab, kPresetsTab, kTimelinesTab };
     connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {

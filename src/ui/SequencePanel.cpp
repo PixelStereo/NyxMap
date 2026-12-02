@@ -33,6 +33,7 @@
 #include <QPushButton>
 #include <QSet>
 #include "LibraryTree.h"
+#include "LibraryRail.h"
 #include <QFrame>
 #include <QGridLayout>
 #include <QKeyEvent>
@@ -322,6 +323,14 @@ constexpr int kStepDepthRole = Qt::UserRole + 2;
 constexpr int kStepExpandedRole = Qt::UserRole + 3;
 constexpr int kFadeModeRole = Qt::UserRole + 4; // the Fade cell: "Scale", "Uniform" or nothing (Follow)
 constexpr int kFadeEndRole = Qt::UserRole + 5;  // and when the last value gets there, when that is after the fade (seconds)
+constexpr int kStepChipRole = Qt::UserRole + 6;   // the target's mark: S2, P1, T3
+constexpr int kStepNameRole = Qt::UserRole + 7;   // and its name
+constexpr int kStepDescRole = Qt::UserRole + 8;   // what the operator wrote of the step: the second line
+constexpr int kFadeOwnRole = Qt::UserRole + 9;    // the fade shown is the step's own (else the content's)
+constexpr int kFadeCountRole = Qt::UserRole + 10; // how many things the step says of its timing
+constexpr int kFadeOrphanRole = Qt::UserRole + 11; // some of those no longer match anything
+constexpr int kFadeTextRole = Qt::UserRole + 12;  // a fade that is a text: a timeline's length
+constexpr int kFadeProfileRole = Qt::UserRole + 13; // the badge names a timing profile, not a mode
 
 static QString fadeModeName(StepFade::Mode mode)
 {
@@ -369,13 +378,8 @@ public:
             const double beats = idx.data(Qt::EditRole).toDouble();
             option->text = beats > 0 ? QStringLiteral("%1 beat%2").arg(beats, 0, 'g', 4).arg(beats == 1 ? "" : "s") : QStringLiteral("off");
         }
-        if (idx.column() == ColFade && idx.data(Qt::EditRole).isValid()) { // [mode] fade ↦ where the last value ends
-            const QString mode = idx.data(kFadeModeRole).toString();
-            const double end = idx.data(kFadeEndRole).toDouble();
-            option->text = (mode.isEmpty() ? QString() : mode + QStringLiteral("  "))
-                         + QStringLiteral("%1 s").arg(idx.data(Qt::EditRole).toDouble(), 0, 'g', 4)
-                         + (end > 0 ? QStringLiteral(" ↦ %1").arg(end, 0, 'g', 4) : QString());
-        }
+        if (idx.column() == ColFade && idx.data(Qt::EditRole).isValid()) // the cell paints itself: its text is the editor's start
+            option->text = QStringLiteral("%1 s").arg(idx.data(Qt::EditRole).toDouble(), 0, 'g', 4);
     }
 
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
@@ -480,48 +484,157 @@ private:
         p->restore();
     }
 
+    // The target, on two lines: a mark of its kind and its name, and under them what the operator wrote of the step
+    void paintTarget(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        const QWidget *w = opt.widget;
+        auto *style = w ? w->style() : QApplication::style();
+        const QString label = o.text;
+        o.text.clear();
+        style->drawControl(QStyle::CE_ItemViewItem, &o, p, w);
+        p->save();
+        p->setClipRect(opt.rect, Qt::IntersectClip);
+        p->setRenderHint(QPainter::Antialiasing);
+        const bool selected = o.state.testFlag(QStyle::State_Selected);
+        const QColor ink = o.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
+        const int depth = idx.data(kStepDepthRole).toInt();
+        const int left = opt.rect.left() + depth * kStepIndent;
+        for (int d = 0; d < depth; ++d)
+            p->fillRect(QRect(opt.rect.left() + d * kStepIndent + 6, opt.rect.top(), 1, opt.rect.height()), QColor(139, 144, 153, 80));
+        int x = left + 8;
+        const auto kind = idx.data(kStepKindRole).isValid() ? CueKind(idx.data(kStepKindRole).toInt()) : CueKind::Snapshot;
+        if (const QVariant expanded = idx.data(kStepExpandedRole); expanded.isValid()) {
+            theme::paintFoldArrow(*p, QPointF(x + 5, (idx.data(kStepDescRole).toString().isEmpty() ? opt.rect.center().y() : opt.rect.top() + opt.rect.height() / 2 - 9) + .5), expanded.toBool());
+            x += 16;
+        }
+        QString chip = idx.data(kStepChipRole).toString();
+        if (chip.isEmpty()) chip = stepInitial(kind);
+        QString name = idx.data(kStepNameRole).toString();
+        if (name.isEmpty()) name = label;
+        const QString desc = idx.data(kStepDescRole).toString();
+        const bool gone = idx.data(Qt::ForegroundRole).isValid() && idx.data(Qt::ForegroundRole).value<QBrush>().color() == QColor(255, 120, 100);
+        QColor chipBack, chipInk;
+        switch (kind) {
+        case CueKind::Snapshot: chipBack = QColor(19, 53, 58); chipInk = QColor(159, 214, 222); break;
+        case CueKind::Preset: chipBack = QColor(44, 38, 64); chipInk = QColor(207, 196, 245); break;
+        case CueKind::Timeline: chipBack = QColor(58, 47, 23); chipInk = QColor(245, 208, 138); break;
+        default: chipBack = QColor(42, 42, 49); chipInk = QColor(190, 190, 200); break;
+        }
+        QFont mark = o.font;
+        mark.setPixelSize(10);
+        mark.setBold(true);
+        const QFontMetrics mfm(mark);
+        const bool two = !desc.isEmpty();
+        const int lineH = 16;
+        const int top = two ? opt.rect.top() + (opt.rect.height() - 2 * lineH - 2) / 2 : opt.rect.top() + (opt.rect.height() - lineH) / 2;
+        if (!chip.isEmpty()) {
+            const QRect cr(x, top + 1, mfm.horizontalAdvance(chip) + 10, 14);
+            p->setPen(Qt::NoPen);
+            p->setBrush(chipBack);
+            p->drawRoundedRect(cr, 4, 4);
+            p->setFont(mark);
+            p->setPen(chipInk);
+            p->drawText(cr, Qt::AlignCenter, chip);
+            x += cr.width() + 7;
+        }
+        QFont title = o.font;
+        title.setPixelSize(13);
+        title.setBold(true);
+        p->setFont(title);
+        p->setPen(gone ? QColor(255, 120, 100) : ink);
+        const QFontMetrics tfm(title);
+        const QRect tr(x, top, opt.rect.right() - x - 6, lineH);
+        p->drawText(tr, Qt::AlignLeft | Qt::AlignVCenter, tfm.elidedText(name, Qt::ElideRight, tr.width()));
+        if (two) {
+            QFont sub = o.font;
+            sub.setPixelSize(11);
+            p->setFont(sub);
+            p->setPen(selected ? ink.darker(120) : QColor(138, 138, 144));
+            const QRect dr(left + 8, top + lineH + 2, opt.rect.right() - left - 14, lineH);
+            p->drawText(dr, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(sub).elidedText(desc, Qt::ElideRight, dr.width()));
+        }
+        p->restore();
+    }
+
+    // The fade: the mode (or the profile, or a timeline's action) in a small frame, the time the step gives, where the last value gets
+    // there, how many things the step says of its timing (●N), and a ! when some of them no longer match anything
+    void paintFade(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        o.text.clear();
+        const QWidget *w = opt.widget;
+        (w ? w->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &o, p, w);
+        const bool value = idx.data(Qt::EditRole).isValid();
+        const QString fixed = idx.data(kFadeTextRole).toString();
+        const QString mode = idx.data(kFadeModeRole).toString();
+        if (!value && fixed.isEmpty() && mode.isEmpty()) return;
+        const bool selected = opt.state & QStyle::State_Selected;
+        const QColor ink = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
+        const bool own = idx.data(kFadeOwnRole).toBool();
+        const QColor dim(138, 138, 144);
+        QFont mono = opt.font;
+        mono.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("Menlo"), QStringLiteral("monospace")});
+        mono.setPixelSize(12);
+        p->save();
+        p->setClipRect(opt.rect, Qt::IntersectClip);
+        p->setRenderHint(QPainter::Antialiasing);
+        int right = opt.rect.right() - 8;
+        const int cy = opt.rect.center().y();
+        auto drawRight = [&](const QString &text, const QFont &font, const QColor &color) {
+            p->setFont(font);
+            p->setPen(color);
+            const int wd = QFontMetrics(font).horizontalAdvance(text);
+            p->drawText(QRect(right - wd, opt.rect.top(), wd, opt.rect.height()), Qt::AlignCenter, text);
+            right -= wd + 6;
+        };
+        if (idx.data(kFadeOrphanRole).toBool()) {
+            QFont f = mono;
+            f.setBold(true);
+            drawRight(QStringLiteral("!"), f, QColor(242, 184, 75));
+        }
+        if (const int n = idx.data(kFadeCountRole).toInt(); n > 0) {
+            QFont f = mono;
+            f.setPixelSize(10);
+            f.setBold(true);
+            drawRight(QStringLiteral("●%1").arg(n), f, QColor(111, 185, 196));
+        }
+        if (const double end = idx.data(kFadeEndRole).toDouble(); end > 0) {
+            QFont f = mono;
+            f.setPixelSize(10);
+            drawRight(QStringLiteral("↦ %1").arg(end, 0, 'g', 4), f, dim);
+        }
+        QFont f = mono;
+        f.setBold(own);
+        if (value) drawRight(QStringLiteral("%1 s").arg(idx.data(Qt::EditRole).toDouble(), 0, 'g', 4), f, own ? ink : dim);
+        else if (!fixed.isEmpty()) drawRight(fixed, f, dim);
+        if (!mode.isEmpty()) {
+            QFont mf = opt.font;
+            mf.setPixelSize(10);
+            const int wd = QFontMetrics(mf).horizontalAdvance(mode) + 10;
+            const QRect br(right - wd, cy - 8, wd, 16);
+            const bool profile = idx.data(kFadeProfileRole).toBool();
+            p->setPen(QPen(profile ? QColor(90, 53, 48) : QColor(52, 52, 59), 1));
+            p->setBrush(Qt::NoBrush);
+            p->drawRoundedRect(QRectF(br).adjusted(.5, .5, -.5, -.5), 4, 4);
+            p->setFont(mf);
+            p->setPen(profile ? QColor(255, 200, 184) : QColor(164, 164, 174));
+            p->drawText(br, Qt::AlignCenter, mode);
+        }
+        p->restore();
+    }
+
     void paintCell(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const
     {
         const int col = idx.column();
         if (col == ColSnapshot && (idx.data(kStepKindRole).isValid() || idx.data(kStepDepthRole).toInt() > 0)) {
-            QStyleOptionViewItem o(opt);
-            initStyleOption(&o, idx);
-            const QWidget *w = opt.widget;
-            auto *style = w ? w->style() : QApplication::style();
-            const QString label = o.text;
-            o.text.clear();
-            style->drawControl(QStyle::CE_ItemViewItem, &o, p, w);
-            p->save();
-            p->setClipRect(opt.rect, Qt::IntersectClip);
-            const auto role = o.state.testFlag(QStyle::State_Selected) ? QPalette::HighlightedText : QPalette::Text;
-            const QColor ink = o.palette.color(role);
-            const int depth = idx.data(kStepDepthRole).toInt();
-            const int left = opt.rect.left() + depth * kStepIndent;
-            for (int d = 0; d < depth; ++d)
-                p->fillRect(QRect(opt.rect.left() + d * kStepIndent + 2, opt.rect.top(), 2, opt.rect.height()), QColor(139, 144, 153, 96));
-            int textLeft = left + 9;
-            if (const QVariant type = idx.data(kStepKindRole); type.isValid()) {
-                const auto kind = CueKind(type.toInt());
-                p->fillRect(QRect(left + 1, opt.rect.top() + 3, 3, opt.rect.height() - 6), theme::cueColor(kind));
-                if (const QVariant expanded = idx.data(kStepExpandedRole); expanded.isValid()) {
-                    theme::paintFoldArrow(*p, QPointF(left + 15, opt.rect.center().y() + .5), expanded.toBool());
-                    textLeft = left + kDisclosureWidth;
-                }
-                if (const QChar initial = stepInitial(kind); !initial.isNull()) {
-                    QFont font = o.font;
-                    font.setPixelSize(17);
-                    font.setBold(true);
-                    p->setFont(font);
-                    p->setPen(ink);
-                    p->drawText(QRect(textLeft, opt.rect.top(), 17, opt.rect.height()), Qt::AlignCenter, QString(initial));
-                    textLeft += 21;
-                }
-            }
-            const QRect textRect = opt.rect.adjusted(textLeft - opt.rect.left(), 0, -6, 0);
-            p->setFont(o.font);
-            p->setPen(ink);
-            p->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, o.fontMetrics.elidedText(label, Qt::ElideRight, textRect.width()));
-            p->restore();
+            paintTarget(p, opt, idx);
+            return;
+        }
+        if (col == ColFade && idx.data(kStepKindRole).isValid() == false && m_w->actionOfRow(idx.row()) != SequenceWindow::kHeaderRow) {
+            paintFade(p, opt, idx);
             return;
         }
         if (col != ColTime && col != ColNext) {
@@ -536,7 +649,7 @@ private:
         const auto next = Sequencer::StepContinue(idx.sibling(idx.row(), ColNext).data(Qt::EditRole).toInt());
         if (col == ColNext) {
             if (m_w->actionOfRow(idx.row()) != -1) return; // the group says what comes next
-            drawContinueBadge(p, QRectF(opt.rect).adjusted(7, 4, -7, -4), next, opt.font);
+            drawContinueBadge(p, QRectF(opt.rect.left() + 7, opt.rect.center().y() - 10, opt.rect.width() - 14, 20), next, opt.font);
             return;
         }
         if (m_w->actionOfRow(idx.row()) != SequenceWindow::kHeaderRow) paintTime(p, opt, idx, next);
@@ -576,7 +689,7 @@ private:
                                {post, post * unit, run ? ph.post : -1, kPostWait}};
         double total = 0;
         for (const Part &part : parts) total += part.weight;
-        const QRectF bar = QRectF(opt.rect).adjusted(4, 5, -46, -5);
+        const QRectF bar = QRectF(opt.rect.left() + 6, opt.rect.center().y() - 8, opt.rect.width() - 54, 16); // one slim bar, centred
         // Each part seen, however short: what that takes comes off the longest
         double widths[3], used = 0;
         int longest = 0;
@@ -747,9 +860,32 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     setWindowTitle(QStringLiteral("Sequences"));
     resize(1020, 460);
     // The sequence shown, chosen in the menu on top; its steps; its properties under them, above the buttons
-    auto *right = new QVBoxLayout(this);
-    right->setSpacing(4);
+    auto *outer = new QHBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    m_rail = new LibraryRail(engine);
+    outer->addWidget(m_rail);
+    auto *right = new QVBoxLayout;
+    right->setContentsMargins(9, 9, 9, 9);
+    outer->addLayout(right, 1);
+    m_stepsColumn = right;
+    right->setSpacing(6);
+    // The GO block: GO, what plays and what is coming, the buttons that stop it (filled below, where those are made)
+    auto *goPanel = new QFrame;
+    goPanel->setObjectName(QStringLiteral("sequenceGoPanel"));
+    goPanel->setStyleSheet(QStringLiteral("#sequenceGoPanel { background: #1b1b20; border: 1px solid #2c2c33; border-radius: 8px; }"));
+    auto *goRow = new QHBoxLayout(goPanel);
+    goRow->setContentsMargins(10, 8, 10, 8);
+    goRow->setSpacing(12);
+    auto *goStatus = new QVBoxLayout;
+    goStatus->setSpacing(4);
+    auto *goButtons = new QVBoxLayout;
+    goButtons->setSpacing(4);
+    goRow->addLayout(goStatus, 1);
+    goRow->addLayout(goButtons);
+    right->addWidget(goPanel);
     auto *top = new QHBoxLayout;
+    top->setSpacing(6);
     m_sequences = new QComboBox;
     m_sequences->setObjectName(QStringLiteral("sequenceMenu"));
     m_sequences->setEditable(true);
@@ -777,7 +913,8 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     settings->setToolTip(QStringLiteral("The sequence's Loop, Tracking, waits in beats and Timecode, and the show's tempo"));
     symbolButton(settings);
     top->addWidget(m_sequences, 1);
-    for (QPushButton *b : {m_add, m_del, m_dup, settings}) top->addWidget(b);
+    for (QPushButton *b : {m_add, m_del, m_dup}) top->addWidget(b);
+    top->addSpacing(8);
     right->addLayout(top);
     auto *popup = new QFrame(this, Qt::Popup);
     popup->setObjectName(QStringLiteral("sequenceSettingsPopup"));
@@ -793,23 +930,21 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         popup->move(at);
         popup->show();
     });
-    auto *flags = new QHBoxLayout;
     auto *clockRows = new QVBoxLayout;
     m_loop = new FlagBox(QStringLiteral("Loop"));
     m_loop->setToolTip(QStringLiteral("GO on the last step plays the first"));
-    options->addWidget(m_loop);
+    top->addWidget(m_loop);
     m_tracking = new FlagBox(QStringLiteral("Tracking"));
     m_tracking->setObjectName(QStringLiteral("sequenceTracking"));
     m_tracking->setToolTip(QStringLiteral("A step played out of order (double-click, OSC, GO BACK, the timecode jumping) "
                                           "first gets the show where the steps before it would have left it: the last "
                                           "snapshot before it, then each preset and timeline action after it, at once"));
-    options->addWidget(m_tracking);
-    m_beats = new FlagBox(QStringLiteral("Waits in beats"));
+    top->addWidget(m_tracking);
+    m_beats = new FlagBox(QStringLiteral("Beats"));
     m_beats->setObjectName(QStringLiteral("sequenceBeats"));
     m_beats->setToolTip(QStringLiteral("The pre-wait and post-wait of this sequence's steps are counted in beats of the show's clock, "
                                        "taken at its tempo when each step starts"));
-    options->addWidget(m_beats);
-    options->addStretch();
+    top->addWidget(m_beats);
     popupLayout->addLayout(options);
     popupLayout->addLayout(clockRows);
     // The clock it follows: its steps with a timecode get their GO when it gets there
@@ -828,7 +963,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         QStringLiteral("Mutes timecode and auto-follow. Stops this sequence's pending waits. Incoming timecode is ignored; manual GO auditions only "
                        "one cue, without pre-wait, tracking or automatic chaining. The source clock keeps running. "
                        "Unmuting does not replay cues crossed while muted."));
-    flags->addWidget(m_editMode);
+    top->addWidget(m_editMode);
     connect(m_editMode, &QCheckBox::toggled, this, [this](bool on) {
         if (m_filling)
             return;
@@ -839,6 +974,8 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         emit edited();
     });
     // The show's musical clock: tempo, tap, start / stop, and where it is
+    top->addStretch();
+    top->addWidget(settings);
     clockRows->addWidget(m_clock);
     auto *clock = new QHBoxLayout;
     clock->setSpacing(4);
@@ -862,6 +999,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_beatLabel = new QLabel;
     m_beatLabel->setObjectName(QStringLiteral("clockBeat"));
     m_beatLabel->setMinimumWidth(70);
+    clockRows->addWidget(m_beatLabel); // where the show's clock is
     clock->addWidget(m_bpm);
     clock->addWidget(m_tap);
     clock->addWidget(m_clockRun);
@@ -886,15 +1024,15 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_status->setTextFormat(Qt::RichText);
     m_status->setWordWrap(true);
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    flags->addWidget(m_status, 1);
-    flags->addWidget(m_beatLabel);
-    right->addWidget(new RecallProgressBar(m_engine));
+    goStatus->addWidget(m_status);
+    goStatus->addWidget(new RecallProgressBar(m_engine));
+    goStatus->addStretch();
     m_steps = new QTableWidget(0, ColCount);
     m_steps->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_steps->setHorizontalHeaderLabels({QStringLiteral("#"), QStringLiteral("Target"), QStringLiteral("Pre"),
                                         QStringLiteral("Action"), QStringLiteral("Post"), QStringLiteral("Quantize"),
                                         QStringLiteral("Next"), QStringLiteral("Description"), QStringLiteral("Timecode"), QStringLiteral("Time"),
-                                        QStringLiteral("Fade")});
+                                        QStringLiteral("Fade ↦ end")});
     m_steps->horizontalHeaderItem(ColFade)->setToolTip(
         QStringLiteral("The fade of the snapshot or preset at this step. Grey: the snapshot's own; double-click to give "
                        "this step its own (the same snapshot can fade differently at each step). Right-click: back to the snapshot's"));
@@ -915,10 +1053,11 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
                        "Double-click to change it. To overlap steps, group them: each keeps its own waits in the group"));
     m_steps->setItemDelegate(new StepDelegate(this));
     // Their values stay in cells of their own, out of sight: the Time column shows them
-    for (int c : {ColPre, ColAction, ColPost}) m_steps->setColumnHidden(c, true);
+    // (the description is the second line of the target: Return on a step, or a double-click on that line, edits it)
+    for (int c : {ColPre, ColAction, ColPost, ColDescription}) m_steps->setColumnHidden(c, true);
     m_steps->setColumnWidth(ColNext, 56);
     m_steps->setColumnWidth(ColTime, 150);
-    m_steps->setColumnWidth(ColFade, 64);
+    m_steps->setColumnWidth(ColFade, 190);
     m_steps->horizontalHeader()->moveSection(ColNext, 2); // beside the target, before the times
     m_steps->horizontalHeader()->moveSection(m_steps->horizontalHeader()->visualIndex(ColTime), 3);
     m_steps->horizontalHeader()->moveSection(m_steps->horizontalHeader()->visualIndex(ColFade), 4); // beside its time
@@ -928,7 +1067,10 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_steps->setColumnWidth(ColAt, 70);
     m_steps->setColumnWidth(ColQuantize, 70);
     m_steps->setColumnHidden(ColAt, true);
-    m_steps->verticalHeader()->setDefaultSectionSize(24);
+    m_steps->verticalHeader()->setDefaultSectionSize(44);
+    m_steps->setShowGrid(false);
+    m_steps->setAlternatingRowColors(false);
+    m_steps->setFrameShape(QFrame::NoFrame);
     m_steps->verticalHeader()->setVisible(false);
     m_steps->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_steps->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
@@ -940,7 +1082,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_steps->setAcceptDrops(true);
     m_steps->viewport()->setAcceptDrops(true);
     m_steps->viewport()->installEventFilter(this);
-    new FittedTableHeader(m_steps, m_steps->horizontalHeader(), ColDescription);
+    new FittedTableHeader(m_steps, m_steps->horizontalHeader(), ColSnapshot);
     m_steps->setDragEnabled(true);
     m_steps->setDragDropMode(QAbstractItemView::DragDrop);
     m_steps->setDropIndicatorShown(false); // its own line: steps go between rows, and into groups
@@ -961,7 +1103,8 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
                                if (m_steps->currentColumn() == ColNext) return toggleNext(row);
                                const QTableWidgetItem *cell = m_steps->currentItem();
                                const bool editable = cell && (cell->flags() & Qt::ItemIsEditable);
-                               m_steps->editItem(m_steps->item(row, editable ? m_steps->currentColumn() : int(ColDescription)));
+                               if (editable) m_steps->editItem(m_steps->item(row, m_steps->currentColumn()));
+                               else editDescription(row);
                            },
                            [this] { if (m_steps->currentRow() >= 0) emit goToRequested(stepOfRow(m_steps->currentRow())); },
                            [this] { removeSteps(); }, [this] { duplicateSteps(); }, [this] { groupSteps(); }});
@@ -992,7 +1135,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     for (QPushButton *b : {m_stepAdd, m_stepDel, m_up, m_down}) stb->addWidget(b);
     stb->addStretch();
     auto *stops = new QHBoxLayout;
-    stops->addStretch();
+    stops->setSpacing(4);
     m_stop = new QPushButton(QStringLiteral("■ Stop"));
     m_stop->setToolTip(QStringLiteral("The selected sequence: its pre-waits and follows still to come are dropped "
                                       "(the snapshots already running go on; the other sequences keep playing)"));
@@ -1009,12 +1152,14 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     runs->setInterval(33);
     connect(runs, &QTimer::timeout, this, &SequenceWindow::pollRuns);
     runs->start();
-    flags->setSpacing(12);
     for (QCheckBox *box : {static_cast<QCheckBox *>(m_loop), static_cast<QCheckBox *>(m_tracking), static_cast<QCheckBox *>(m_beats), m_editMode})
         box->setMinimumWidth(box->fontMetrics().horizontalAdvance(box->text()) + 28); // with its square
-    right->addLayout(flags);
+    goButtons->addLayout(stops);
+    auto *hint = new QLabel(QStringLiteral("<span style='color:#8a8a90'>Shift-click: several steps · drag from the library onto a step</span>"));
+    hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // it gives way where the room is short
+    hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    stb->addWidget(hint, 1);
     right->addLayout(stb);
-    right->addLayout(stops);
 
     auto current = [this] { return m_engine->sequencer().current(); };
     connect(m_sequences, qOverload<int>(&QComboBox::activated), this, [this](int r) {
@@ -1142,6 +1287,9 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         }
         if (col == ColSnapshot) {
             if (actionOfRow(row) == kHeaderRow) return toggleFolder(row);
+            // The second line is the description
+            if (m_steps->viewport()->mapFromGlobal(QCursor::pos()).y() > m_steps->visualItemRect(m_steps->item(row, col)).center().y() + 2)
+                return editDescription(row);
             Sequencer::Sequence s = m_engine->sequencer().sequence(m_engine->sequencer().current());
             const Sequencer::Step *st = stepAt(s, row);
             if (st && !st->actions.empty() && actionOfRow(row) < 0) {
@@ -1185,15 +1333,16 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_back->setObjectName(QStringLiteral("sequenceBack"));
     m_back->setToolTip(QStringLiteral("GO BACK: the step before (Alt+Space)"));
     symbolButton(m_back);
-    m_go = new QPushButton(QStringLiteral("GO ▶"));
+    m_go = new QPushButton(QStringLiteral("GO"));
     m_go->setObjectName(QStringLiteral("sequenceGo"));
     m_go->setToolTip(QStringLiteral("GO: the next step (Space)"));
-    m_go->setStyleSheet("QPushButton { font-weight:bold; background:#2f6b3a; color:white; padding:3px 18px; }"
-                        "QPushButton:disabled { background:#2a3a2d; color:#7d8a7f; }");
-    for (QPushButton *b : {m_back, m_go}) {
-        b->setFocusPolicy(Qt::NoFocus);
-        stb->addWidget(b);
-    }
+    m_go->setFixedSize(92, 48);
+    m_go->setStyleSheet("QPushButton { font-weight:bold; font-size:18px; letter-spacing:1px; background:#2f6b3a; color:#eafbea; border:1px solid #62ad80; border-radius:8px; }"
+                        "QPushButton:hover { background:#357a42; }"
+                        "QPushButton:disabled { background:#2a3a2d; color:#7d8a7f; border-color:#3a4a3d; }");
+    for (QPushButton *b : {m_back, m_go}) b->setFocusPolicy(Qt::NoFocus);
+    goRow->insertWidget(0, m_go);
+    stops->insertWidget(0, m_back);
     connect(m_go, &QPushButton::clicked, this, &SequenceWindow::goRequested);
     connect(m_back, &QPushButton::clicked, this, &SequenceWindow::backRequested);
     for (auto entry : {std::pair<QKeySequence, int>{QKeySequence(QKeySequence::Copy), 0},
@@ -1212,6 +1361,20 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         });
     }
 
+    connect(m_rail, &LibraryRail::addStepRequested, this, &SequenceWindow::addFromRail);
+    connect(m_rail, &LibraryRail::newSnapshotRequested, this, [this] { newSnapshotStep(m_steps->currentRow()); });
+    connect(m_rail, &LibraryRail::newProfileRequested, this, [this] {
+        auto list = m_engine->sequencer().profiles();
+        Sequencer::TimingProfile profile;
+        for (const auto &p : list) profile.id = std::max(profile.id, p.id);
+        ++profile.id;
+        profile.name = QStringLiteral("Timing %1").arg(list.size() + 1);
+        profile.fade.seconds = 3;
+        list.push_back(profile);
+        setProfiles(list, QStringLiteral("New Timing Profile"));
+        m_rail->setKind(LibraryRail::Profiles);
+        emit edited();
+    });
     connect(m_up, &QPushButton::clicked, this, [this] { moveStep(-1); });
     connect(m_down, &QPushButton::clicked, this, [this] { moveStep(+1); });
     connect(&m_engine->sequencer(), &Sequencer::changed, this, &SequenceWindow::refresh);
@@ -1220,6 +1383,80 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     connect(m_engine, &Engine::animationsChanged, this, &SequenceWindow::refresh);
     connect(m_engine, &Engine::presetsChanged, this, &SequenceWindow::refresh);
     refresh();
+}
+
+// The description of a step, typed over the second line of its target
+void SequenceWindow::editDescription(int row)
+{
+    QTableWidgetItem *description = m_steps->item(row, ColDescription);
+    QTableWidgetItem *target = m_steps->item(row, ColSnapshot);
+    if (!description || !target || actionOfRow(row) == kHeaderRow) return;
+    const QRect cell = m_steps->visualItemRect(target);
+    const int indent = (target->data(kStepDepthRole).toInt()) * kStepIndent + 8;
+    auto *edit = new QLineEdit(description->text(), m_steps->viewport());
+    edit->setObjectName(QStringLiteral("sequenceDescriptionEdit"));
+    edit->setPlaceholderText(QStringLiteral("What this step does…"));
+    edit->setGeometry(cell.left() + indent, cell.center().y() + 1, cell.width() - indent - 6, cell.height() / 2 - 4);
+    edit->show();
+    edit->setFocus();
+    edit->selectAll();
+    const QPersistentModelIndex index = m_steps->model()->index(row, ColDescription);
+    auto *cancel = new QShortcut(Qt::Key_Escape, edit);
+    cancel->setContext(Qt::WidgetShortcut);
+    connect(cancel, &QShortcut::activated, edit, [edit] { edit->setProperty("done", true); edit->deleteLater(); });
+    connect(edit, &QLineEdit::editingFinished, this, [this, edit, index] {
+        if (edit->property("done").toBool()) return;
+        edit->setProperty("done", true);
+        if (index.isValid() && m_steps->model()->data(index).toString() != edit->text())
+            m_steps->model()->setData(index, edit->text()); // itemChanged: the step takes it
+        edit->deleteLater();
+    });
+}
+
+// The library keeps its room only when the steps still have theirs
+void SequenceWindow::resizeEvent(QResizeEvent *e)
+{
+    QWidget::resizeEvent(e);
+    if (!m_rail || !m_stepsColumn) return;
+    const int need = LibraryRail::kWidth + m_stepsColumn->minimumSize().width() + m_stepsColumn->contentsMargins().left() + m_stepsColumn->contentsMargins().right();
+    const bool room = width() >= need;
+    if (room != m_rail->isVisibleTo(this)) m_rail->setVisible(room);
+}
+
+// A row of the library double-clicked: a step with it after the current one; a profile: given to the selected steps
+void SequenceWindow::addFromRail(int kind, quint64 id)
+{
+    if (kind == LibraryRail::Profiles) {
+        QList<int> rows;
+        for (const QModelIndex &i : m_steps->selectionModel()->selectedRows()) rows << i.row();
+        if (rows.isEmpty() && m_steps->currentRow() >= 0) rows << m_steps->currentRow();
+        giveProfile(rows, id);
+        return;
+    }
+    const int row = m_steps->currentRow();
+    const int at = row >= 0 && stepOfRow(row) >= 0 ? stepOfRow(row) + 1 : -1;
+    switch (kind) {
+    case LibraryRail::Snapshots: addStep(at, id); break;
+    case LibraryRail::Presets: addStep(at, 0, 0, id); break;
+    case LibraryRail::Timelines: addStep(at, 0, id); break;
+    }
+}
+
+// Steps that recall a snapshot or a preset time it with a profile: what they say of their own stays theirs
+void SequenceWindow::giveProfile(const QList<int> &rows, quint64 profile)
+{
+    const int cur = m_engine->sequencer().current();
+    Sequencer::Sequence s = m_engine->sequencer().sequence(cur);
+    bool changed = false;
+    for (int row : rows) {
+        Sequencer::Step *st = stepAt(s, row);
+        if (!st || (!st->snapshot && !st->preset) || st->timeline || st->fadeProfile == profile) continue;
+        st->fadeProfile = profile;
+        changed = true;
+    }
+    if (!changed) return;
+    applySequence(cur, s, QStringLiteral("Set Timing Profile"));
+    emit edited();
 }
 
 void SequenceWindow::toggleNext(int row)
@@ -1358,7 +1595,7 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
     menu->addAction(QStringLiteral("Insert empty step after"), this,
                     [this, row] { row < 0 ? addStep(-1, 0) : insertStep(row, false); });
     menu->addAction(QStringLiteral("Paste steps after"), this, &SequenceWindow::pasteSteps)
-        ->setEnabled(QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-sequence-steps"));
+        ->setEnabled(QApplication::clipboard()->mimeData() && QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-sequence-steps"));
     if (row >= 0) {
         menu->addAction(QStringLiteral("Copy steps"), this, [this] { copySteps(); });
         menu->addAction(QStringLiteral("Cut steps"), this, [this] { copySteps(true); });
@@ -1544,6 +1781,7 @@ QString cueValueText(const QJsonValue &value)
         return object.value("type").toString(QStringLiteral("{settings}"));
     }
     if (value.isString()) return value.toString().simplified();
+    if (value.isDouble()) return QString::number(value.toDouble(), 'g', 5); // a float stored as a double: 0.8, not 0.800000011920929
     const QByteArray json = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
     return QString::fromUtf8(json.mid(1, json.size() - 2));
 }
@@ -1837,6 +2075,18 @@ void SequenceWindow::refresh()
         else if (st.timeline) setStepKind(mem, CueKind::Timeline);
         else if (st.snapshot) setStepKind(mem, CueKind::Snapshot);
         if (targetGone(m_engine, st)) mem->setForeground(QColor(255, 120, 100));
+        {
+            QString chip, name;
+            if (!st.actions.empty()) { chip = QStringLiteral("G"); name = isGroup && st.open ? target : stepTarget(m_engine, st, false, false); }
+            else if (st.sequence) { chip = QStringLiteral("SEQ"); name = stepTarget(m_engine, st, false, false).section(QStringLiteral(" · "), 1); }
+            else if (const int pi = st.preset ? m_engine->indexOfPreset(st.preset) : -1; pi >= 0) { chip = QStringLiteral("P%1").arg(pi + 1); name = m_engine->preset(pi).name; }
+            else if (const int ti = st.timeline ? m_engine->indexOfAnimation(st.timeline) : -1; ti >= 0) { chip = QStringLiteral("T%1").arg(ti + 1); name = m_engine->animation(ti).name; }
+            else if (const int si = st.snapshot ? m_engine->indexOfSnapshot(st.snapshot) : -1; si >= 0) { chip = QStringLiteral("S%1").arg(si + 1); name = m_engine->snapshot(si).name; }
+            else name = stepTarget(m_engine, st, false, false);
+            mem->setData(kStepChipRole, chip);
+            mem->setData(kStepNameRole, name);
+            mem->setData(kStepDescRole, st.description);
+        }
         auto *pre = new QTableWidgetItem;
         pre->setData(Qt::EditRole, st.preWait);
         auto *action = new QTableWidgetItem;
@@ -1886,8 +2136,19 @@ void SequenceWindow::refresh()
             const double shown = own ? played.seconds : byDefault;
             fade->setData(Qt::EditRole, shown);
             fade->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
-            if (!profileName.isEmpty()) fade->setData(kFadeModeRole, profileName); // the profile, in place of the mode
+            fade->setData(kFadeOwnRole, own || !profileName.isEmpty());
+            if (!profileName.isEmpty()) { fade->setData(kFadeModeRole, profileName); fade->setData(kFadeProfileRole, true); } // the profile, in place of the mode
             else if (own && played.mode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(played.mode));
+            // What the step says of its timing: its mode, time, curve, and a rule per value or category
+            const int said = int(st.fadeModeSet || st.fadeMode != StepFade::Mode::Follow) + int(st.fadeOverride >= 0) + int(st.fadeCurve >= 0)
+                             + int(st.fadeRules.size());
+            fade->setData(kFadeCountRole, said);
+            if (!st.fadeRules.empty() || st.fadeProfile) {
+                const StepFade resolved = m_engine->sequencer().resolvedFade(st);
+                const auto report = st.preset ? m_engine->stepTiming(m_engine->preset(std::max(0, m_engine->indexOfPreset(st.preset))), resolved)
+                                              : m_engine->stepTiming(m_engine->snapshot(std::max(0, m_engine->indexOfSnapshot(st.snapshot))), resolved);
+                fade->setData(kFadeOrphanRole, !report.orphans.isEmpty());
+            }
             // Values with longer times of their own, or delays: the step lasts beyond its fade
             const double ends = m_engine->sequencer().stepDuration(st);
             if (std::isfinite(ends) && ends > shown + 1e-3) fade->setData(kFadeEndRole, ends);
@@ -1901,8 +2162,13 @@ void SequenceWindow::refresh()
                                   : QStringLiteral("The snapshot's fade: double-click to give this step its own"))
                              + QStringLiteral("\n↦ when its last value gets there, if later (its values' own times and delays)")
                              + QStringLiteral("\nFollow, Scale, Uniform: in the step's times (double-click its Time)"));
-        } else
+        } else {
             fade->setFlags(kRowFlags); // a timeline, a sequence, a group: no fade of its own
+            if (st.timeline && ai >= 0) { // its action, and how long it plays
+                fade->setData(kFadeModeRole, actionName(st));
+                if (st.action == Engine::AnimAction::Play) fade->setData(kFadeTextRole, endless || !std::isfinite(length) ? QStringLiteral("∞") : QStringLiteral("%1 s").arg(seconds(length)));
+            }
+        }
         m_steps->setItem(row, ColFade, fade);
         auto *at = new QTableWidgetItem(timecodeText(st.at));
         at->setTextAlignment(Qt::AlignVCenter | Qt::AlignRight);
@@ -2439,7 +2705,32 @@ bool SequenceWindow::eventFilter(QObject *o, QEvent *e)
     }
     if (e->type() == QEvent::DragEnter || e->type() == QEvent::DragMove) {
         auto *d = static_cast<QDragMoveEvent *>(e);
-        if (!d->mimeData()->hasFormat(kSnapshotMime) && !d->mimeData()->hasFormat(kTimelineMime)) return false;
+        if (!d->mimeData()->hasFormat(kSnapshotMime) && !d->mimeData()->hasFormat(kTimelineMime) && !d->mimeData()->hasFormat(kPresetMime)
+            && !d->mimeData()->hasFormat(kProfileMime))
+            return false;
+        d->acceptProposedAction();
+        return true;
+    }
+    if (e->type() == QEvent::Drop && static_cast<QDropEvent *>(e)->mimeData()->hasFormat(kPresetMime)) {
+        auto *d = static_cast<QDropEvent *>(e);
+        const quint64 id = d->mimeData()->data(kPresetMime).toULongLong();
+        const int row = m_steps->rowAt(d->position().toPoint().y());
+        if (row >= 0) setStepLibraryTarget(row, id, 0);
+        else addStep(-1, 0, 0, id);
+        d->acceptProposedAction();
+        return true;
+    }
+    if (e->type() == QEvent::Drop && static_cast<QDropEvent *>(e)->mimeData()->hasFormat(kProfileMime)) {
+        auto *d = static_cast<QDropEvent *>(e);
+        const quint64 id = d->mimeData()->data(kProfileMime).toULongLong();
+        const int row = m_steps->rowAt(d->position().toPoint().y());
+        QList<int> rows;
+        if (row >= 0) { // on a selected step: all the selected ones; else that step
+            for (const QModelIndex &i : m_steps->selectionModel()->selectedRows())
+                rows << i.row();
+            if (!rows.contains(row)) rows = {row};
+            giveProfile(rows, id);
+        }
         d->acceptProposedAction();
         return true;
     }
@@ -2468,16 +2759,26 @@ void SequenceWindow::refreshTransport()
     const int previous = m_position;
     const int pos = m_engine->sequencer().position();
     const auto s = m_engine->sequencer().sequence(m_engine->sequencer().current());
-    if (pos >= 0 && pos < int(s.steps.size()))
-        m_status->setText(QStringLiteral("Played: <b style='color:%1'>%2. %3</b>%4")
-                              .arg((m_modified ? QColor(QString::fromLatin1(kChanged)) : kLive).name())
-                              .arg(pos + 1)
-                              .arg(stepTarget(m_engine, s.steps[size_t(pos)], false).toHtmlEscaped())
-                              .arg(m_modified ? QStringLiteral(" <span style='color:%1'>— changed since it was played</span>")
-                                                    .arg(QLatin1String(kChanged))
-                                              : QString()));
-    else
-        m_status->setText(QStringLiteral("<span style='color:#8a8a90'>No step played yet</span>"));
+    // What is coming and what played: two lines in the GO block
+    {
+        auto line = [](const QString &color, const QString &label, const QString &text) {
+            return QStringLiteral("<span style='color:%1;font-weight:700;font-size:10px'>%2</span>&nbsp;&nbsp;%3").arg(color, label, text);
+        };
+        auto named = [&](int step) {
+            const auto &st = s.steps[size_t(step)];
+            const QString desc = st.description.isEmpty() ? QString() : QStringLiteral(" <span style='color:#8a8a90'>%1</span>").arg(st.description.toHtmlEscaped());
+            return QStringLiteral("<b>%1 · %2</b>%3").arg(step + 1).arg(stepTarget(m_engine, st, false, false).toHtmlEscaped(), desc);
+        };
+        QStringList lines;
+        const int next = m_engine->sequencer().next();
+        if (next >= 0 && next < int(s.steps.size())) lines << line(QStringLiteral("#ff8f82"), QStringLiteral("STANDING BY"), named(next));
+        if (pos >= 0 && pos < int(s.steps.size()))
+            lines << line((m_modified ? QColor(QString::fromLatin1(kChanged)) : kLive).name(), QStringLiteral("PLAYED"), named(pos)
+                          + (m_modified ? QStringLiteral(" <span style='color:%1'>— changed since it was played</span>").arg(QLatin1String(kChanged)) : QString()));
+        else
+            lines << QStringLiteral("<span style='color:#8a8a90'>No step played yet</span>");
+        m_status->setText(lines.join(QStringLiteral("<br>")));
+    }
     // Update only the old/new cue's styling. Item identity and any active text editor survive GO.
     const QSignalBlocker blocker(m_steps);
     for (int step : {previous, pos}) {

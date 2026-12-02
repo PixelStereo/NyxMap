@@ -105,6 +105,7 @@ private:
     QWidget *buildPresetView();
     void connectPresets();
     void refreshPresets();
+    void refreshUses(); // the ×N of the rows
     void showPreset();
     void selectPreset(quint64 id);
     int selectedPreset() const;

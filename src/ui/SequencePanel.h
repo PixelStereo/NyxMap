@@ -13,6 +13,7 @@ class QCheckBox;
 class QToolButton;
 class QTimer;
 class QMenu;
+class LibraryRail;
 
 // Where the snapshot recalled last is in its fade: a thin bar filling over its time (green while it runs), with the
 // snapshot's name and the seconds as tooltip. Follows the engine by itself.
@@ -43,6 +44,7 @@ class SequenceWindow : public QWidget
 public:
     QString proposedTimecode(int row) const; // what an empty Timecode cell offers when edited
     void toggleNext(int row); // GO, or AUTO
+    void editDescription(int row); // typed over the second line of a step's target
     // A list row is a step, a step of an open group (action >= 0), or the row of a group played one GO at a time
     // (action == kHeaderRow, step: its first step)
     static constexpr int kHeaderRow = -2;
@@ -76,6 +78,7 @@ public:
     // in one undo step
     std::vector<CurrentStep> selectedFadeSteps() const;
     QUndoStack *undoStack() const { return m_undo; }
+    LibraryRail *rail() const { return m_rail; } // the library on the left of the steps
     void setProfiles(const std::vector<Sequencer::TimingProfile> &after, const QString &text); // the timing profiles: one undo step
     void changeSelectedFades(const std::function<void(StepFade &, const CurrentStep &)> &change);
     bool showStep(int sequence, int step, int action = -1); // that step of that sequence, selected in the list
@@ -95,10 +98,15 @@ signals:
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override; // disclosure clicks and drops onto the steps
+    void resizeEvent(QResizeEvent *e) override;     // the library on the left goes where the steps need the room
 
 private:
     void refreshStepChanges();
     QPlainTextEdit *m_stepChanges = nullptr;
+    LibraryRail *m_rail = nullptr;
+    class QVBoxLayout *m_stepsColumn = nullptr;
+    void addFromRail(int kind, quint64 id);
+    void giveProfile(const QList<int> &rows, quint64 profile);
     void addStep(int at, quint64 snapshot, quint64 timeline = 0, quint64 preset = 0, quint64 sequence = 0, quint64 folder = 0);
     void setStepSnapshot(int row, quint64 snapshot);
     void setStepTimeline(int row, quint64 timeline); // Play, unless it was already a timeline step
