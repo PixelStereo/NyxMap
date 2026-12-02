@@ -38,10 +38,10 @@ int main(int argc, char **argv)
     auto presetOpacity = [&] { return engine.preset(engine.indexOfPreset(presetId)).values[0].value.toDouble(); };
 
     engine.setParameter(layer, "opacity", .8);
+    rail.setKind(LibraryRail::Snapshots); // the library's tab: snapshots and presets together
     for (const auto kind : {LibraryRail::Snapshots, LibraryRail::Presets}) {
-        rail.setKind(kind);
         QMenu menu;
-        rail.fillMenu(&menu, kind == LibraryRail::Snapshots ? snapshotId : presetId);
+        rail.fillMenu(&menu, kind, kind == LibraryRail::Snapshots ? snapshotId : presetId);
         check(menu.actions().size() == 1 && menu.actions()[0]->text().startsWith("Update"), "snapshots and presets have an Update entry");
         if (!menu.actions().isEmpty()) menu.actions()[0]->trigger();
     }
@@ -53,7 +53,7 @@ int main(int argc, char **argv)
 
     rail.setKind(LibraryRail::Timelines);
     QMenu none;
-    rail.fillMenu(&none, 1);
+    rail.fillMenu(&none, LibraryRail::Timelines, 1);
     check(none.isEmpty(), "timelines have no Update");
     if (!failures) std::printf("rail_update_ui: ok\n");
     return failures ? 1 : 0;

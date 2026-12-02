@@ -26,7 +26,7 @@ public:
     QSize sizeHint() const override { return QSize(kWidth, 300); }
     QSize minimumSizeHint() const override { return QSize(0, 0); } // the sequence window hides it when it cannot have its room
     void setKind(Kind kind);
-    void fillMenu(QMenu *menu, quint64 id); // right-click on the row with this id
+    void fillMenu(QMenu *menu, Kind itemKind, quint64 id); // right-click on a row: what it is (a snapshot, a preset…) and its id
     // How many steps (of every sequence, a group's too) use it; a profile: the steps that time with it
     static int usesOf(const Engine *engine, Kind kind, quint64 id);
 
