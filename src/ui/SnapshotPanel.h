@@ -113,6 +113,7 @@ private:
     void selectPreset(quint64 id);
     int selectedPreset() const;
     void removePreset(int i);
+    void convertToPreset(int snapshotIndex, const std::vector<StoredContent::Selection> &items); // values taken out of a snapshot
     void recallPreset(int i);
     void clearDetail();                              // the right pane emptied
     void showPresetDetail(QTreeWidgetItem *it);      // a preset's value on the right: its value, delay, transition, easing

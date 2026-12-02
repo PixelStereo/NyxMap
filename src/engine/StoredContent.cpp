@@ -139,6 +139,38 @@ void StoredContent::remove(Engine::Snapshot &snapshot, const std::vector<Selecti
         if (selection.path.isEmpty())
             put(snapshot, selection, {});
 }
+Engine::Preset StoredContent::presetWithout(const Engine::Snapshot &snapshot, const std::vector<Selection> &selections)
+{
+    Engine::Snapshot rest = snapshot;
+    for (const auto &selection : selections) {
+        auto original = object(rest, selection);
+        if (original.isEmpty())
+            continue;
+        if (selection.path.isEmpty()) {
+            put(rest, selection, {});
+            continue;
+        }
+        original = with(original, selection.path, QJsonValue(QJsonValue::Undefined));
+        for (const auto *key : {"timing", "easing", "delay"}) { // the times of what is gone go with it
+            auto values = original.value(key).toObject();
+            const auto path = address(selection.path);
+            for (auto it = values.begin(); it != values.end();)
+                if (it.key() == path || it.key().startsWith(path + '/'))
+                    it = values.erase(it);
+                else
+                    ++it;
+            if (values.isEmpty())
+                original.remove(key);
+            else
+                original[key] = values;
+        }
+        put(rest, selection, original);
+    }
+    Engine::Preset preset = toPreset(rest);
+    preset.name = snapshot.name;
+    preset.fade = snapshot.fade;
+    return preset;
+}
 void StoredContent::merge(Engine::Snapshot &snapshot, const Engine::Snapshot &fragment, const Engine::Snapshot *live)
 {
     auto stored = [](QJsonObject row) { // what goes in a snapshot is whole: no mark of a fragment

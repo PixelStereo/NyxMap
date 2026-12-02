@@ -374,6 +374,21 @@ private:
     Engine *m_engine;
 };
 
+// A step of an undo stack that is two functions: used where what changes is not one of the library's lists
+class FunctionCommand : public QUndoCommand
+{
+public:
+    FunctionCommand(std::function<void()> undo, std::function<void()> redo, const QString &text) : m_undo(std::move(undo)), m_redo(std::move(redo))
+    {
+        setText(text);
+    }
+    void undo() override { m_undo(); }
+    void redo() override { m_redo(); }
+
+private:
+    std::function<void()> m_undo, m_redo;
+};
+
 // The one list: a preset's row as a preset's, any other as a snapshot's (a group's falls to the default)
 class MixedRowDelegate : public QStyledItemDelegate
 {
@@ -2872,9 +2887,14 @@ void SnapshotPanel::deleteContents(bool preset)
         const auto items = snapshotSelection();
         if (items.empty())
             return;
+        // A single value taken out: the snapshot is no longer the whole scene, what is left is a preset's
+        if (std::any_of(items.begin(), items.end(), [](const auto &item) { return !item.path.isEmpty(); })) {
+            convertToPreset(index, items);
+            return;
+        }
         auto snapshot = m_engine->snapshot(index);
         const auto before = snapshot;
-        StoredContent::remove(snapshot, items); // whole layers, interactions, fixtures: a single value stays (a preset's job)
+        StoredContent::remove(snapshot, items); // whole layers, interactions, fixtures: the snapshot stays the whole scene
         if (snapshot.layers == before.layers && snapshot.composition == before.composition &&
             snapshot.interactions == before.interactions && snapshot.fixtures == before.fixtures)
             return;
@@ -2883,6 +2903,69 @@ void SnapshotPanel::deleteContents(bool preset)
     }
     emit edited();
 }
+// A snapshot with some of its values taken out becomes a preset, in its place in the library, one undo step. The steps of the
+// sequences that recalled it recall the preset
+void SnapshotPanel::convertToPreset(int index, const std::vector<StoredContent::Selection> &items)
+{
+    if (index < 0 || index >= m_engine->snapshotCount()) return;
+    const Engine::Snapshot snapshot = m_engine->snapshot(index);
+    Engine::Preset preset = StoredContent::presetWithout(snapshot, items);
+    const quint64 oldId = snapshot.id;
+    quint64 newId = 0;
+    for (const Engine::Preset &p : m_engine->presets()) newId = std::max(newId, p.id);
+    preset.id = ++newId;
+    const auto treeBefore = m_engine->libraryTree();
+    // The steps that recalled the snapshot recall the preset (and back, undone)
+    auto relink = [this](quint64 from, quint64 to, bool toPreset) {
+        Sequencer &sequencer = m_engine->sequencer();
+        for (int i = 0; i < sequencer.count(); ++i) {
+            Sequencer::Sequence s = sequencer.sequence(i);
+            bool changed = false;
+            std::function<void(std::vector<Sequencer::Step> &)> walk = [&](std::vector<Sequencer::Step> &steps) {
+                for (Sequencer::Step &st : steps) {
+                    if (toPreset && st.snapshot == from && !st.timeline && !st.preset) {
+                        st.snapshot = 0;
+                        st.preset = to;
+                        changed = true;
+                    } else if (!toPreset && st.preset == from && !st.snapshot) {
+                        st.preset = 0;
+                        st.snapshot = to;
+                        changed = true;
+                    }
+                    walk(st.actions);
+                }
+            };
+            walk(s.steps);
+            if (changed) sequencer.setSequence(i, s);
+        }
+    };
+    m_undo->beginMacro(QStringLiteral("Remove Values (the Snapshot becomes a Preset)"));
+    cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Remove Snapshot"), [&] { m_engine->removeSnapshot(index); });
+    cmd::editPresets(m_undo, m_engine, QStringLiteral("New Preset"), [&](std::vector<Engine::Preset> &all) { all.push_back(preset); });
+    m_undo->push(new FunctionCommand([relink, oldId, newId] { relink(newId, oldId, false); },
+                                     [relink, oldId, newId] { relink(oldId, newId, true); }, QStringLiteral("Steps")));
+    { // in its place: where the snapshot was
+        auto placed = treeBefore;
+        std::function<bool(std::vector<Engine::SnapshotNode> &)> replace = [&](std::vector<Engine::SnapshotNode> &nodes) {
+            for (Engine::SnapshotNode &n : nodes) {
+                if (n.snapshot == oldId) {
+                    n = Engine::SnapshotNode();
+                    n.preset = newId;
+                    return true;
+                }
+                if (!n.snapshot && !n.preset && replace(n.children)) return true;
+            }
+            return false;
+        };
+        replace(placed);
+        m_undo->push(new cmd::SetLibraryTree([e = m_engine](const LibraryGroups::Tree &tree) { e->setLibraryTree(tree); },
+                                             m_engine->libraryTree(), placed, QStringLiteral("Place")));
+    }
+    m_undo->endMacro();
+    selectPreset(newId);
+    emit edited();
+}
+
 void SnapshotPanel::duplicateSelected(bool preset)
 {
     if (preset) {
@@ -2940,8 +3023,13 @@ void SnapshotPanel::setupContentEditing()
             if (const QVariant fi = it->data(0, FieldRole); fi.isValid() && !liveValue(m_fields[size_t(fi.toInt())]).isUndefined())
                 live = true;
         menu.addAction(QStringLiteral("Update with Current Value"), this, [this] { updateWithLive(); })->setEnabled(live);
-        menu.addAction(QStringLiteral("Remove from Snapshot"), this, [this] { deleteContents(false); })
-            ->setEnabled(!snapshotSelection().empty());
+        {
+            const auto removed = snapshotSelection();
+            const bool single = std::any_of(removed.begin(), removed.end(), [](const auto &item) { return !item.path.isEmpty(); });
+            menu.addAction(single ? QStringLiteral("Remove from Snapshot (it becomes a preset)") : QStringLiteral("Remove from Snapshot"), this,
+                           [this] { deleteContents(false); })
+                ->setEnabled(!removed.empty());
+        }
         menu.addSeparator();
         menu.addAction(QStringLiteral("Expand all"), m_layers, &QTreeWidget::expandAll);
         menu.addAction(QStringLiteral("Collapse all"), m_layers, &QTreeWidget::collapseAll);

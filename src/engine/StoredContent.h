@@ -15,6 +15,10 @@ struct PresetSelection {
 };
 Engine::Snapshot select(const Engine::Snapshot &, const std::vector<Selection> &);
 void remove(Engine::Snapshot &, const std::vector<Selection> &);
+// What a snapshot becomes when some of what it holds is taken out: a layer, the composition, an interaction or a fixture whole,
+// or a single value of one (a parameter, a source, its effects…). It is no longer the whole scene: its remaining values are a
+// preset's, with the snapshot's times
+Engine::Preset presetWithout(const Engine::Snapshot &, const std::vector<Selection> &);
 // A fragment of a few values (`_partial`) goes into what the snapshot holds; for what it does not, it is completed from `live`
 // (the show as it is: its layers, composition, interactions and fixtures), or left out
 void merge(Engine::Snapshot &, const Engine::Snapshot &, const Engine::Snapshot *live = nullptr);
