@@ -112,6 +112,7 @@ private:
     void showPreset();
     void selectPreset(quint64 id);
     int selectedPreset() const;
+    void removePreset(int i);
     void recallPreset(int i);
     void clearDetail();                              // the right pane emptied
     void showPresetDetail(QTreeWidgetItem *it);      // a preset's value on the right: its value, delay, transition, easing
@@ -127,11 +128,13 @@ private:
     bool m_wasRunning = false, m_presetWasRunning = false;
     QTreeWidget *m_layers;
     QPushButton *m_go, *m_update, *m_delete, *m_store, *m_newGroup;
+    QList<QPushButton *> m_snapshotButtons, m_presetButtons; // shown by the kind of the row selected
+    void updateButtons();                                    // ... after the selection changed
     class QStackedWidget *m_modeListStack = nullptr; // snap/preset lists share the same left slot
     class QStackedWidget *m_middle;                  // the snapshot's contents, or the preset's
     class LibraryList *m_presets;
     QTreeWidget *m_presetValues;
-    QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete, *m_presetGroup;
+    QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
     QWidget *m_inspector, *m_detail;
     QVBoxLayout *m_detailLayout;
     std::vector<MemField> m_fields;

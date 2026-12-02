@@ -81,9 +81,17 @@ int main(int argc, char **argv)
         app.processEvents();
         auto *library = panel.listPanel()->findChild<QTreeWidget *>("snapshotList"),
              *values = panel.findChild<QTreeWidget *>("snapshotValues"),
-             *presets = panel.listPanel()->findChild<QTreeWidget *>("presetList"),
+             *presets = library, // the presets are rows of the same list
              *presetValues = panel.findChild<QTreeWidget *>("presetValues");
         check(library && values && presets && presetValues, "stored-content trees present");
+        // A row of the one list: the snapshot or the preset at an index, wherever it is (a group included)
+        const auto rowOf = [&](int role, quint64 id) -> QTreeWidgetItem * {
+            for (QTreeWidgetItemIterator it(library); *it; ++it)
+                if ((*it)->data(0, role).toULongLong() == id) return *it;
+            return nullptr;
+        };
+        const auto presetRow = [&](int index) { return rowOf(Qt::UserRole + 8, engine.preset(index).id); };
+        const auto snapshotRow = [&](int index) { return rowOf(Qt::UserRole + 6, engine.snapshot(index).id); };
         library->setCurrentItem(library->topLevelItem(0));
         auto *opacity = find(values, "opacity");
         check(opacity, "stored opacity row");
@@ -114,7 +122,7 @@ int main(int argc, char **argv)
         check(engine.snapshotCount() == 2, "duplicate undo");
         undo.redo();
         check(engine.snapshot(2).id == duplicateId, "duplicate redo retains identity");
-        presets->setCurrentItem(presets->topLevelItem(pi));
+        presets->setCurrentItem(presetRow(pi));
         panel.setMode(1);
         shortcut(presetValues, QKeySequence(QKeySequence::Paste));
         check(engine.preset(pi).indexOf(id, "opacity") >= 0, "copy snapshot value into preset");
@@ -134,7 +142,7 @@ int main(int argc, char **argv)
         {
             int played = 0;
             auto counting = QObject::connect(&panel, &SnapshotPanel::recalled, &panel, [&] { ++played; });
-            presets->setCurrentItem(presets->topLevelItem(0));
+            presets->setCurrentItem(presetRow(0));
             check(pressKey(presets, Qt::Key_Return) && played == 0, "Return does not play a preset");
             check(pressKey(presets, Qt::Key_Return, Qt::ControlModifier) && played == 1, "⌘Return does");
             const int count = engine.presetCount();
@@ -148,28 +156,29 @@ int main(int argc, char **argv)
             check(pressKey(library, Qt::Key_Return) && played == 1, "Return does not play a snapshot");
             check(pressKey(library, Qt::Key_Return, Qt::ControlModifier) && played == 2, "⌘Return does");
             // A double-click renames, in the row, and never plays; the preset's inspector has no name of its own
-            for (auto *list : {presets, library}) {
-                list->setCurrentItem(list->topLevelItem(0));
-                emit list->itemDoubleClicked(list->topLevelItem(0), 1);
+            for (const bool preset : {true, false}) {
+                QTreeWidgetItem *row = preset ? presetRow(0) : snapshotRow(0);
+                library->setCurrentItem(row);
+                emit library->itemDoubleClicked(row, 1);
                 check(played == 2, "a double-click does not play");
-                list->topLevelItem(0)->setText(1, "Renamed here");
+                row->setText(1, "Renamed here");
                 app.processEvents();
                 app.processEvents();
             }
             check(engine.preset(0).name == "Renamed here" && engine.snapshot(0).name == "Renamed here", "the name typed in a row is taken");
-            check(presets->topLevelItem(0)->flags() & Qt::ItemIsEditable, "a preset's row can be renamed");
+            check(presetRow(0)->flags() & Qt::ItemIsEditable, "a preset's row can be renamed");
             QObject::disconnect(counting);
             // The filter: whatever the case; the selected row stays; emptied, all is back
-            auto *filter = panel.listPanel()->findChild<QLineEdit *>("presetFilter");
-            check(filter != nullptr, "the presets' filter");
+            auto *filter = panel.listPanel()->findChild<QLineEdit *>("snapshotFilter");
+            check(filter != nullptr, "the library's filter");
             if (filter) {
                 presets->setCurrentItem(nullptr);
                 filter->setText(engine.preset(0).name.toUpper());
-                check(!presets->topLevelItem(0)->isHidden(), "the filter finds a name, whatever its case");
+                check(!presetRow(0)->isHidden(), "the filter finds a name, whatever its case");
                 filter->setText("no such name");
-                check(presets->topLevelItem(0)->isHidden(), "and hides the others");
+                check(presetRow(0)->isHidden(), "and hides the others");
                 filter->clear();
-                check(!presets->topLevelItem(0)->isHidden(), "emptied, all is back");
+                check(!presetRow(0)->isHidden(), "emptied, all is back");
             }
         }
         app.processEvents();
@@ -184,29 +193,31 @@ int main(int argc, char **argv)
             }
             return ordered;
         };
-        check(barOf({"presetGroup", "presetDelete", "presetUpdate", "presetDuplicate"}), "preset bar in the snapshots' order");
-        const int presetsBefore = engine.presetCount();
-        const quint64 grouped = engine.preset(1).id;
-        panel.findChild<QPushButton *>("presetGroup")->click();
+        presets->setCurrentItem(presetRow(0)); // the bar shows the buttons of a preset when one is selected
         app.processEvents();
-        auto tree = engine.presetTree();
-        check(int(tree.size()) == presetsBefore + 1 && !tree.back().snapshot, "a new group of presets");
+        check(barOf({"libraryGroup", "presetDelete", "presetUpdate", "presetDuplicate"}), "preset bar in the snapshots' order");
+        const size_t libraryBefore = engine.libraryTree().size();
+        const quint64 grouped = engine.preset(1).id;
+        panel.findChild<QPushButton *>("libraryGroup")->click();
+        app.processEvents();
+        auto tree = engine.libraryTree();
+        check(tree.size() == libraryBefore + 1 && !tree.back().snapshot && !tree.back().preset, "a new group");
         const quint64 group = tree.back().group;
         check(group != 0, "the group has an id");
         {
             auto after = tree;
             Engine::SnapshotNode member;
             for (auto it = after.begin(); it != after.end(); ++it)
-                if (it->snapshot == grouped) {
+                if (it->preset == grouped) {
                     member = *it;
                     after.erase(it);
                     break;
                 }
             after.back().children.push_back(member);
-            undo.push(new cmd::SetLibraryTree([&engine](const auto &t) { engine.setPresetTree(t); }, tree, after, "Move"));
+            undo.push(new cmd::SetLibraryTree([&engine](const auto &t) { engine.setLibraryTree(t); }, tree, after, "Move"));
         }
         app.processEvents();
-        check(engine.presetTree().back().children.size() == 1 && engine.presetTree().back().children[0].snapshot == grouped, "a preset in its group");
+        check(engine.libraryTree().back().children.size() == 1 && engine.libraryTree().back().children[0].preset == grouped, "a preset in its group");
         QTreeWidgetItem *groupRow = nullptr;
         for (int k = 0; k < presets->topLevelItemCount(); ++k)
             if (presets->topLevelItem(k)->childCount()) groupRow = presets->topLevelItem(k);
@@ -218,14 +229,14 @@ int main(int argc, char **argv)
         {
             Engine reopened;
             check(reopened.loadProject(treeProject, nullptr, &treeError), "opened again");
-            const auto kept = reopened.presetTree();
-            check(!kept.empty() && !kept.back().snapshot && kept.back().children.size() == 1 && kept.back().children[0].snapshot == grouped,
+            const auto kept = reopened.libraryTree();
+            check(!kept.empty() && kept.back().group != 0 && kept.back().children.size() == 1 && kept.back().children[0].preset == grouped,
                   "its groups come back with the project");
         }
         undo.undo();
-        check(engine.presetTree().back().children.empty(), "the move undoes");
+        check(engine.libraryTree().back().children.empty(), "the move undoes");
         undo.undo();
-        check(int(engine.presetTree().size()) == presetsBefore, "the new group undoes");
+        check(engine.libraryTree().size() == libraryBefore, "the new group undoes");
         // Add elements: any value, those the inspector shows or not, Enable and Solo too
         editor.select(engine.preset(pi).id);
         QMenu elements;

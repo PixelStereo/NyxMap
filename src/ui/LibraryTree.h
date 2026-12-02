@@ -20,7 +20,12 @@
 namespace librarytree {
 using Node = Engine::SnapshotNode;
 
-inline QString keyOf(const Node &n) { return n.snapshot ? QStringLiteral("s%1").arg(n.snapshot) : QStringLiteral("g%1").arg(n.group); }
+// A group has neither a snapshot nor a preset (the timelines' tree holds its members in `snapshot`)
+inline bool isGroup(const Node &n) { return !n.snapshot && !n.preset; }
+inline QString keyOf(const Node &n)
+{
+    return n.snapshot ? QStringLiteral("s%1").arg(n.snapshot) : n.preset ? QStringLiteral("p%1").arg(n.preset) : QStringLiteral("g%1").arg(n.group);
+}
 
 // Takes the node out of the tree; false: not in it
 inline bool takeNode(std::vector<Node> &nodes, const QString &key, Node *out)
@@ -31,7 +36,7 @@ inline bool takeNode(std::vector<Node> &nodes, const QString &key, Node *out)
             nodes.erase(nodes.begin() + long(k));
             return true;
         }
-        if (!nodes[k].snapshot && takeNode(nodes[k].children, key, out)) return true;
+        if (isGroup(nodes[k]) && takeNode(nodes[k].children, key, out)) return true;
     }
     return false;
 }
@@ -40,7 +45,7 @@ inline Node *findNode(std::vector<Node> &nodes, const QString &key)
 {
     for (Node &n : nodes) {
         if (keyOf(n) == key) return &n;
-        if (!n.snapshot)
+        if (isGroup(n))
             if (Node *f = findNode(n.children, key)) return f;
     }
     return nullptr;
@@ -54,7 +59,7 @@ inline bool insertBeside(std::vector<Node> &nodes, const QString &target, const 
             nodes.insert(nodes.begin() + long(k) + (after ? 1 : 0), n);
             return true;
         }
-        if (!nodes[k].snapshot && insertBeside(nodes[k].children, target, n, after)) return true;
+        if (isGroup(nodes[k]) && insertBeside(nodes[k].children, target, n, after)) return true;
     }
     return false;
 }
@@ -63,7 +68,7 @@ inline bool insertBeside(std::vector<Node> &nodes, const QString &target, const 
 inline void listGroups(const std::vector<Node> &nodes, const QString &prefix, std::vector<std::pair<quint64, QString>> &out)
 {
     for (const Node &n : nodes) {
-        if (n.snapshot) continue;
+        if (!isGroup(n)) continue;
         const QString name = prefix.isEmpty() ? n.name : prefix + QStringLiteral(" › ") + n.name;
         out.push_back({n.group, name});
         listGroups(n.children, name, out);
@@ -137,9 +142,13 @@ public:
     {
         if (!it) return {};
         if (const quint64 g = it->data(0, m_groupRole).toULongLong()) return QStringLiteral("g%1").arg(g);
+        if (m_presetRole)
+            if (const quint64 p = it->data(0, m_presetRole).toULongLong()) return QStringLiteral("p%1").arg(p);
         return QStringLiteral("s%1").arg(it->data(0, m_memberRole).toULongLong());
     }
     int groupRole() const { return m_groupRole; }
+    // A list that holds presets too: a row with this role is a preset (its key "p<id>"), and carries as a member
+    void setPresetRole(int role) { m_presetRole = role; }
 
     // Only the rows whose name holds the text (whatever its case and accents) or whose number it is, with their groups
     // opened, a group's own name showing all it holds. The row selected stays. Nothing of this is saved in the groups.
@@ -163,7 +172,7 @@ protected:
         QTreeWidgetItem *it = items.first();
         auto *m = new QMimeData;
         m->setData(QString::fromLatin1(m_nodeMime), nodeKey(it).toUtf8());
-        if (carry && it->data(0, m_memberRole).toULongLong()) carry(m, it);
+        if (carry && (it->data(0, m_memberRole).toULongLong() || (m_presetRole && it->data(0, m_presetRole).toULongLong()))) carry(m, it);
         return m;
     }
     void dragEnterEvent(QDragEnterEvent *e) override
@@ -221,7 +230,7 @@ private:
         if (filtering() && inside) it->setExpanded(true);
         return match || inside;
     }
-    int m_memberRole, m_groupRole;
+    int m_memberRole, m_groupRole, m_presetRole = 0;
     QByteArray m_nodeMime;
     QStringList m_outgoing;
     QString m_filter;
@@ -315,7 +324,7 @@ public:
         edit(QStringLiteral("Move in %1").arg(m_members), [&](Tree &t) {
             const Node *moved = findNode(t, key);
             if (!moved) return;
-            if (!moved->snapshot && !target.isEmpty()) { // a group never goes inside itself
+            if (isGroup(*moved) && !target.isEmpty()) { // a group never goes inside itself
                 Tree inside = moved->children;
                 if (findNode(inside, target)) return;
             }
@@ -324,7 +333,7 @@ public:
             Node *into = target.isEmpty() ? nullptr : findNode(t, target);
             if (target.isEmpty() || where == 2 || !into) {
                 t.push_back(n);
-            } else if (where == 0 && !into->snapshot) {
+            } else if (where == 0 && isGroup(*into)) {
                 into->children.push_back(n);
                 into->open = true;
             } else {
@@ -359,13 +368,13 @@ public:
         edit(QStringLiteral("Delete Group"), [&](Tree &t) {
             std::function<bool(Tree &)> drop = [&](Tree &nodes) {
                 for (size_t k = 0; k < nodes.size(); ++k) {
-                    if (!nodes[k].snapshot && nodes[k].group == group) {
+                    if (isGroup(nodes[k]) && nodes[k].group == group) {
                         Tree kids = nodes[k].children;
                         nodes.erase(nodes.begin() + long(k));
                         nodes.insert(nodes.begin() + long(k), kids.begin(), kids.end());
                         return true;
                     }
-                    if (!nodes[k].snapshot && drop(nodes[k].children)) return true;
+                    if (isGroup(nodes[k]) && drop(nodes[k].children)) return true;
                 }
                 return false;
             };
@@ -390,8 +399,8 @@ public:
         add->addSeparator();
         for (const auto &[g, name] : groups) {
             const QString gk = QStringLiteral("g%1").arg(g);
-            Tree inside = self && !self->snapshot ? self->children : Tree();
-            if (gk == key || (self && !self->snapshot && findNode(inside, gk))) continue;
+            Tree inside = self && isGroup(*self) ? self->children : Tree();
+            if (gk == key || (self && isGroup(*self) && findNode(inside, gk))) continue;
             add->addAction(name, m_list, [this, key, gk] { move(key, gk, 0); });
         }
         add->setEnabled(nested || !groups.empty());

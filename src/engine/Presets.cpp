@@ -333,10 +333,12 @@ int Engine::addPreset(const Preset &p, int at)
         for (const Preset &o : m_presets) taken = taken || o.id == copy.id;
         if (taken) copy.id = m_nextPresetId++;
         m_nextPresetId = std::max(m_nextPresetId, copy.id + 1);
-        // In the tree: after the preset before it (in its group), first otherwise
+        // In the tree: after the preset before it (in its group); the first of all at the end (after the snapshots), a
+        // new first among others first
         SnapshotNode node;
         node.preset = copy.id;
         const quint64 before = at > 0 ? m_presets[size_t(at - 1)].id : 0;
+        const bool firstOfAll = m_presets.empty();
         m_presets.insert(m_presets.begin() + at, copy);
         std::function<bool(std::vector<SnapshotNode> &)> place = [&](std::vector<SnapshotNode> &nodes) {
             for (size_t k = 0; k < nodes.size(); ++k) {
@@ -348,7 +350,10 @@ int Engine::addPreset(const Preset &p, int at)
             }
             return false;
         };
-        if (!before || !place(m_libraryTree)) m_libraryTree.insert(m_libraryTree.begin(), node);
+        if (!before || !place(m_libraryTree)) {
+            if (firstOfAll) m_libraryTree.push_back(node);
+            else m_libraryTree.insert(m_libraryTree.begin(), node);
+        }
         normalizeLibraryTree();
         at = indexOfPreset(copy.id);
     }

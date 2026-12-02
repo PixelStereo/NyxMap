@@ -373,6 +373,26 @@ public:
 private:
     Engine *m_engine;
 };
+
+// The one list: a preset's row as a preset's, any other as a snapshot's (a group's falls to the default)
+class MixedRowDelegate : public QStyledItemDelegate
+{
+public:
+    MixedRowDelegate(Engine *e, QObject *parent)
+        : QStyledItemDelegate(parent), m_snapshots(new SnapshotRowDelegate(e, this)), m_presets(new PresetRowDelegate(e, this))
+    {
+    }
+    QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &index) const override { return m_snapshots->sizeHint(opt, index); }
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
+    {
+        if (index.siblingAtColumn(0).data(PresetRole).toULongLong()) m_presets->paint(p, opt, index);
+        else m_snapshots->paint(p, opt, index);
+    }
+
+private:
+    SnapshotRowDelegate *m_snapshots;
+    PresetRowDelegate *m_presets;
+};
 } // namespace
 
 SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
@@ -384,48 +404,48 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     split->setChildrenCollapsible(false);
     h->addWidget(split);
 
-    // --- The list: number, name, fade
+    // --- The library: the snapshots and the presets in one list (number, name, fade), in groups
     auto *left = new QWidget;
     auto *lv = new QVBoxLayout(left);
     lv->setContentsMargins(0, 0, 0, 0);
     auto *bar = new QHBoxLayout;
     bar->setSpacing(4);
-    auto *title = new QLabel(QStringLiteral("<b>Snapshots</b>"));
-    title->hide(); // named by the library tab
-    bar->addWidget(title);
     bar->addStretch();
     m_store = new QPushButton(QStringLiteral("+"));
-    m_store->setToolTip(QStringLiteral("Store the current state of the layers in a new snapshot"));
+    m_store->setObjectName(QStringLiteral("libraryAdd"));
+    m_store->setToolTip(QStringLiteral("A new snapshot (the current state of the layers) or a new preset (empty)"));
     symbolButton(m_store);
     m_go = new QPushButton(QStringLiteral("PLAY ▶"));
     m_go->setStyleSheet("QPushButton { font-weight:bold; background:#2f6b3a; color:white; padding:3px 8px; }");
     m_go->setToolTip(QStringLiteral("Recall the selected snapshot (⌘Return in the list)"));
     m_newGroup = new QPushButton(QStringLiteral("▤"));
+    m_newGroup->setObjectName(QStringLiteral("libraryGroup"));
     symbolButton(m_newGroup);
-    m_newGroup->setToolTip(QStringLiteral("A new group of snapshots: drag snapshots (and groups) into it"));
-    bar->addWidget(m_newGroup);
-    bar->addWidget(m_store);
-    bar->addWidget(m_go);
+    m_newGroup->setToolTip(QStringLiteral("A new group: drag snapshots and presets (and groups) into it"));
     lv->addLayout(bar);
-    m_list = new LibraryList(SnapshotRole, GroupRole, kNodeMime, {QString::fromLatin1(kSnapshotMime)});
+    m_list = new LibraryList(SnapshotRole, GroupRole, kNodeMime, {QString::fromLatin1(kSnapshotMime), QString::fromLatin1(kPresetMime)});
+    m_list->setPresetRole(PresetRole);
     m_list->carry = [](QMimeData *m, QTreeWidgetItem *it) { // onto a step of a sequence
-        m->setData(kSnapshotMime, QByteArray::number(it->data(0, SnapshotRole).toULongLong()));
+        if (const quint64 preset = it->data(0, PresetRole).toULongLong()) m->setData(kPresetMime, QByteArray::number(preset));
+        else m->setData(kSnapshotMime, QByteArray::number(it->data(0, SnapshotRole).toULongLong()));
         m->setText(it->text(1));
     };
-    m_groups = std::make_shared<LibraryGroups>(m_list, QStringLiteral("Snapshots"), LibraryGroups::Access{
-        [this] { return m_engine->snapshotTree(); },
+    m_groups = std::make_shared<LibraryGroups>(m_list, QStringLiteral("Library"), LibraryGroups::Access{
+        [this] { return m_engine->libraryTree(); },
         [this](const LibraryGroups::Tree &before, const LibraryGroups::Tree &after, const QString &text) {
-            m_undo->push(new cmd::SetSnapshotTree(m_engine, before, after, text));
+            m_undo->push(new cmd::SetLibraryTree([e = m_engine](const LibraryGroups::Tree &tree) { e->setLibraryTree(tree); }, before, after, text));
             emit edited();
         },
         [this](const LibraryGroups::Tree &tree) {
             m_applying = true;
-            m_engine->setSnapshotTree(tree);
+            m_engine->setLibraryTree(tree);
             m_applying = false;
             emit edited();
         },
         [this] { return m_filling; },
         [this] { return m_engine->newSnapshotGroupId(); }});
+    m_presets = m_list; // the presets are rows of the same list
+    m_presetGroups = m_groups;
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setColumnCount(3);
     m_list->setIconSize(QSize(56, 32));
@@ -447,15 +467,20 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     new FittedTableHeader(m_list, m_list->header(), 1);
     m_list->setToolTip(QStringLiteral("⌘Return: recall · Double-click or Return: rename · Delete: delete · ⌘D: duplicate · ⌘G: new group\n"
                                       "Drag to reorder, into a group, or onto a step of a sequence\n"
-                                      "The small ▶ at the left of a row plays it · green: the snapshot recalled last, and the line under it: its fade"));
-    m_list->setItemDelegate(new SnapshotRowDelegate(m_engine, m_list));
+                                      "The small ▶ at the left of a row plays it · green: the snapshot recalled last, and the line under it: its fade\n"
+                                      "A snapshot is the whole scene (what it does not hold is switched off); a preset holds only the values put in it (P1, P2…)"));
+    m_list->setItemDelegate(new MixedRowDelegate(m_engine, m_list));
     connect(m_list, &QTreeWidget::itemPressed, this, [this](QTreeWidgetItem *it, int column) {
-        if (column != 0 || !it->data(0, SnapshotRole).toULongLong()) return;
+        const quint64 snapshot = it->data(0, SnapshotRole).toULongLong(), preset = it->data(0, PresetRole).toULongLong();
+        if (column != 0 || !(snapshot || preset)) return;
         const QRect r = m_list->visualItemRect(it);
         const int x = m_list->viewport()->mapFromGlobal(QCursor::pos()).x();
-        if (x >= r.left() && x < r.left() + kPlayZone) recall(indexOf(it)); // the small play
+        if (x >= r.left() && x < r.left() + kPlayZone) { // the small play
+            if (preset) recallPreset(m_engine->indexOfPreset(preset));
+            else recall(indexOf(it));
+        }
     });
-    { // the fade running moves the line under its snapshot
+    { // the fade running moves the line under its snapshot or its preset
         auto *t = new QTimer(this);
         t->setInterval(33);
         connect(t, &QTimer::timeout, this, [this] {
@@ -471,17 +496,10 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     left->setMinimumWidth(220);
     m_modeListStack = new QStackedWidget;
     m_modeListStack->setObjectName(QStringLiteral("snapshotPresetLists"));
-    m_modeListStack->addWidget(left);
+    m_modeListStack->addWidget(left); // the one list, snapshots and presets
     split->addWidget(m_modeListStack);
 
-    // --- The presets, beside the snapshots: a few values each
-    auto *presets = new QWidget;
-    auto *pv = new QVBoxLayout(presets);
-    pv->setContentsMargins(0, 0, 0, 0);
-    auto *pbar = new QHBoxLayout;
-    pbar->setSpacing(4);
-    // The library tab names this list.
-    pbar->addStretch();
+    // --- The buttons of the presets: in the library's bar, shown when a preset is the row selected
     m_presetEdit = new QPushButton(QStringLiteral("Edit"));
     m_presetEdit->setCheckable(true);
     m_presetEdit->setObjectName(QStringLiteral("presetEdit"));
@@ -491,60 +509,12 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
                                  .arg(QKeySequence(Qt::CTRL | Qt::Key_P).toString(QKeySequence::NativeText)));
     // On, it is as loud as the frame around the window: the same red
     m_presetEdit->setStyleSheet(QStringLiteral("QPushButton:checked { background:#eb4034; color:white; font-weight:bold; }"));
-    m_presetNew = new QPushButton(QStringLiteral("+"));
-    symbolButton(m_presetNew);
-    m_presetNew->setToolTip(QStringLiteral("A new empty preset: fill it in Edit mode, or right-click a value › Add to Preset"));
+    m_presetNew = new QPushButton(this); // pressed by the add menu and the list's: it is not shown
+    m_presetNew->hide();
+    m_presetNew->setObjectName(QStringLiteral("presetNew"));
     m_presetGo = new QPushButton(QStringLiteral("PLAY ▶"));
     m_presetGo->setStyleSheet("QPushButton { font-weight:bold; background:#2f6b3a; color:white; padding:3px 8px; }");
     m_presetGo->setToolTip(QStringLiteral("Recall the selected preset (⌘Return in the list)"));
-    m_presetGroup = new QPushButton(QStringLiteral("▤"));
-    symbolButton(m_presetGroup);
-    m_presetGroup->setObjectName(QStringLiteral("presetGroup"));
-    m_presetGroup->setToolTip(QStringLiteral("A new group of presets: drag presets (and groups) into it"));
-    pbar->addWidget(m_presetEdit);
-    pbar->addWidget(m_presetGroup);
-    pbar->addWidget(m_presetNew);
-    pbar->addWidget(m_presetGo);
-    pv->addLayout(pbar);
-    m_presets = new LibraryList(PresetRole, GroupRole, kPresetNodeMime, {QString::fromLatin1(kPresetMime)});
-    m_presets->carry = [](QMimeData *m, QTreeWidgetItem *it) { // onto a step of a sequence
-        m->setData(kPresetMime, QByteArray::number(it->data(0, PresetRole).toULongLong()));
-        m->setText(it->text(1));
-    };
-    m_presetGroups = std::make_shared<LibraryGroups>(m_presets, QStringLiteral("Presets"), LibraryGroups::Access{
-        [this] { return m_engine->presetTree(); },
-        [this](const LibraryGroups::Tree &before, const LibraryGroups::Tree &after, const QString &text) {
-            m_undo->push(new cmd::SetLibraryTree([e = m_engine](const LibraryGroups::Tree &tree) { e->setPresetTree(tree); }, before, after, text));
-            emit edited();
-        },
-        [this](const LibraryGroups::Tree &tree) {
-            m_engine->setPresetTree(tree);
-            emit edited();
-        },
-        [this] { return m_filling; },
-        [this] { return m_engine->newSnapshotGroupId(); }});
-    connect(m_presetGroup, &QPushButton::clicked, this, [this] { m_presetGroups->newGroup(); });
-    m_presets->setObjectName(QStringLiteral("presetList"));
-    m_presets->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_presets->setColumnCount(3);
-    m_presets->setHeaderLabels({QStringLiteral("#"), QStringLiteral("Name"), QStringLiteral("Fade")});
-    m_presets->setRootIsDecorated(true);
-    m_presets->setIndentation(12);
-    m_presets->setEditTriggers(QAbstractItemView::NoEditTriggers); // a double-click or Return renames
-    m_presets->setUniformRowHeights(true);
-    m_presets->setAlternatingRowColors(true);
-    m_presets->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_presets->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_presets->header()->setStretchLastSection(false);
-    m_presets->setColumnWidth(0, 54); // room for the groups' indentation
-    m_presets->setColumnWidth(2, 58);
-    new FittedTableHeader(m_presets, m_presets->header(), 1);
-    m_presets->setToolTip(QStringLiteral("⌘Return: recall · Double-click or Return: rename · Delete: delete · ⌘D: duplicate · ⌘G: new group\n"
-                                         "Drag to reorder or into a group · a preset holds only the values put in it"));
-    pv->addWidget(new LibraryFilter(m_presets, QStringLiteral("presetFilter"), [this] { refreshPresets(); }));
-    pv->addWidget(m_presets, 1);
-    presets->setMinimumWidth(200);
-    m_modeListStack->addWidget(presets);
 
     // --- What the selected snapshot holds
     m_inspector = new QWidget;
@@ -573,14 +543,11 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_delete->setToolTip(QStringLiteral("Delete selected snapshot"));
     m_delete->setObjectName(QStringLiteral("snapshotDelete"));
     symbolButton(m_delete);
-    bar->insertWidget(bar->indexOf(m_store) + 1, m_delete);
-    bar->insertWidget(bar->indexOf(m_delete) + 1, m_update);
     m_update->setObjectName(QStringLiteral("snapshotUpdate"));
     auto *duplicateSnapshot = new QPushButton(QStringLiteral("⧉"));
     symbolButton(duplicateSnapshot);
     duplicateSnapshot->setToolTip(QStringLiteral("Duplicate snapshot (Ctrl/Cmd+D)"));
     duplicateSnapshot->setObjectName("snapshotDuplicate");
-    bar->insertWidget(bar->indexOf(m_update) + 1, duplicateSnapshot);
     fitText(m_update);
     fitText(m_go, 22);
     connect(duplicateSnapshot, &QPushButton::clicked, this, [this] { duplicateSelected(false); });
@@ -614,13 +581,22 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_presetDelete->setObjectName(QStringLiteral("presetDelete"));
     m_presetUpdate->setText(QStringLiteral("Update"));
     m_presetUpdate->setObjectName(QStringLiteral("presetUpdate"));
-    pbar->insertWidget(pbar->indexOf(m_presetNew) + 1, m_presetDelete);
-    pbar->insertWidget(pbar->indexOf(m_presetDelete) + 1, m_presetUpdate);
     auto *duplicatePreset = new QPushButton(QStringLiteral("⧉"));
     symbolButton(duplicatePreset);
     duplicatePreset->setToolTip(QStringLiteral("Duplicate preset"));
     duplicatePreset->setObjectName(QStringLiteral("presetDuplicate"));
-    pbar->insertWidget(pbar->indexOf(m_presetUpdate) + 1, duplicatePreset);
+    // The one bar: what holds for both, then the buttons of the kind of the row selected (the others hidden)
+    m_snapshotButtons = {m_delete, m_update, duplicateSnapshot, m_go};
+    m_presetButtons = {m_presetEdit, m_presetDelete, m_presetUpdate, duplicatePreset, m_presetGo};
+    {
+        auto *add = new QMenu(m_store);
+        add->addAction(QStringLiteral("New Snapshot (current state of the layers)"), this, &SnapshotPanel::store);
+        add->addAction(QStringLiteral("New Preset (empty: fill it in Edit mode, or right-click a value › Add to Preset)"), m_presetNew, &QPushButton::click);
+        m_store->setMenu(add);
+    }
+    for (QPushButton *b : {m_newGroup, m_store}) bar->addWidget(b);
+    for (QPushButton *b : m_presetButtons) bar->addWidget(b);
+    for (QPushButton *b : m_snapshotButtons) bar->addWidget(b);
     fitText(m_presetEdit);
     fitText(m_presetUpdate);
     fitText(m_presetGo, 22);
@@ -642,12 +618,15 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
 
     connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
         if (m_filling) return;
-        if (it) { // a snapshot (or a group) chosen: the presets' selection goes
-            if (PresetEditor *pe = PresetEditor::instance()) pe->select(0);
-            QSignalBlocker b(m_presets);
-            m_presets->setCurrentItem(nullptr);
-            m_presets->clearSelection();
-            setMode(0);
+        const quint64 preset = it ? it->data(0, PresetRole).toULongLong() : 0;
+        // The shared controller may already have been destroyed during window teardown.
+        if (PresetEditor *editor = PresetEditor::instance()) editor->select(preset);
+        if (it && !it->data(0, GroupRole).toULongLong()) setMode(preset ? 1 : 0); // what a preset holds, or what a snapshot does
+        updateButtons();
+        if (preset) {
+            showPreset();
+            emit contentSelected(true, preset);
+            return;
         }
         showInspector(selected());
         if (const int chosen = selected(); chosen >= 0) emit contentSelected(false, m_engine->snapshot(chosen).id);
@@ -655,6 +634,18 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     connect(m_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int column) {
         if (it->data(0, GroupRole).toULongLong()) return m_list->editItem(it, 0);
         if (column != 2) return m_list->editItem(it, 1);
+        if (const quint64 presetId = it->data(0, PresetRole).toULongLong()) {
+            const int i = m_engine->indexOfPreset(presetId);
+            if (i < 0) return;
+            editFadeCell(m_list, it, m_engine->preset(i).fade, [this, presetId](double v) {
+                cmd::editPresets(m_undo, m_engine, QStringLiteral("Preset Fade"), [presetId, v](std::vector<Engine::Preset> &all) {
+                    for (Engine::Preset &p : all)
+                        if (p.id == presetId) p.fade = v;
+                });
+                emit edited();
+            });
+            return;
+        }
         const quint64 id = it->data(0, SnapshotRole).toULongLong();
         const int i = m_engine->indexOfSnapshot(id);
         if (i < 0) return;
@@ -672,10 +663,21 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     });
     // A name typed in the row: taken once the editor is closed, the list being built again from it
     connect(m_list, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int column) {
-        const quint64 id = it->data(0, SnapshotRole).toULongLong();
-        if (m_filling || column != 1 || !id) return;
+        const quint64 id = it->data(0, SnapshotRole).toULongLong(), presetId = it->data(0, PresetRole).toULongLong();
+        if (m_filling || column != 1 || !(id || presetId)) return;
         const QString name = it->text(1).trimmed();
-        QMetaObject::invokeMethod(this, [this, id, name] {
+        QMetaObject::invokeMethod(this, [this, id, presetId, name] {
+            if (presetId) {
+                const int i = m_engine->indexOfPreset(presetId);
+                if (i < 0) return;
+                if (name.isEmpty() || m_engine->preset(i).name == name) return refresh();
+                cmd::editPresets(m_undo, m_engine, QStringLiteral("Rename Preset"), [presetId, name](std::vector<Engine::Preset> &all) {
+                    for (Engine::Preset &p : all)
+                        if (p.id == presetId) p.name = name;
+                });
+                emit edited();
+                return;
+            }
             const int i = m_engine->indexOfSnapshot(id);
             if (i < 0) return;
             Engine::Snapshot m = m_engine->snapshot(i);
@@ -690,15 +692,18 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
                               if (QTreeWidgetItem *it = m_list->currentItem())
                                   m_list->editItem(it, it->data(0, GroupRole).toULongLong() ? 0 : 1);
                           },
-                          [this] { m_go->click(); }, [this] { m_delete->click(); }, [this] { duplicateSelected(false); },
-                          [this] { m_newGroup->click(); }});
+                          [this] { (selectedPreset() >= 0 ? m_presetGo : m_go)->click(); },
+                          [this] { (selectedPreset() >= 0 ? m_presetDelete : m_delete)->click(); },
+                          [this] { duplicateSelected(selectedPreset() >= 0); }, [this] { m_newGroup->click(); }});
     connect(m_list, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *it = m_list->itemAt(pos);
         if (it && !it->isSelected())
             m_list->setCurrentItem(it);
         const int i = indexOf(it);
+        const int presetIndex = it ? m_engine->indexOfPreset(it->data(0, PresetRole).toULongLong()) : -1;
         QMenu menu;
-        menu.addAction(QStringLiteral("Store Current State"), this, &SnapshotPanel::store);
+        menu.addAction(QStringLiteral("Store Current State (New Snapshot)"), this, &SnapshotPanel::store);
+        menu.addAction(QStringLiteral("New Preset"), m_presetNew, &QPushButton::click);
         menu.addAction(QStringLiteral("New Group"), this, [this] { m_groups->newGroup(); });
         if (i >= 0) {
             menu.addSeparator();
@@ -709,14 +714,34 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
                 if (QTreeWidgetItem *row = m_list->currentItem()) m_list->editItem(row, 1);
             });
         }
-        m_groups->fillMenu(menu, it);
-        if (i >= 0) {
+        if (presetIndex >= 0) {
             menu.addSeparator();
-            menu.addAction(QStringLiteral("Delete"), this, [this, i] { removeSnapshot(i); });
+            menu.addAction(QStringLiteral("Recall"), this, [this] { recallPreset(selectedPreset()); });
+            menu.addAction(QStringLiteral("Update Preset with Current State"), this, [this, presetIndex] { updatePreset(presetIndex); });
+            menu.addAction(QStringLiteral("Duplicate Preset"), this, [this] { duplicateSelected(true); });
+            menu.addAction(QStringLiteral("Rename"), this, [this] {
+                if (QTreeWidgetItem *row = m_list->currentItem()) m_list->editItem(row, 1);
+            });
+            // The views as they are now (how many, what each shows, zoom, fixtures, the layer selected): shown again by it
+            menu.addAction(QStringLiteral("Store Current Views in Preset"), this, [this] {
+                const int index = selectedPreset();
+                if (index < 0) return;
+                const quint64 id = m_engine->preset(index).id;
+                const QJsonObject views = m_engine->currentViews();
+                cmd::editPresets(m_undo, m_engine, QStringLiteral("Store Views in Preset"), [&](std::vector<Engine::Preset> &all) {
+                    for (Engine::Preset &p : all)
+                        if (p.id == id) p.views = views;
+                });
+                emit edited();
+            });
+        }
+        m_groups->fillMenu(menu, it);
+        if (i >= 0 || presetIndex >= 0) {
+            menu.addSeparator();
+            menu.addAction(QStringLiteral("Delete"), this, [this, i, presetIndex] { i >= 0 ? removeSnapshot(i) : removePreset(presetIndex); });
         }
         menu.exec(m_list->viewport()->mapToGlobal(pos));
     });
-    connect(m_store, &QPushButton::clicked, this, &SnapshotPanel::store);
     connect(m_go, &QPushButton::clicked, this, [this] { recall(selected()); });
     connect(m_update, &QPushButton::clicked, this, [this] { updateSnapshot(selected()); });
     connect(m_delete, &QPushButton::clicked, this, [this] {
@@ -724,6 +749,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         if (const quint64 group = it ? it->data(0, GroupRole).toULongLong() : 0) m_groups->removeGroup(group);
         else removeSnapshot(selected());
     });
+    connect(m_presetDelete, &QPushButton::clicked, this, [this] { removePreset(selectedPreset()); });
     connect(m_layers, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
         if (m_filling || col != 0) return;
         if (it->data(0, KeyRole).toString() == QLatin1String("composition")) {
@@ -802,8 +828,7 @@ QWidget *SnapshotPanel::listPanel() const { return m_modeListStack; }
 void SnapshotPanel::setMode(int mode)
 {
     mode = std::clamp(mode, 0, 1);
-    if (m_modeListStack->currentIndex() == mode && m_middle->currentIndex() == mode) return;
-    m_modeListStack->setCurrentIndex(mode);
+    if (m_middle->currentIndex() == mode) return;
     m_middle->setCurrentIndex(mode);
     if (mode == 0) {
         showInspector(selected());
@@ -833,8 +858,21 @@ void SnapshotPanel::refresh()
         [&](const std::vector<Engine::SnapshotNode> &nodes, QTreeWidgetItem *parent) {
             for (const Engine::SnapshotNode &node : nodes) {
                 QTreeWidgetItem *it = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_list);
-                if (!node.snapshot) {
-                    LibraryGroups::styleGroup(it, node, GroupRole, QStringLiteral("snapshots"));
+                if (node.preset) {
+                    const int i = m_engine->indexOfPreset(node.preset);
+                    const Engine::Preset p = m_engine->preset(i);
+                    it->setText(0, QStringLiteral("P%1").arg(i + 1));
+                    it->setText(1, p.name);
+                    it->setText(2, QStringLiteral("%1 s").arg(p.fade, 0, 'f', 1));
+                    it->setData(0, PresetRole, p.id);
+                    it->setData(1, MetaRole, QStringLiteral("preset · %1 s · %2 values").arg(p.fade, 0, 'g', 4).arg(p.values.size()));
+                    it->setData(1, UsesRole, LibraryRail::usesOf(m_engine, LibraryRail::Presets, p.id));
+                    it->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter);
+                    it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+                    it->setToolTip(1, QStringLiteral("Preset: %1 value(s)").arg(p.values.size()));
+                    it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
+                } else if (!node.snapshot) {
+                    LibraryGroups::styleGroup(it, node, GroupRole, QStringLiteral("snapshots and presets"));
                     add(node.children, it);
                     it->setExpanded(node.open);
                 } else {
@@ -863,11 +901,21 @@ void SnapshotPanel::refresh()
                 if (m_list->nodeKey(it) == keep) current = it;
             }
         };
-    add(m_engine->snapshotTree(), nullptr);
+    add(m_engine->libraryTree(), nullptr);
     if (current) m_list->setCurrentItem(current);
     m_list->applyFilter();
     m_filling = false;
-    showInspector(selected());
+    // Only the inspector shown: the two share the pane on the right, and one emptying it must not take the other's
+    if (m_middle->currentIndex() == 1) showPreset();
+    else showInspector(selected());
+    updateButtons();
+}
+
+void SnapshotPanel::updateButtons()
+{
+    const bool preset = selectedPreset() >= 0;
+    for (QPushButton *b : m_presetButtons) b->setVisible(preset);
+    for (QPushButton *b : m_snapshotButtons) b->setVisible(!preset);
 }
 
 void SnapshotPanel::showInspector(int i)
@@ -2200,124 +2248,12 @@ void SnapshotPanel::connectPresets()
         selectPreset(id);
         emit edited();
     });
-    m_presets->setItemDelegate(new PresetRowDelegate(m_engine, m_presets));
-    { // the fade running moves the line under its preset
-        auto *t = new QTimer(this);
-        t->setInterval(33);
-        connect(t, &QTimer::timeout, this, [this] {
-            const Engine::RecallProgress r = m_engine->recallProgress();
-            if (r.preset && (r.running() || m_presetWasRunning)) m_presets->viewport()->update();
-            m_presetWasRunning = r.preset && r.running();
-        });
-        t->start();
-    }
-    connect(m_presets, &QTreeWidget::itemPressed, this, [this](QTreeWidgetItem *it, int column) {
-        if (column != 0 || !it->data(0, PresetRole).toULongLong()) return;
-        const QRect r = m_presets->visualItemRect(it);
-        const int x = m_presets->viewport()->mapFromGlobal(QCursor::pos()).x();
-        if (x >= r.left() && x < r.left() + kPlayZone) recallPreset(m_engine->indexOfPreset(it->data(0, PresetRole).toULongLong()));
-    });
     connect(m_presetGo, &QPushButton::clicked, this, [this] { recallPreset(selectedPreset()); });
-    connect(m_presets, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int column) {
-        if (it->data(0, GroupRole).toULongLong()) return m_presets->editItem(it, 0);
-        if (column != 2) return m_presets->editItem(it, 1);
-        const quint64 id = it->data(0, PresetRole).toULongLong();
-        const int i = m_engine->indexOfPreset(id);
-        if (i < 0) return;
-        editFadeCell(m_presets, it, m_engine->preset(i).fade, [this, id](double v) {
-            cmd::editPresets(m_undo, m_engine, QStringLiteral("Preset Fade"), [id, v](std::vector<Engine::Preset> &all) {
-                for (Engine::Preset &p : all)
-                    if (p.id == id) p.fade = v;
-            });
-            emit edited();
-        });
-    });
-    connect(m_presets, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int column) {
-        const quint64 id = it->data(0, PresetRole).toULongLong();
-        if (m_filling || column != 1 || !id) return;
-        const QString name = it->text(1).trimmed();
-        QMetaObject::invokeMethod(this, [this, id, name] {
-            const int i = m_engine->indexOfPreset(id);
-            if (i < 0) return;
-            if (name.isEmpty() || m_engine->preset(i).name == name) return refreshPresets();
-            cmd::editPresets(m_undo, m_engine, QStringLiteral("Rename Preset"), [id, name](std::vector<Engine::Preset> &all) {
-                for (Engine::Preset &p : all)
-                    if (p.id == id) p.name = name;
-            });
-            emit edited();
-        }, Qt::QueuedConnection);
-    });
-    auto removePreset = [this] {
-        const int i = selectedPreset();
-        if (i < 0) return;
-        const quint64 id = m_engine->preset(i).id;
-        cmd::editPresets(m_undo, m_engine, QStringLiteral("Delete Preset"), [id](std::vector<Engine::Preset> &all) {
-            all.erase(std::remove_if(all.begin(), all.end(), [id](const Engine::Preset &p) { return p.id == id; }), all.end());
-        });
-        emit edited();
-    };
-    new ListKeys(m_presets, {[this] {
-                                 if (QTreeWidgetItem *it = m_presets->currentItem())
-                                     m_presets->editItem(it, it->data(0, GroupRole).toULongLong() ? 0 : 1);
-                             },
-                             [this] { m_presetGo->click(); }, [this] { m_presetDelete->click(); },
-                             [this] { duplicateSelected(true); }, [this] { m_presetGroup->click(); }});
-    connect(m_presetDelete, &QPushButton::clicked, this, [this, removePreset] {
-        const QTreeWidgetItem *it = m_presets->currentItem();
-        if (const quint64 group = it ? it->data(0, GroupRole).toULongLong() : 0) m_presetGroups->removeGroup(group);
-        else removePreset();
-    });
     connect(m_presetValues, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
         if (m_filling) return;
         m_presetCurrent = it ? qMakePair(it->data(0, IdRole).toULongLong(), it->data(0, KeyRole).toString())
                              : qMakePair(quint64(0), QString());
         showPresetDetail(it);
-    });
-    connect(m_presets, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
-        if (m_filling) return;
-        const quint64 id = it ? it->data(0, PresetRole).toULongLong() : 0;
-        // The shared controller may already have been destroyed during window teardown.
-        if (PresetEditor *editor = PresetEditor::instance()) editor->select(id);
-        if (it) {
-            QSignalBlocker b(m_list);
-            m_list->setCurrentItem(nullptr);
-            m_list->clearSelection();
-            setMode(1);
-        }
-        showPreset();
-        if (it && id) emit contentSelected(true, id);
-    });
-    connect(m_presets, &QTreeWidget::customContextMenuRequested, this, [this, removePreset](const QPoint &pos) {
-        if (auto *item = m_presets->itemAt(pos); item && !item->isSelected())
-            m_presets->setCurrentItem(item);
-        QMenu menu;
-        menu.addAction(QStringLiteral("New Preset"), m_presetNew, &QPushButton::click);
-        menu.addAction(QStringLiteral("New Group"), this, [this] { m_presetGroups->newGroup(); });
-        QTreeWidgetItem *row = m_presets->itemAt(pos);
-        m_presetGroups->fillMenu(menu, row);
-        if (row && row->data(0, PresetRole).toULongLong()) {
-            menu.addSeparator();
-            menu.addAction(QStringLiteral("Recall"), this, [this] { recallPreset(selectedPreset()); });
-            menu.addAction(QStringLiteral("Duplicate Preset"), this, [this] { duplicateSelected(true); });
-            menu.addAction(QStringLiteral("Rename"), this, [this] {
-                if (QTreeWidgetItem *row = m_presets->currentItem()) m_presets->editItem(row, 1);
-            });
-            // The views as they are now (how many, what each shows, zoom, fixtures, the layer selected): shown again by it
-            menu.addAction(QStringLiteral("Store Current Views in Preset"), this, [this] {
-                const int i = selectedPreset();
-                if (i < 0) return;
-                const quint64 id = m_engine->preset(i).id;
-                const QJsonObject views = m_engine->currentViews();
-                cmd::editPresets(m_undo, m_engine, QStringLiteral("Store Views in Preset"), [&](std::vector<Engine::Preset> &all) {
-                    for (Engine::Preset &p : all)
-                        if (p.id == id) p.views = views;
-                });
-                emit edited();
-            });
-            menu.addSeparator();
-            menu.addAction(QStringLiteral("Delete"), this, removePreset);
-        }
-        menu.exec(m_presets->viewport()->mapToGlobal(pos));
     });
     if (pe) {
         connect(m_presetEdit, &QPushButton::toggled, pe, &PresetEditor::setEditing);
@@ -2410,46 +2346,22 @@ void SnapshotPanel::refreshUses()
                 (*it)->setData(1, UsesRole, LibraryRail::usesOf(m_engine, kind, id));
         list->viewport()->update();
     };
-    if (m_list) walk(m_list, SnapshotRole, LibraryRail::Snapshots);
-    if (m_presets) walk(m_presets, PresetRole, LibraryRail::Presets);
+    if (m_list) {
+        walk(m_list, SnapshotRole, LibraryRail::Snapshots);
+        walk(m_list, PresetRole, LibraryRail::Presets);
+    }
 }
 
-void SnapshotPanel::refreshPresets()
+void SnapshotPanel::refreshPresets() { refresh(); } // the presets are rows of the one list
+
+void SnapshotPanel::removePreset(int i)
 {
-    const QString keep = m_presets->nodeKey(m_presets->currentItem());
-    m_filling = true;
-    m_presets->clear();
-    QTreeWidgetItem *current = nullptr;
-    std::function<void(const std::vector<Engine::SnapshotNode> &, QTreeWidgetItem *)> add =
-        [&](const std::vector<Engine::SnapshotNode> &nodes, QTreeWidgetItem *parent) {
-            for (const Engine::SnapshotNode &node : nodes) {
-                QTreeWidgetItem *it = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_presets);
-                if (!node.snapshot) {
-                    LibraryGroups::styleGroup(it, node, GroupRole, QStringLiteral("presets"));
-                    add(node.children, it);
-                    it->setExpanded(node.open);
-                } else {
-                    const int i = m_engine->indexOfPreset(node.snapshot);
-                    const Engine::Preset p = m_engine->preset(i);
-                    it->setText(0, QString::number(i + 1));
-                    it->setText(1, p.name);
-                    it->setText(2, QStringLiteral("%1 s").arg(p.fade, 0, 'f', 1));
-                    it->setData(0, PresetRole, p.id);
-                    it->setData(1, MetaRole, QStringLiteral("%1 s · %2 values").arg(p.fade, 0, 'g', 4).arg(p.values.size()));
-                    it->setData(1, UsesRole, LibraryRail::usesOf(m_engine, LibraryRail::Presets, p.id));
-                    it->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter);
-                    it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
-                    it->setToolTip(1, QStringLiteral("%1 value(s)").arg(p.values.size()));
-                    it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
-                }
-                if (m_presets->nodeKey(it) == keep) current = it;
-            }
-        };
-    add(m_engine->presetTree(), nullptr);
-    if (current) m_presets->setCurrentItem(current);
-    m_presets->applyFilter();
-    m_filling = false;
-    if (m_middle->currentIndex() == 1) showPreset();
+    if (i < 0) return;
+    const quint64 id = m_engine->preset(i).id;
+    cmd::editPresets(m_undo, m_engine, QStringLiteral("Delete Preset"), [id](std::vector<Engine::Preset> &all) {
+        all.erase(std::remove_if(all.begin(), all.end(), [id](const Engine::Preset &p) { return p.id == id; }), all.end());
+    });
+    emit edited();
 }
 
 void SnapshotPanel::showPreset()

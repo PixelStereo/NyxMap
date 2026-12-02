@@ -97,7 +97,7 @@ int main(int argc, char **argv)
     window.show();
     QApplication::processEvents();
     auto *tabs = window.findChild<QTabBar *>("showWorkspaceTabs");
-    check(tabs && tabs->count() == 4, "the four workspace tabs");
+    check(tabs && tabs->count() == 3, "the three workspace tabs");
     if (!tabs) return 1;
     // The picture is of the bottom workspace alone, on its own at the width of a show window (the offscreen screen is smaller)
     auto *workspace = window.findChild<QWidget *>("showWorkspace");
@@ -107,12 +107,12 @@ int main(int argc, char **argv)
     workspace->resize(1600, 620);
     workspace->show();
     QApplication::processEvents();
-    const char *names[] = {"sequences", "snapshots", "presets", "timelines"};
-    for (int tab = 0; tab < 4; ++tab) {
+    const char *names[] = {"sequences", "library", "timelines"};
+    for (int tab = 0; tab < 3; ++tab) {
         tabs->setCurrentIndex(tab);
         QApplication::processEvents();
-        if (tab == 1 || tab == 2) // a row chosen, as a user does
-            if (auto *list = workspace->findChild<QTreeWidget *>(tab == 1 ? "snapshotList" : "presetList"); list && list->topLevelItemCount() > 0) {
+        if (tab == 1) // a row chosen, as a user does
+            if (auto *list = workspace->findChild<QTreeWidget *>("snapshotList"); list && list->topLevelItemCount() > 0) {
                 list->setCurrentItem(list->topLevelItem(1 < list->topLevelItemCount() ? 1 : 0));
                 QApplication::processEvents();
             }

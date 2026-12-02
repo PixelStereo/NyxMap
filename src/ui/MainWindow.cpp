@@ -147,8 +147,7 @@ public:
                       QStringLiteral("QTabBar::tab, QTabBar::tab:selected, QTabBar::tab:hover:!selected {"
                                      " border-color: transparent; border-bottom-color: transparent; }"));
         addCueTab(QStringLiteral("Sequences"), theme::CueKind::Sequence);
-        addCueTab(QStringLiteral("Snapshots"), theme::CueKind::Snapshot);
-        addCueTab(QStringLiteral("Presets"), theme::CueKind::Preset);
+        addCueTab(QStringLiteral("Library"), theme::CueKind::Snapshot); // the snapshots and the presets, one list
         addCueTab(QStringLiteral("Timelines"), theme::CueKind::Timeline);
     }
 
@@ -633,18 +632,16 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);
     connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
-    enum { kSequencesTab, kSnapshotsTab, kPresetsTab, kTimelinesTab };
+    enum { kSequencesTab, kLibraryTab, kTimelinesTab };
     connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
         bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
         if (tab == kSequencesTab) return;
         const bool timelines = tab == kTimelinesTab;
         workspacePages->setCurrentIndex(timelines ? 1 : 0);
         libraryPages->setCurrentIndex(timelines ? 1 : 0);
-        if (!timelines) m_snapshots->setMode(tab == kPresetsTab ? 1 : 0);
     });
-    connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int mode) {
-        m_workspaceTabs->setCurrentIndex(mode == 1 ? kPresetsTab : kSnapshotsTab);
-    });
+    // What the list shows is chosen by the row selected (a snapshot, a preset): the tab is the library's either way
+    connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int) { m_workspaceTabs->setCurrentIndex(kLibraryTab); });
     // Left column | preview and inspector, all above the bottom workspace, which spans the whole width. The bottom's
     // height is its own: its split with the columns above does not follow the left column's width.
     top->setObjectName("topSplit3");
@@ -3658,7 +3655,7 @@ void MainWindow::openSequences()
 
 void MainWindow::openTimelines()
 {
-    m_workspaceTabs->setCurrentIndex(3);
+    m_workspaceTabs->setCurrentIndex(2);
     m_timelineWindow->editor()->setFocus();
 }
 
