@@ -158,8 +158,11 @@ bool Engine::setTimecodeOutput(const TimecodeOutput &o)
         }
     }
     if (!m_devices->set(d)) return false;
-    if (viewports.isEmpty()) m_tcViewports.erase(o.id);
-    else m_tcViewports[o.id] = viewports;
+    if (viewports.isEmpty()) {
+        m_tcViewports.erase(o.id);
+    } else {
+        m_tcViewports[o.id] = viewports;
+    }
     emit timecodeRoutingChanged();
     return true;
 }

@@ -807,6 +807,12 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
         h->addWidget(b, 1);
         break;
     }
+    case ShowControl::Kind::Text: {
+        auto *label = new QLabel(c.text);
+        label->setWordWrap(true);
+        h->addWidget(label, 1);
+        break;
+    }
     case ShowControl::Kind::Color: {
         auto *b = new QPushButton;
         b->setObjectName(QStringLiteral("control_%1").arg(c.key));

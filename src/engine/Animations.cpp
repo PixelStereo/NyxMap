@@ -12,14 +12,9 @@
 #include <cmath>
 #include <limits>
 
-static constexpr double kPi = 3.14159265358979323846;
-
 // ---------------------------------------------------------------------------
 // Values
 
-
-// The transport (Animation::length, position, pass, setLoop, advance, control…) is pxs-core's (pxs/core/timeline/timeline.h)
-static double passDuration(double d) { return std::max(pxs::core::timeline::Transport::kMinDuration, d); }
 
 // ---------------------------------------------------------------------------
 // The list
@@ -964,7 +959,7 @@ Animation Engine::makeLayerAnim(quint64 layer, const QString &param, int wave) c
         t.layer = layer;
         t.param = param;
         t.color = true;
-        AnimKey start{0, 0, 0}, end{a.duration, 0, 0};
+        AnimKey start{0, 0, 0, {}}, end{a.duration, 0, 0, {}};
         animColorValue(layer, param, &start.rgb);
         end.rgb = start.rgb;
         t.keys = {start, end};
@@ -989,7 +984,7 @@ Animation Engine::makeLayerAnim(quint64 layer, const QString &param, int wave) c
         t.amplitude = amp;
     } else { // from where it is, out and back
         const double far = std::abs(center + amp - v) >= std::abs(center - amp - v) ? center + amp : center - amp;
-        t.keys = {AnimKey{0, v, 3}, AnimKey{a.duration / 2, far, 3}, AnimKey{a.duration, v, 3}};
+        t.keys = {AnimKey{0, v, 3, {}}, AnimKey{a.duration / 2, far, 3, {}}, AnimKey{a.duration, v, 3, {}}};
     }
     a.tracks.push_back(t);
     return a;

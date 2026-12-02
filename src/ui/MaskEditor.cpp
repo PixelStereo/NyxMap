@@ -110,8 +110,11 @@ void MaskEditor::cancelDrawing()
 
 void MaskEditor::commit(quint64 id, const std::vector<Mask> &before, const std::vector<Mask> &after, const QString &text)
 {
-    if (m_undo) m_undo->push(new cmd::SetMasks(m_engine, id, before, after, text));
-    else m_engine->setLayerMasks(id, after);
+    if (m_undo) {
+        m_undo->push(new cmd::SetMasks(m_engine, id, before, after, text));
+    } else {
+        m_engine->setLayerMasks(id, after);
+    }
     emit masksEdited();
     emit changed();
 }

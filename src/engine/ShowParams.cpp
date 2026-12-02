@@ -352,6 +352,9 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
                     .bind(read([k](const ShowControl &c) { return QVariant(c.rgb[size_t(k)]); }, 1.0),
                           write([k](ShowControl &c, const QVariant &v) { c.rgb[size_t(k)] = std::clamp(v.toDouble(), 0.0, 1.0); }));
             break;
+        case ShowControl::Kind::Text:
+            // Text controls are display content, not animatable show parameters.
+            break;
         }
     }
     for (const auto &p : m_showParams) m_showParamIndex.insert(p->path(), p.get());
