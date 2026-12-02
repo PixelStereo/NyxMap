@@ -2186,7 +2186,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(std::abs(e.layer(V + 0)->opacity - 0.8f) < 1e-6 && e.layer(V + 0)->color.temp == 0.0f);
         CHECK(QLineF(e.layer(V + 0)->mapping.corner(0), QPointF(0.3, 0.3)).length() > 1e-6); // the corner came back
         CHECK(e.layer(V + 0)->effects.empty() && !e.layer(V + 1)->enabled);
-        // A snapshot without layers switches every layer off (a partial one leaves them alone)
+        // A snapshot without layers switches every layer off
         {
             Engine::Snapshot none;
             none.name = "Empty";
@@ -4270,7 +4270,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             none.remove("masks");
             e.applyLayers(QJsonArray{none}, 1.0, true); // a whole snapshot (the others are hidden)
             CHECK(M().size() == 1 && !M()[0].enabled);
-            // A partial snapshot (it holds only what it names) leaves them as they are
+            // A recall that leaves the other layers alone (hideOthers off: an undo) leaves them as they are
             e.setLayerMasks(lid, {moved});
             e.applyLayers(QJsonArray{none}, 0.0, false);
             CHECK(M().size() == 1 && M()[0].enabled);

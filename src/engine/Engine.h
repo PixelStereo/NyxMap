@@ -462,7 +462,6 @@ public:
         quint64 id = 0;     // stable (sequences refer to it); given by addSnapshot
         QString name;
         double fade = 1.0;  // seconds
-        bool partial = false; // edited subset: unmentioned layers/interactions are left alone
         QImage thumbnail;   // output at the time it was stored
         QJsonArray layers;  // layerJson of the layers, with "included" (false: left alone by the recall)
         // The composition: its opacity and the sound volume, with "included" and "timing" as a layer's

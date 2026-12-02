@@ -91,19 +91,20 @@ int main(int argc, char **argv)
         shortcut(values, QKeySequence(QKeySequence::Copy));
         library->setCurrentItem(library->topLevelItem(1));
         shortcut(values, QKeySequence(QKeySequence::Paste));
-        check(engine.snapshot(1).partial && engine.snapshot(1).layers.size() == 1,
-              "paste into empty snapshot is partial");
-        check(engine.snapshot(1).layers[0].toObject().value("params").toObject().size() == 1,
-              "only copied value pasted");
+        check(engine.snapshot(1).layers.size() == 1, "paste into an empty snapshot");
+        {
+            const auto pasted = engine.snapshot(1).layers[0].toObject();
+            check(!pasted.contains("_partial") && pasted.value("params").toObject().size() > 1,
+                  "the pasted layer is whole: completed with the show");
+        }
         undo.undo();
         check(engine.snapshot(1).layers.isEmpty(), "snapshot paste undoes");
         undo.redo();
         check(engine.snapshot(1).layers.size() == 1, "snapshot paste redoes");
         engine.setParameter(id, "opacity", .33);
         panel.findChild<QPushButton *>("snapshotUpdate")->click();
-        check(engine.snapshot(1).layers[0].toObject().value("params").toObject().size() == 1 &&
-                  std::abs(engine.snapshot(1).layers[0].toObject().value("params").toObject().value("opacity").toDouble() - .33) < 1e-5,
-              "partial snapshot update keeps deleted contents out");
+        check(std::abs(engine.snapshot(1).layers[0].toObject().value("params").toObject().value("opacity").toDouble() - .33) < 1e-5,
+              "update takes the show as it is");
         undo.undo();
         panel.findChild<QPushButton *>("snapshotDuplicate")->click();
         check(engine.snapshotCount() == 3 && engine.snapshot(1).id != engine.snapshot(2).id,

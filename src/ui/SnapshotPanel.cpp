@@ -1606,46 +1606,6 @@ void SnapshotPanel::updateSnapshot(int i)
 {
     if (i < 0 || i >= m_engine->snapshotCount()) return;
     Engine::Snapshot m = m_engine->snapshot(i);
-    if (m.partial) {
-        auto update = [](QJsonObject stored, const QJsonObject &live) {
-            for (auto it = stored.begin(); it != stored.end(); ++it) {
-                if (it.key() == "timing" || it.key() == "easing" || it.key() == "delay" || it.key() == "included" ||
-                    it.key() == "id")
-                    continue;
-                if (it.key() == "params") {
-                    auto params = it.value().toObject();
-                    const auto now = live.value("params").toObject();
-                    for (auto p = params.begin(); p != params.end(); ++p)
-                        if (now.contains(p.key()) && !Engine::isRecallAction(p.key())) // an action: the stored value stays
-                            p.value() = now.value(p.key());
-                    it.value() = params;
-                } else if (live.contains(it.key()))
-                    it.value() = live.value(it.key());
-            }
-            return stored;
-        };
-        for (int row = 0; row < m.layers.size(); ++row) {
-            const auto stored = m.layers[row].toObject();
-            const int live = m_engine->indexOfId(stored.value("id").toString().toULongLong());
-            if (live >= 0)
-                m.layers[row] = update(stored, m_engine->layerJson(live));
-        }
-        m.composition = update(m.composition, m_engine->captureComposition());
-        m.timelines = m_engine->captureTimelines();
-        auto updateRows = [&](QJsonArray &stored, const QJsonArray &live) {
-            for (int row = 0; row < stored.size(); ++row)
-                for (const auto &now : live)
-                    if (now.toObject().value("id") == stored[row].toObject().value("id"))
-                        stored[row] = update(stored[row].toObject(), now.toObject());
-        };
-        updateRows(m.interactions, m_engine->captureInteractions());
-        updateRows(m.fixtures, m_engine->captureFixtures());
-        if (QSettings().value(QStringLiteral("snapshots/views"), false).toBool()) m.views = m_engine->currentViews();
-        cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Update Snapshot Elements"),
-                                 [&] { m_engine->setSnapshot(i, m); });
-        emit edited();
-        return;
-    }
     // Layers left out stay out; the times given to values are kept
     QSet<quint64> excluded;
     QHash<quint64, QJsonValue> timing, easings, delays;
@@ -2967,7 +2927,12 @@ void SnapshotPanel::pasteContents(bool preset)
         if (index < 0)
             return;
         auto snapshot = m_engine->snapshot(index);
-        StoredContent::merge(snapshot, fragment);
+        Engine::Snapshot live; // what a few pasted values of something the snapshot lacks are completed with
+        live.layers = m_engine->captureLayers();
+        live.composition = m_engine->captureComposition();
+        live.interactions = m_engine->captureInteractions();
+        live.fixtures = m_engine->captureFixtures();
+        StoredContent::merge(snapshot, fragment, &live);
         cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Paste Snapshot Elements"),
                                  [&] { m_engine->setSnapshot(index, snapshot); });
     }
@@ -2996,7 +2961,11 @@ void SnapshotPanel::deleteContents(bool preset)
         if (items.empty())
             return;
         auto snapshot = m_engine->snapshot(index);
-        StoredContent::remove(snapshot, items);
+        const auto before = snapshot;
+        StoredContent::remove(snapshot, items); // whole layers, interactions, fixtures: a single value stays (a preset's job)
+        if (snapshot.layers == before.layers && snapshot.composition == before.composition &&
+            snapshot.interactions == before.interactions && snapshot.fixtures == before.fixtures)
+            return;
         cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Remove Snapshot Elements"),
                                  [&] { m_engine->setSnapshot(index, snapshot); });
     }

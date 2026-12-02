@@ -15,7 +15,9 @@ struct PresetSelection {
 };
 Engine::Snapshot select(const Engine::Snapshot &, const std::vector<Selection> &);
 void remove(Engine::Snapshot &, const std::vector<Selection> &);
-void merge(Engine::Snapshot &, const Engine::Snapshot &);
+// A fragment of a few values (`_partial`) goes into what the snapshot holds; for what it does not, it is completed from `live`
+// (the show as it is: its layers, composition, interactions and fixtures), or left out
+void merge(Engine::Snapshot &, const Engine::Snapshot &, const Engine::Snapshot *live = nullptr);
 Engine::Preset select(const Engine::Preset &, const std::vector<PresetSelection> &);
 void remove(Engine::Preset &, const std::vector<PresetSelection> &);
 void merge(Engine::Preset &, const Engine::Preset &);

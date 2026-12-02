@@ -106,7 +106,6 @@ bool chosen(const Engine::PresetValue &value, const StoredContent::PresetSelecti
 Engine::Snapshot StoredContent::select(const Engine::Snapshot &snapshot, const std::vector<Selection> &selections)
 {
     Engine::Snapshot fragment;
-    fragment.partial = true;
     fragment.fade = snapshot.fade;
     for (const auto &selection : selections) {
         const auto original = object(snapshot, selection);
@@ -134,45 +133,42 @@ Engine::Snapshot StoredContent::select(const Engine::Snapshot &snapshot, const s
 }
 void StoredContent::remove(Engine::Snapshot &snapshot, const std::vector<Selection> &selections)
 {
-    snapshot.partial = true;
-    for (const auto &selection : selections) {
-        auto original = object(snapshot, selection);
-        if (original.isEmpty())
-            continue;
-        if (selection.path.isEmpty()) {
+    // A snapshot is the whole scene: it loses a layer, the composition, an interaction or a fixture as a whole (the recall
+    // then switches it off). A single value of one cannot be taken out: that is what a preset is for
+    for (const auto &selection : selections)
+        if (selection.path.isEmpty())
             put(snapshot, selection, {});
-            continue;
-        }
-        original["_partial"] = true;
-        original = with(original, selection.path, QJsonValue(QJsonValue::Undefined));
-        for (const auto *key : {"timing", "easing", "delay"}) {
-            auto values = original.value(key).toObject();
-            const auto path = address(selection.path);
-            for (auto it = values.begin(); it != values.end();)
-                if (it.key() == path || it.key().startsWith(path + '/'))
-                    it = values.erase(it);
-                else
-                    ++it;
-            if (values.isEmpty())
-                original.remove(key);
-            else
-                original[key] = values;
-        }
-        put(snapshot, selection, original);
-    }
 }
-void StoredContent::merge(Engine::Snapshot &snapshot, const Engine::Snapshot &fragment)
+void StoredContent::merge(Engine::Snapshot &snapshot, const Engine::Snapshot &fragment, const Engine::Snapshot *live)
 {
-    if (snapshot.layers.isEmpty() && snapshot.composition.isEmpty() && snapshot.interactions.isEmpty() &&
-        snapshot.fixtures.isEmpty())
-        snapshot.partial = true;
+    auto stored = [](QJsonObject row) { // what goes in a snapshot is whole: no mark of a fragment
+        row.remove("_partial");
+        row.remove("_label");
+        return row;
+    };
     for (auto owner : {Owner::Layer, Owner::Interaction, Owner::Fixture})
         for (const auto &value : rows(fragment, owner)) {
             auto added = value.toObject();
             Selection s{owner, added.value("id").toString(), {}};
-            put(snapshot, s, overlay(object(snapshot, s), added));
+            QJsonObject base = object(snapshot, s);
+            if (base.isEmpty() && added.value("_partial").toBool()) { // a few values of what the snapshot does not hold yet
+                if (live)
+                    base = object(*live, s); // completed with the show as it is
+                if (base.isEmpty())
+                    continue;
+            }
+            put(snapshot, s, stored(overlay(base, added)));
         }
-    snapshot.composition = overlay(snapshot.composition, fragment.composition);
+    if (!fragment.composition.isEmpty()) {
+        QJsonObject base = snapshot.composition;
+        if (base.isEmpty() && fragment.composition.value("_partial").toBool()) {
+            if (live)
+                base = live->composition;
+            if (base.isEmpty())
+                return;
+        }
+        snapshot.composition = stored(overlay(base, fragment.composition));
+    }
 }
 Engine::Preset StoredContent::select(const Engine::Preset &preset, const std::vector<PresetSelection> &items)
 {
@@ -277,7 +273,6 @@ void StoredContent::merge(Engine::Preset &preset, const Engine::Preset &added)
 Engine::Snapshot StoredContent::fromPreset(const Engine::Preset &preset)
 {
     Engine::Snapshot out;
-    out.partial = true;
     out.fade = preset.fade;
     out.timelines = preset.timelines;
     auto layerRow = [&](quint64 layer) {
@@ -504,7 +499,6 @@ bool StoredContent::decode(const QByteArray &bytes, Engine::Snapshot *out)
     if (!object.value("composition").isObject())
         return false;
     Engine::Snapshot fragment;
-    fragment.partial = true;
     fragment.fade = std::clamp(object.value("fade").toDouble(1), 0., 600.);
     fragment.layers = object.value("layers").toArray();
     fragment.interactions = object.value("interactions").toArray();
