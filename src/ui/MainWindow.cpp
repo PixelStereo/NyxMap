@@ -628,7 +628,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});
     // The value chosen in the library is edited in the inspector, in its Value tab: the content, its timing and its value, one place
-    inspector->setValuePanel(m_snapshots->detailPanel());
+    inspector->setValuePanels(m_snapshots->valuesPanel(), m_snapshots->detailPanel());
     connect(m_snapshots, &SnapshotPanel::valueSelected, inspector, &StepInspector::showValue);
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
@@ -636,12 +636,14 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kLibraryTab, kTimelinesTab };
-    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
+    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages, editorScroll](int tab) {
         bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
         if (tab == kSequencesTab) return;
         const bool timelines = tab == kTimelinesTab;
         workspacePages->setCurrentIndex(timelines ? 1 : 0);
         libraryPages->setCurrentIndex(timelines ? 1 : 0);
+        editorScroll->setVisible(timelines); // the library's content is edited in the inspector: its list has the room
+
     });
     // What the list shows is chosen by the row selected (a snapshot, a preset): the tab is the library's either way
     connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int) { m_workspaceTabs->setCurrentIndex(kLibraryTab); });

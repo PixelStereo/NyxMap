@@ -840,6 +840,7 @@ QTreeWidgetItem *SnapshotPanel::itemOf(int i) const
 
 // The snapshots' tree changed by `fn`, one undo step (nothing when it is the same)
 QWidget *SnapshotPanel::listPanel() const { return m_modeListStack; }
+QWidget *SnapshotPanel::valuesPanel() const { return m_middle; }
 
 void SnapshotPanel::setMode(int mode)
 {

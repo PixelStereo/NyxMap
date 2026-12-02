@@ -1,4 +1,5 @@
 #include "StepInspector.h"
+#include <QSplitter>
 #include <set>
 #include "InspectorWidgets.h"
 #include "SequencePanel.h"
@@ -663,6 +664,10 @@ void StepInspector::build()
     m_valueCaption->setWordWrap(true);
     m_valueCaption->setStyleSheet(QStringLiteral("font-size:11px; color:#a4a4ae;"));
     m_valueLayout->addWidget(m_valueCaption);
+    m_valueSplit = new QSplitter(Qt::Vertical);
+    m_valueSplit->setObjectName(QStringLiteral("stepInspectorValueSplit"));
+    m_valueSplit->setChildrenCollapsible(false);
+    m_valueLayout->addWidget(m_valueSplit, 1);
     m_pages->addWidget(m_valuePage);
 
     // ---- Nothing to show
@@ -829,7 +834,7 @@ void StepInspector::showContent(bool preset, quint64 id)
     m_preset = preset;
     m_id = id;
     QSignalBlocker blocker(m_tabs);
-    m_tabs->setCurrentIndex(0); // another row of the library: its timing; a value of it brings the Value tab (showValue)
+    m_tabs->setCurrentIndex(1); // a row of the library: what it holds, its sheet (the timing is the other tab)
     refresh();
 }
 
@@ -840,11 +845,16 @@ void StepInspector::showValue()
     m_tabs->setCurrentIndex(1); // refreshes
 }
 
-void StepInspector::setValuePanel(QWidget *panel)
+void StepInspector::setValuePanels(QWidget *sheet, QWidget *detail)
 {
-    if (!panel || !m_valueLayout) return;
-    m_valueLayout->addWidget(panel, 1);
-    panel->show();
+    if (!m_valueSplit) return;
+    for (QWidget *panel : {sheet, detail})
+        if (panel) {
+            m_valueSplit->addWidget(panel);
+            panel->show();
+        }
+    m_valueSplit->setStretchFactor(0, 3);
+    m_valueSplit->setStretchFactor(1, 2);
 }
 
 void StepInspector::load()
@@ -1415,7 +1425,7 @@ void StepInspector::fillContentTab()
         values += int(row.paths.size());
     }
     m_valueCaption->setText(QStringLiteral("This %1 holds %2 value(s) in %3 place(s). A change here is the content's own: "
-                                           "it applies to every step that recalls it. Choose a value in the list on the left.")
+                                           "it applies to every step that recalls it.")
                                 .arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")).arg(values).arg(int(owners.size())));
 }
 

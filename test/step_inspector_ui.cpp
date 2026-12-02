@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTabBar>
 #include <QTableWidget>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -262,6 +263,12 @@ int main(int argc, char **argv)
     // The snapshot in the library: the steps that use it
     inspector.showContent(false, stormId);
     QCoreApplication::processEvents();
+    // A row of the library opens on its values; the steps that use it are in its timing
+    if (auto *tabBar = inspector.findChild<QTabBar *>("stepInspectorTabs")) {
+        check(tabBar->currentIndex() == 1, "a row of the library opens on its values");
+        tabBar->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+    }
     auto *usage = inspector.findChild<QListWidget *>("stepUsage");
     check(usage && usage->count() == 2 && !usage->isHidden(), "the library item lists the two steps that use it");
     check(lanes->topLevelItemCount() >= 1, "and its stored timing");

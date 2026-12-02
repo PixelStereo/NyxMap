@@ -31,9 +31,10 @@ class StepInspector : public QWidget
     Q_OBJECT
 public:
     StepInspector(Engine *engine, SequenceWindow *sequences, QWidget *parent = nullptr);
-    // The editor of the value chosen in the library (its value, time, delay and curve), in the Value tab: the inspector of a
-    // snapshot or a preset holds it, as it holds its timing
-    void setValuePanel(QWidget *panel);
+    // The sheet of what a snapshot or a preset holds (its values, with their times) and under it the editor of the value
+    // chosen (its value, time, delay and curve), in the Value tab: the inspector of the library's content holds them, as it
+    // holds its timing
+    void setValuePanels(QWidget *sheet, QWidget *detail);
 
 public slots:
     void showProfile(quint64 id);              // a timing profile, edited here
@@ -112,6 +113,7 @@ private:
     QListWidget *m_usage = nullptr;
     QWidget *m_valuePage = nullptr;   // the Value tab: what the content holds, and the value chosen in the library
     QVBoxLayout *m_valueLayout = nullptr;
+    class QSplitter *m_valueSplit = nullptr;
     QLabel *m_valueCaption = nullptr;
     SegmentedControl *m_modes = nullptr;
     NumberBox *m_seconds = nullptr;

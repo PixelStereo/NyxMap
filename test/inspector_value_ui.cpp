@@ -36,7 +36,7 @@ int main(int argc, char **argv)
     StepInspector inspector(&engine, &list);
     SnapshotPanel panel(&engine, &undo);
     // As the main window wires them
-    inspector.setValuePanel(panel.detailPanel());
+    inspector.setValuePanels(panel.valuesPanel(), panel.detailPanel());
     QObject::connect(&panel, &SnapshotPanel::valueSelected, &inspector, &StepInspector::showValue);
     QObject::connect(&panel, &SnapshotPanel::contentSelected, &inspector, &StepInspector::showContent);
     inspector.resize(520, 700);
@@ -47,7 +47,8 @@ int main(int argc, char **argv)
 
     auto *tabs = inspector.findChild<QTabBar *>("stepInspectorTabs");
     check(tabs && tabs->count() == 2 && tabs->tabText(1) == "Value", "the inspector has a Value tab");
-    check(panel.detailPanel() && inspector.isAncestorOf(panel.detailPanel()), "the value panel is in the inspector");
+    check(panel.detailPanel() && inspector.isAncestorOf(panel.detailPanel()) && panel.valuesPanel() && inspector.isAncestorOf(panel.valuesPanel()),
+          "the sheet of values and the editor of a value are in the inspector");
 
     // A step: its timing, no Value tab
     inspector.showStep();
@@ -56,13 +57,14 @@ int main(int argc, char **argv)
 
     // A row of the library: its timing; a value of it: the Value tab
     auto *library = panel.listPanel()->findChild<QTreeWidget *>("snapshotList");
-    auto *values = panel.findChild<QTreeWidget *>("snapshotValues");
+    auto *values = inspector.findChild<QTreeWidget *>("snapshotValues"); // the sheet is in the inspector
     check(library && values, "the library and its values");
     if (!library || !values) return 1;
     for (QTreeWidgetItemIterator it(library); *it; ++it)
         if ((*it)->data(0, Qt::UserRole + 6).toULongLong() == cueId) library->setCurrentItem(*it);
     app.processEvents();
-    check(tabs->isTabVisible(1) && tabs->currentIndex() == 0, "a row of the library: its timing, and the Value tab is there");
+    check(tabs->isTabVisible(1) && tabs->currentIndex() == 1, "a row of the library opens on its values");
+    tabs->setCurrentIndex(0); // the timing, when asked for
     QTreeWidgetItem *opacity = nullptr;
     for (QTreeWidgetItemIterator it(values); *it; ++it)
         if ((*it)->toolTip(0) == "opacity") opacity = *it;
@@ -70,7 +72,7 @@ int main(int argc, char **argv)
     if (opacity) {
         values->setCurrentItem(opacity);
         app.processEvents();
-        check(tabs->currentIndex() == 1, "a value chosen brings the Value tab");
+        check(tabs->currentIndex() == 1, "a value chosen brings the Value tab (from the timing too)");
         check(panel.detailPanel()->isVisibleTo(&inspector), "with its editor");
     }
     // Another row of the library: back to its timing
@@ -80,7 +82,7 @@ int main(int argc, char **argv)
             library->setCurrentItem(*it);
         }
     app.processEvents();
-    check(tabs->currentIndex() == 0, "another row of the library gives the timing back");
+    check(tabs->currentIndex() == 1, "another row of the library: its values");
 
     if (!failures) std::printf("inspector_value_ui: ok\n");
     return failures ? 1 : 0;
