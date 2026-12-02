@@ -79,7 +79,9 @@ struct RhiScene::Impl {
     QRhi *rhi = nullptr;
     // A target with its depth, antialiased when it has samples (resolved into `color`)
     struct Surface {
-        int id = 0;
+        explicit Surface(int id = 0) : id(id) {}
+
+        int id;
         std::unique_ptr<QRhiTexture> color;
         std::unique_ptr<QRhiRenderBuffer> ms, depth, msBright;
         std::unique_ptr<QRhiTexture> bright; // what shines, beside the picture (the glow): a second attachment, when asked

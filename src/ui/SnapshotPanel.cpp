@@ -212,7 +212,6 @@ static QPixmap thumbnail(const QImage &thumb)
 namespace {
 // What a row of a list is, in a drag inside it: "s<id>" a member, "g<id>" a group
 constexpr const char *kNodeMime = "application/x-nyxmap-snapshot-node";
-constexpr const char *kPresetNodeMime = "application/x-nyxmap-preset-node";
 using Node = Engine::SnapshotNode;
 
 // Wide enough for its text: a style sheet's padding does not count in a button's size hint

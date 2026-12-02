@@ -1791,26 +1791,6 @@ void SequenceWindow::pollClock()
     m_beatLabel->setText(clock.source() == BeatClock::Source::External ? QStringLiteral("ext ") + dots : dots);
 }
 
-namespace {
-using CueValues = QMap<QPair<QString, QString>, QJsonValue>;
-
-QString cueValueText(const QJsonValue &value)
-{
-    if (value.isUndefined()) return QStringLiteral("—");
-    if (value.isArray()) return QStringLiteral("[%1 items]").arg(value.toArray().size());
-    if (value.isObject()) {
-        const auto object = value.toObject();
-        const auto path = object.value("path").toString();
-        if (!path.isEmpty()) return path;
-        return object.value("type").toString(QStringLiteral("{settings}"));
-    }
-    if (value.isString()) return value.toString().simplified();
-    if (value.isDouble()) return QString::number(value.toDouble(), 'g', 5); // a float stored as a double: 0.8, not 0.800000011920929
-    const QByteArray json = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
-    return QString::fromUtf8(json.mid(1, json.size() - 2));
-}
-} // namespace
-
 SequenceWindow::CurrentStep SequenceWindow::currentStep() const
 {
     CurrentStep c;

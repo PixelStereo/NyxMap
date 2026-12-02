@@ -1,5 +1,6 @@
 #include "IsfThumbnailer.h"
 #include "Isf.h"
+#include "ImageUtil.h"
 #include "RhiDevice.h"
 #include "RhiResources.h"
 #include "RhiTarget.h"
@@ -49,7 +50,7 @@ QImage draw(QRhi *rhi, const QString &path)
                     picture = QImage(data, w, h, w * 4, QImage::Format_ARGB32).convertToFormat(QImage::Format_RGBA8888);
                 else
                     picture = QImage(data, w, h, w * 4, QImage::Format_RGBA8888).copy();
-                picture = picture.mirrored(false, true); // NyxMap's pictures are stored bottom row first (RhiDevice.h)
+                picture = flippedVertically(picture); // NyxMap's pictures are stored bottom row first (RhiDevice.h)
                 // Shown on the card's dark ground: a transparent shader is seen as it would be over black
                 QImage opaque(picture.size(), QImage::Format_RGB32);
                 opaque.fill(Qt::black);

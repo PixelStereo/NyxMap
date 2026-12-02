@@ -384,7 +384,7 @@ public:
         std::vector<ShapeOp> shape;
         // QRhi: the same pictures as textures of that QRhi (set by its renderer from the layers below), and which layers they are
         QRhiTexture *pictureRhi = nullptr, *displaceRhi = nullptr;
-        std::shared_ptr<const Material3D> material; // the shared material it takes its maps from (QRhi makes its textures)
+        std::shared_ptr<const Material3D> material{}; // the shared material it takes its maps from (QRhi makes its textures)
         quint64 pictureLayer = 0, displaceLayer = 0;
         int pictureStage = -1, displaceStage = -1;
     };
