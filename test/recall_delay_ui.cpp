@@ -87,6 +87,7 @@ int main(int argc, char **argv)
                 auto *delay = panel.findChild<QDoubleSpinBox *>("presetParameterDelay");
                 check(delay, "the preset value's delay on the right");
                 if (delay) delay->setValue(0.3);
+                app.processEvents(); // the editor under the row is made again, and laid out
                 QPushButton *cut = nullptr;
                 for (auto *b : panel.findChildren<QPushButton *>())
                     if (b->text() == "CUT" && b->isVisible()) cut = b;

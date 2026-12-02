@@ -27,6 +27,18 @@ class QTableWidget;
 QString contentValueText(const QJsonValue &value);
 QString contentValueName(Engine *engine, quint64 layer, const QString &path); // "Layer › Label"
 Engine::Preset contentAsPreset(Engine *engine, bool preset, quint64 id, QString *name = nullptr); // empty and nameless if it is gone
+// A content against the show as it is now: the values of it that the show has, as stored (`stored`) and as they are now (`live`),
+// in the same order, and how many of them differ
+void contentAgainstLive(Engine *engine, const Engine::Preset &content, Engine::Preset *stored, Engine::Preset *live);
+int contentLiveDifferences(Engine *engine, bool preset, quint64 id);
+// Every value of two contents side by side, those of the first in their order and then those only the second holds: the name, how each
+// reads (a dash: not in it) and whether they differ
+struct ContentRow {
+    quint64 layer = 0;
+    QString path, name, a, b;
+    bool differs = false;
+};
+std::vector<ContentRow> contentRows(Engine *engine, const Engine::Preset &a, const Engine::Preset &b);
 QTableWidget *contentDifferenceTable(Engine *engine, const Engine::Preset &first, const Engine::Preset &second,
                                      const QString &nameFirst, const QString &nameSecond, int *count = nullptr);
 
@@ -61,12 +73,14 @@ public:
     SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent = nullptr);
     QWidget *listPanel() const; // shared library column; inspection stays in this panel
     QWidget *valuesPanel() const; // what the selected snapshot or preset holds, and its status: the window may take it too
-    QWidget *detailPanel() const { return m_detail; } // the value chosen, on the right: the window may take it into its inspector
     void refresh(); // snapshots changed (project opened…)
     void setMode(int mode); // 0 Snapshots, 1 Presets; the main bottom tab controls which list/inspector is shown
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
     void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
+    QWidget *detailPanel() const { return m_detail; } // the editor of the value chosen, opened under its row in the sheet (null when none)
+    void refreshDiffs(); // each row's distance from the show (read twice a second)
+    void playContent(bool preset, quint64 id);   // recalled, out of any sequence
     // The value of a line of its timing (its owner, "layer:12", and an address) chosen in the sheet: opened, selected, in view
     void revealValue(const QString &owner, const QString &path);
     void selectContent(bool preset, quint64 id); // the snapshot or preset chosen in the list (from a step that recalls it)
@@ -81,6 +95,7 @@ signals:
     void modeChanged(int mode); // if selection changes from an inspector/preset editor
     void edited();   // snapshots changed: the project is modified
     void recalled(); // the layers changed
+    void contentActivated(bool preset, quint64 id); // a row of the list double-clicked: a step with it is asked for
 
 private:
     void setupContentEditing();
@@ -137,7 +152,9 @@ private:
     void removePreset(int i);
     void convertToPreset(int snapshotIndex, const std::vector<StoredContent::Selection> &items); // values taken out of a snapshot
     void recallPreset(int i);
-    void clearDetail();                              // the right pane emptied
+    void clearDetail();                              // the editor opened under a value closed
+    void beginDetail();                              // a new editor, to fill m_detailLayout
+    void attachDetail(QTreeWidget *tree, QTreeWidgetItem *it); // and opened under the row `it`
     void showPresetDetail(QTreeWidgetItem *it);      // a preset's value on the right: its value, delay, transition, easing
     void editPresetValue(quint64 layer, const QString &path, const QString &text, const QString &merge,
                          const std::function<void(Engine::PresetValue &)> &fn);
@@ -153,19 +170,21 @@ private:
     QPushButton *m_go, *m_update, *m_delete, *m_store, *m_newGroup;
     QList<QPushButton *> m_snapshotButtons, m_presetButtons; // shown by the kind of the row selected
     void updateButtons();                                    // ... after the selection changed
+    void installRowButtons(); // PLAY and Update, painted in each row of the list
     class QStackedWidget *m_modeListStack = nullptr; // snap/preset lists share the same left slot
     class QStackedWidget *m_middle;                  // the snapshot's contents, or the preset's
     class LibraryList *m_presets;
     QTreeWidget *m_presetValues;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
-    QWidget *m_inspector, *m_detail;
+    QWidget *m_inspector;
+    QPointer<QWidget> m_detail;
     QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
     class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
     QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr, *m_compare = nullptr;
     class QLineEdit *m_valuesFilter = nullptr;
     int m_changedCount = 0;  // the values that are not the show's, as the last look found them
     QString m_driftReason;   // a snapshot that matches in all its values but not in all (a layer more…)
-    QVBoxLayout *m_detailLayout;
+    QVBoxLayout *m_detailLayout = nullptr;
     std::vector<MemField> m_fields;
     QSet<QString> m_expanded; // unfolded nodes (layer id / section), kept across refreshes
     QSet<quint64> m_openedOnce; // the snapshots whose layers were opened for a first look

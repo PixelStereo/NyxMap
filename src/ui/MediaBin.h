@@ -30,6 +30,7 @@ class MediaBin : public QWidget
 public:
     explicit MediaBin(Engine *engine, QWidget *parent = nullptr);
 
+    void setThumbSize(int step); // the size of the pictures in the list: 0 Small, 1 Medium, 2 Large (the context menu's Thumbnails)
     void refresh();          // re-reads usage from the engine (called after every change)
     void importFiles(const QStringList &paths);
     bool reveal(const QString &path); // shows and selects it, its filters put aside if they hide it; false: not in the bin
@@ -52,10 +53,11 @@ private:
     void refreshInputs(); // Video > Inputs: the live sources there now, and those the layers use
     void refreshAudioInputs(bool force = false); // Audio > Inputs: the sound card inputs, and those the layers use
     void refreshAudioGenerators(); // Audio > Generators: the built-in instruments, the .dsp programs of the project, their users
-    void updateButtons();
     void importDialog();
     void importSequenceDialog(); // a folder of numbered pictures
     void addStreamDialog();      // a network stream's URL
+    static QString revealLabel();
+    int m_thumbStep = 1; // the size of the pictures in the list (Small, Medium, Large)
     void relinkSelected();
     void removeSelected();
     void revealSelected();
@@ -70,15 +72,9 @@ private:
     QTreeWidgetItem *m_audioGenerators, *m_audioInputs;
     QTreeWidgetItem *m_cursive = nullptr;
     QTreeWidgetItem *m_clocks[3] = {}; // Countdown, Stopwatch, Clock (ClockKind)
-    QPushButton *m_load = nullptr, *m_newLayer = nullptr; // the selected file: into the selected layer, or a new one
-    QPushButton *m_relink, *m_remove, *m_reveal, *m_previewButton = nullptr;
-    QLabel *m_preview = nullptr;       // the selected media, larger, in the card under the list (the Preview button)
-    QLabel *m_cardName = nullptr;      // the card: the selected media's name, beside Load and New Layer
-    QLabel *m_thumbLabel = nullptr;    // the card: the size of the pictures (Small, Medium, Large)
     void showPreview(const QPixmap &picture, const QString &path); // drawn in the card, its size and duration over it
     QHash<QString, QPixmap> m_previews; // path -> its picture at preview size
     QString m_previewPath;             // what the preview was last asked for
-    void refreshPreview();             // the preview follows the selection
     QLabel *m_summary;
     QLineEdit *m_search = nullptr;
     // The media, as coloured buttons at the top (one at a time): All, Video, Audio, 3D
@@ -90,8 +86,6 @@ private:
     QComboBox *m_kind = nullptr;  // What of it: All, Files, Generators, Inputs, ISF
     QComboBox *m_usage = nullptr; // All, Used (by a layer), Unused
     QToolButton *m_rebuild = nullptr;
-    QSlider *m_thumbSize = nullptr; // the footer: the size of the pictures in the list (three steps, kept)
-    void setThumbSize(int step);
     bool m_isfOpened = false; // ISF > Generators expanded once filled
     QHash<QString, QString> m_info;  // path -> description (resolution, duration…)
     QHash<QString, QIcon> m_thumbs;  // path -> its picture, read off the UI thread

@@ -66,11 +66,9 @@ int main(int argc, char **argv)
         bin.show();
         bin.refresh();
         auto *tree = bin.findChild<QTreeWidget *>("mediaBinTree");
-        auto *slider = bin.findChild<QSlider *>("mediaBinThumbSize");
-        auto *name = bin.findChild<QLabel *>("mediaBinCardName");
-        auto *load = bin.findChild<QPushButton *>("mediaLoadButton");
-        check(tree && slider && name && load, "the bin has its list, its card's name, its Load button and its picture size");
-        if (!tree || !slider || !name || !load) return 1;
+        check(tree, "the bin has its list");
+        if (!tree) return 1;
+        check(!bin.findChild<QPushButton *>("mediaLoadButton") && !bin.findChild<QPushButton *>("mediaPreviewButton"), "no card under the list");
         auto itemOf = [tree](const QString &path) -> QTreeWidgetItem * {
             for (QTreeWidgetItemIterator it(tree); *it; ++it)
                 if ((*it)->data(0, Qt::UserRole + 1).toString() == path) return *it;
@@ -91,23 +89,18 @@ int main(int argc, char **argv)
               "a file is a card the width of the list");
         check(logo->data(0, Qt::UserRole + 2).toBool(), "a file removed from the disk is missing");
 
-        slider->setValue(0);
+        bin.setThumbSize(0);
         app.processEvents();
         const int small = tree->visualItemRect(beach).height();
-        slider->setValue(2);
+        bin.setThumbSize(2);
         app.processEvents();
         const int large = tree->visualItemRect(beach).height();
         check(small > 0 && large >= small + 20, "the picture size makes the cards taller");
         const int header = tree->visualItemRect(beach->parent()).height();
         check(header > 0 && header < large, "a group is a header, lower than a card");
 
-        slider->setValue(1);
-        tree->setCurrentItem(smoke);
-        app.processEvents();
-        check(name->text().contains("boucle_fumee.png") && load->isEnabled(), "the card names the selected file; it can be loaded");
-        tree->setCurrentItem(logo);
-        app.processEvents();
-        check(name->text().contains("logo_client_v3.png") && !load->isEnabled(), "a missing file is not loaded (it is relinked)");
+        bin.setThumbSize(1);
+
 
         // The ISF generator's picture: drawn on a thread of its own (where there is a GPU), else its initial
         if (const auto gpu = rhidevice::create()) {

@@ -127,27 +127,6 @@ static void mediaBinColumnTests(Engine &engine, const std::function<void(bool, c
                       "asynchronous media-bin color metadata arrives");
                 check(tree->sortColumn() == 3 && group->child(0) == a && bin.selectedPath() == alpha,
                       "metadata updates preserve color sorting and selection");
-                // Preview: the button shows the selected media larger, under the list
-                auto *previewButton = bin.findChild<QPushButton *>("mediaPreviewButton");
-                auto *preview = bin.findChild<QLabel *>("mediaPreview");
-                check(previewButton && preview && !preview->isVisibleTo(&bin) , "the media bin has a Preview button, off at first");
-                if (previewButton && preview) {
-                    previewButton->setChecked(true);
-                    QElapsedTimer waitPreview; waitPreview.start();
-                    while (waitPreview.elapsed() < 5000 && preview->pixmap().isNull()) {
-                        // the metadata arriving rebuilds the list: the item is picked again from its path each time
-                        if (auto *now = itemOf(bravo); now && (tree->currentItem() != now || tree->selectedItems().size() != 1)) {
-                            tree->clearSelection();
-                            tree->setCurrentItem(now);
-                            now->setSelected(true);
-                        }
-                        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-                        QThread::msleep(2);
-                    }
-                    check(preview->isVisibleTo(&bin) && !preview->pixmap().isNull(), "the preview shows the selected picture");
-                    previewButton->setChecked(false);
-                    check(!preview->isVisibleTo(&bin), "the button hides the preview again");
-                }
                 tree->sortItems(0, Qt::AscendingOrder);
                 check(orderIs(a, b, c), "File sorts media by name");
                 auto clickHeader = [tree](int column) {
@@ -626,12 +605,11 @@ int main(int argc, char **argv)
             defaultColorView->setCurrentIndex(defaultColorView->findData(int(ColorPicker::HSL)));
         }
         auto *tabs = window.findChild<QTabBar *>("showWorkspaceTabs");
-        auto *pages = window.findChild<QStackedWidget *>("showWorkspacePages");
         auto *lists = window.findChild<QStackedWidget *>("snapshotPresetLists");
         auto *inspector = window.findChild<QStackedWidget *>("snapshotPresetInspector");
         auto *sequences = window.findChild<SequenceWindow *>();
         auto *timelines = window.findChild<TimelineWindow *>();
-        check(tabs && pages && lists && inspector && sequences && timelines, "all docked workspace controls present");
+        check(tabs && lists && inspector && sequences && timelines, "all docked workspace controls present");
         // Regressions: pane minima and long status strings used to force the
         // native window wider than a screen, preventing macOS half-screen tiling.
         {
@@ -675,7 +653,7 @@ int main(int argc, char **argv)
                       !sequencePane->horizontalScrollBar()->isVisible(),
                   "show and sequence panes do not expose horizontal scrollbars");
             if (editor && tabs) {
-                for (int mode : {1, 2}) {
+                for (int mode : {1}) {
                     tabs->setCurrentIndex(mode);
                     app.processEvents();
                     check(editor->widget()->width() <= editor->viewport()->width(),
@@ -708,23 +686,19 @@ int main(int argc, char **argv)
             if (libraryTabs) libraryTabs->setCurrentIndex(1);
             app.processEvents();
         }
-        if (tabs && pages && lists && inspector && sequences && timelines) {
+        if (tabs && lists && inspector && sequences && timelines) {
             check(!sequences->isWindow() && !timelines->isWindow(), "editors embedded rather than floating");
-            check(tabs->count() == 3 && tabs->tabText(0) == "Sequences" && tabs->tabText(1) == "Library" && tabs->tabText(2) == "Timelines", "four named workspace tabs");
+            check(tabs->count() == 2 && tabs->tabText(0) == "Sequences" && tabs->tabText(1) == "Timelines", "two named workspace tabs (the library is the rail of the sequences)");
             auto *workspace = window.findChild<QWidget *>("showWorkspace");
             check(workspace && tabs->parentWidget() == workspace, "the tabs span the bottom workspace, above its pages");
             auto *sequencePage = window.findChild<QScrollArea *>("sequenceEditorScroll");
             auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
             check(sequencePage && bottomPages && bottomPages->indexOf(sequencePage) == 0, "the sequence editor lives in the bottom workspace");
-            // The library's content is edited in the inspector: its tab has no editor area, the list has the room; the timelines have theirs
-            tabs->setCurrentIndex(1);
-            app.processEvents();
-            if (auto *editorArea = window.findChild<QScrollArea *>("showEditorScroll"))
-                check(editorArea->isHidden(), "the library tab gives the whole room to its list");
-            tabs->setCurrentIndex(2);
-            app.processEvents();
-            const QPoint inspectorOrigin = pages->mapTo(&window, QPoint());
-            for (int tab : {1, 2, 1, 2, 0}) {
+            // The library is the rail of the sequences, its content is edited in the inspector; the timelines have their own editor
+            check(lists->parentWidget() && lists->isAncestorOf(window.findChild<QWidget *>("snapshotFilter")) &&
+                      window.findChild<QWidget *>("libraryRail") && window.findChild<QWidget *>("libraryRail")->isAncestorOf(lists),
+                  "the library's list is in the sequences' rail");
+            for (int tab : {1, 0, 1, 0}) {
                 tabs->setCurrentIndex(tab); app.processEvents();
                 if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) // each tab, for a look
                     window.grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/tab%1.png").arg(tab));
@@ -732,11 +706,8 @@ int main(int argc, char **argv)
                     check(bottomPages->currentIndex() == 0 && sequences->isVisible(), "the sequence editor fills the workspace");
                     continue;
                 }
-                check(bottomPages->currentIndex() == 1, "the library and editor follow the tabs");
-                if (tab == 2) check(pages->mapTo(&window, QPoint()) == inspectorOrigin, "the timelines' editor stays in the same position");
-                check(pages->currentIndex() == (tab == 2 ? 1 : 0), "workspace page follows tab");
-                if (tab == 1) check(lists->currentIndex() == 0, "the library tab shows the one list of snapshots and presets");
-                else check(timelines->editor()->isVisible(), "timeline editor replaces inspector in timeline tab");
+                check(bottomPages->currentIndex() == 1, "the timelines and their editor follow the tab");
+                check(timelines->editor()->isVisible(), "timeline editor replaces inspector in timeline tab");
             }
             tabs->setCurrentIndex(0);
             app.processEvents();

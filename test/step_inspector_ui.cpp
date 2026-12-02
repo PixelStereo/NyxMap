@@ -286,46 +286,73 @@ int main(int argc, char **argv)
             askedPreset = preset;
             askedId = id;
         });
-        auto *edit = button("stepEditContent");
-        check(edit && edit->isVisibleTo(&inspector), "a step offers to edit its content");
+        auto *edit = button("stepUsedIn");
+        check(edit && edit->isVisibleTo(&inspector), "a step says what it recalls, one click from it");
         if (edit) edit->click();
         check(asked && !askedPreset && askedId == current(0).snapshot, "and names the snapshot it recalls");
+        auto *band = inspector.findChild<QLabel *>("stepBandKind");
+        check(band && band->text().startsWith("SNAPSHOT"), "chosen, the library's snapshot has its own band");
+        inspector.showStep();
         QObject::disconnect(link);
     }
 
-    // A step's content: inspect it, edit it, or see what it changes from the step before
+    // A step's content: what it differs by from the show, from the step before, or from another; and its edition
     {
         inspector.showStep();
         steps->setCurrentCell(1, 1);
         QCoreApplication::processEvents();
+        auto *band = inspector.findChild<QLabel *>("stepBandKind");
+        check(band && band->text().startsWith("STEP "), "a step has the band of a step");
         auto *tabBar = inspector.findChild<QTabBar *>("stepInspectorTabs");
         check(tabBar && tabBar->isTabVisible(1) && tabBar->tabText(1) == "Content", "a step has a Content tab");
         check(list.currentStep().prevSnapshot == current(0).snapshot && list.currentStep().prevSnapshot != 0, "a step knows the one before it");
+        auto *vsText = inspector.findChild<QLabel *>("stepVsText");
+        check(vsText && vsText->isVisibleTo(&inspector) && vsText->text().contains("Identical"), "the bar says the step is the show's, whatever the tab");
+        // The show moves: the bar counts what differs
+        engine.setParameter(layer, QStringLiteral("opacity"), 0.3);
+        inspector.refresh();
+        check(vsText && vsText->text().contains("differ"), "a value of the show moved: the bar counts it");
+        engine.setParameter(layer, QStringLiteral("opacity"), 0.8);
+        inspector.refresh();
         if (tabBar) tabBar->setCurrentIndex(1);
         QCoreApplication::processEvents();
         auto *pages = inspector.findChild<QStackedWidget *>("stepContentPages");
-        auto *modes = inspector.findChild<SegmentedControl *>("stepContentModes");
-        check(pages && modes && modes->isVisibleTo(&inspector), "the Content tab offers Inspect, Edit and Diff");
-        if (pages && modes) {
-            check(pages->currentIndex() == 0, "it opens on Inspect");
-            auto *tree = inspector.findChild<QTreeWidget *>("stepContentInspect");
-            check(tree && tree->topLevelItemCount() >= 1, "Inspect lists what the content holds");
-            modes->setCurrentIndex(2);
-            emit modes->activated(2);
+        auto *compare = inspector.findChild<SegmentedControl *>("stepCompare");
+        auto *tree = inspector.findChild<QTreeWidget *>("stepContentCompare");
+        check(pages && compare && compare->isVisibleTo(&inspector) && tree, "the Content tab compares with the show, the step before or another");
+        if (pages && compare && tree) {
+            check(pages->currentIndex() == 0 && compare->currentIndex() == 0, "it opens on the comparison with the live show");
+            auto *only = inspector.findChild<QPushButton *>("stepDiffOnly");
+            check(only && only->isChecked(), "only the differences are listed");
+            if (only) only->click();
             QCoreApplication::processEvents();
-            check(pages->currentIndex() == 2 && inspector.findChild<QTableWidget *>("stepContentDiffTable"), "Diff compares with the step before");
+            check(tree->topLevelItemCount() >= 1, "all the values listed when asked");
+            if (only) only->click();
+            compare->setCurrentIndex(1);
+            emit compare->activated(1);
+            QCoreApplication::processEvents();
+            check(vsText && !vsText->text().isEmpty(), "compared with the step before");
             steps->setCurrentCell(0, 1);
             QCoreApplication::processEvents();
-            check(!inspector.findChild<QTableWidget *>("stepContentDiffTable"), "the first step has nothing before it");
+            check(vsText && vsText->text().contains("Nothing before"), "the first step has nothing before it");
+            compare->setCurrentIndex(0);
+            emit compare->activated(0);
+            QCoreApplication::processEvents();
             bool asked = false;
             auto link = QObject::connect(&inspector, &StepInspector::contentEditRequested, &inspector, [&](bool, quint64 id) { asked = id == current(0).snapshot; });
-            modes->setCurrentIndex(1);
-            emit modes->activated(1);
+            auto *toggle = inspector.findChild<QPushButton *>("stepEditToggle");
+            check(toggle != nullptr, "an Edit button");
+            if (toggle) toggle->click();
             QCoreApplication::processEvents();
+            auto *banner = inspector.findChild<QFrame *>("stepEditBanner");
             check(pages->currentIndex() == 1 && asked, "Edit shows the sheet of the step's content, the inspector staying on the step");
+            check(banner && banner->isVisibleTo(&inspector), "and says that the snapshot itself is being edited");
+            auto *note = inspector.findChild<QLabel *>("stepEditNote");
+            check(note && note->text().contains("Shared"), "shared with another step: it says so");
             QObject::disconnect(link);
-            modes->setCurrentIndex(0);
-            emit modes->activated(0);
+            if (auto *done = inspector.findChild<QPushButton *>("stepEditDone")) done->click();
+            QCoreApplication::processEvents();
+            check(pages->currentIndex() == 0, "Done is back to the comparison");
         }
         if (tabBar) tabBar->setCurrentIndex(0);
         QCoreApplication::processEvents();

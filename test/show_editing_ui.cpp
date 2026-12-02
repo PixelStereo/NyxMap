@@ -182,20 +182,9 @@ int main(int argc, char **argv)
             }
         }
         app.processEvents();
-        const auto barOf = [&](std::initializer_list<const char *> names) {
-            int last = -1;
-            bool ordered = true;
-            for (const char *name : names) {
-                auto *button = panel.findChild<QPushButton *>(name);
-                const int at = button ? button->x() : -1;
-                ordered = ordered && at > last;
-                last = at;
-            }
-            return ordered;
-        };
-        presets->setCurrentItem(presetRow(0)); // the bar shows the buttons of a preset when one is selected
+        presets->setCurrentItem(presetRow(0));
         app.processEvents();
-        check(barOf({"libraryGroup", "presetDelete", "presetUpdate", "presetDuplicate"}), "preset bar in the snapshots' order");
+        check(!panel.findChild<QPushButton *>("libraryPlay") && !panel.findChild<QPushButton *>("libraryUpdate"), "PLAY and Update are in the rows, not in a card");
         const size_t libraryBefore = engine.libraryTree().size();
         const quint64 grouped = engine.preset(1).id;
         panel.findChild<QPushButton *>("libraryGroup")->click();
@@ -287,7 +276,13 @@ int main(int argc, char **argv)
         auto *steps = window.findChild<QTableWidget *>("sequenceSteps");
         check(steps, "sequence table");
         steps->setCurrentCell(0, 1);
-        window.findChild<QPushButton *>("sequenceDuplicateSteps")->click();
+        auto key = [&](int k, Qt::KeyboardModifiers m) {
+            QKeyEvent press(QEvent::KeyPress, k, m);
+            QApplication::sendEvent(steps, &press);
+        };
+        check(!window.findChild<QPushButton *>("sequenceDuplicateSteps") && !window.findChild<QPushButton *>("sequenceGroupSteps"),
+              "no buttons under the steps' table");
+        key(Qt::Key_D, Qt::ControlModifier); // ⌘D duplicates
         auto edited = engine.sequencer().sequence(qi);
         check(edited.steps.size() == 4 && edited.steps[0].runtimeId != edited.steps[1].runtimeId &&
                   edited.steps[1].at < 0,
@@ -426,9 +421,9 @@ int main(int argc, char **argv)
         // The Group button: without a selection, a new group with a first step
         steps->clearSelection();
         steps->setCurrentItem(nullptr);
-        window.findChild<QPushButton *>("sequenceGroupSteps")->click();
+        key(Qt::Key_G, Qt::ControlModifier); // ⌘G groups
         edited = engine.sequencer().sequence(qi);
-        check(edited.steps.size() == 3 && edited.steps[2].actions.size() == 1, "the Group button with nothing selected");
+        check(edited.steps.size() == 3 && edited.steps[2].actions.size() == 1, "⌘G with nothing selected");
         undo.undo();
         steps->setCurrentCell(2, 1);
         pressKey(steps, Qt::Key_Delete);

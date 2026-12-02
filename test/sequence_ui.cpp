@@ -118,13 +118,9 @@ int main(int argc, char **argv)
         comparison.steps[1].preset = preset;
         comparison.steps[2].preset = preset;
         engine.sequencer().setCurrent(engine.sequencer().add(comparison));
-        auto *changes = editor.findChild<QPlainTextEdit *>("sequenceStepChanges");
+        check(!editor.findChild<QPlainTextEdit *>("sequenceStepChanges"), "no changes box under the table");
         steps->setCurrentCell(1, 1);
-        const QString diff = changes ? changes->toPlainText() : QString();
-        check(diff.contains("opacity") && diff.contains("0.25 → 0.5") && !diff.contains("volume"),
-              "selected preset lists only changes from the preceding snapshot");
         steps->setCurrentCell(2, 1);
-        check(changes && changes->toPlainText().contains("No stored changes."), "a repeated preset has no differences");
         check(engine.sequencer().position() == -1, "inspecting differences never triggers GO");
         auto simplify = [&](int row) {
             QMenu menu;

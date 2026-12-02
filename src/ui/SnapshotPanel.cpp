@@ -18,6 +18,7 @@
 #include <QDoubleSpinBox>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QDialog>
 #include <QHeaderView>
@@ -40,6 +41,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QMouseEvent>
 #include <QTreeWidgetItemIterator>
 #include <QUndoStack>
 #include <QVBoxLayout>
@@ -61,7 +63,9 @@ enum {
     ActiveRole = Qt::UserRole + 11,
     MetaRole = Qt::UserRole + 12, // the second line of a row: its fade and how many values
     UsesRole = Qt::UserRole + 13, // the steps that use it
-    ChangedRole = Qt::UserRole + 14 // a value row whose stored value is not the show's
+    ChangedRole = Qt::UserRole + 14, // a value row whose stored value is not the show's
+    DetailRowRole = Qt::UserRole + 16, // the row of the value chosen, opened under it: its editor, in the table itself
+    DiffRole = Qt::UserRole + 15 // a row of the library: how many of its values differ from the show (-1: not known yet)
 };
 // Columns of the tree of what a snapshot holds
 enum Column { ColName, ColValue, ColTime, ColDelay };
@@ -222,22 +226,6 @@ void fitText(QPushButton *button, int padding = 18)
 // and ▶ before its number — and its fade fills the row's bottom while it runs.
 namespace {
 const QColor kLiveSnapshot(76, 217, 100);
-constexpr int kPlayZone = 20; // px at the left of the number: the small play
-
-// The small ▶ at the left of a row of a list (a snapshot, a preset): clicking it plays the row, as in the steps of a sequence
-void paintPlay(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index, int role, bool live)
-{
-    if (index.column() != 0 || !index.siblingAtColumn(0).data(role).toULongLong()) return;
-    p->save();
-    p->setRenderHint(QPainter::Antialiasing);
-    const QRectF r(opt.rect.left() + 6, opt.rect.center().y() - 5, 9, 10);
-    QPolygonF tri;
-    tri << r.topLeft() << r.bottomLeft() << QPointF(r.right(), r.center().y());
-    p->setPen(Qt::NoPen);
-    p->setBrush(live ? kLiveSnapshot : QColor(150, 150, 158));
-    p->drawPolygon(tri);
-    p->restore();
-}
 
 // The default time of a row (its fade), edited in its cell: a number box over the cell, taken when it is left or Return
 void editFadeCell(QTreeWidget *table, QTreeWidgetItem *row, double fade, const std::function<void(double)> &apply)
@@ -260,6 +248,26 @@ void editFadeCell(QTreeWidget *table, QTreeWidgetItem *row, double fade, const s
         if (box->value() != fade) apply(box->value());
         box->deleteLater();
     });
+}
+
+// The two buttons of a library row, at its right: PLAY (always) and Update (only when the row differs from the show), as
+// rectangles of the row's second column. The delegate paints them and the list's viewport hears them: one place for both.
+struct RowButtons { QRectF play, update, uses; };
+static RowButtons libraryRowButtons(const QRect &row, int diff)
+{
+    RowButtons b;
+    const qreal top = row.top() + (row.height() - 24) / 2.0;
+    b.play = QRectF(row.right() - 64, top, 58, 24);
+    qreal left = b.play.left() - 6;
+    if (diff > 0) {
+        b.update = QRectF(left - 82, top, 82, 24);
+        left = b.update.left() - 6;
+    } else if (diff == 0) {
+        b.update = QRectF(left - 52, top, 52, 24); // the green "= live": no button
+        left = b.update.left() - 6;
+    }
+    b.uses = QRectF(left - 34, top, 34, 24);
+    return b;
 }
 
 // A row of the library's lists, on two lines: the name, and under it its time and how many values; at the right, where it is used
@@ -325,17 +333,44 @@ protected:
         const QString badge = QStringLiteral("×%1").arg(uses);
         QFont small = opt.font;
         small.setPixelSize(10);
-        const int bw = QFontMetrics(small).horizontalAdvance(badge) + 14;
-        const QRectF br(opt.rect.right() - bw - 6, opt.rect.top() + 6, bw, 18);
+        const QVariant known = first.data(DiffRole);
+        const int diff = known.isValid() ? known.toInt() : -1;
+        const RowButtons rb = libraryRowButtons(opt.rect, diff);
         const bool multi = uses > 1;
+        const QRectF br = rb.uses.adjusted(4, 3, 0, -3);
         p->setFont(small);
-        p->setPen(QPen(multi ? QColor(44, 88, 96) : QColor(80, 80, 88), 1));
+        p->setPen(QPen(multi ? QColor(44, 88, 96) : QColor(80, 80, 80), 1));
         p->setBrush(Qt::NoBrush);
         p->drawRoundedRect(br.adjusted(.5, .5, -.5, -.5), 9, 9);
-        p->setPen(multi ? QColor(159, 214, 222) : (uses ? QColor(164, 164, 174) : QColor(120, 120, 128)));
+        p->setPen(multi ? QColor(159, 214, 222) : (uses ? QColor(164, 164, 164) : QColor(120, 120, 120)));
         p->drawText(br, Qt::AlignCenter, badge);
+        qreal chipsLeft = rb.uses.left();
+        QFont chipFont = small;
+        chipFont.setBold(true);
+        chipFont.setPixelSize(11);
+        if (diff > 0) { // the distance from the show, and the button that takes the show as it is now
+            p->setPen(QPen(QColor(107, 74, 31), 1));
+            p->setBrush(QColor(42, 31, 18));
+            p->drawRoundedRect(rb.update.adjusted(.5, .5, -.5, -.5), 6, 6);
+            p->setFont(chipFont);
+            p->setPen(QColor(255, 197, 138));
+            p->drawText(rb.update, Qt::AlignCenter, QStringLiteral("Update · %1").arg(diff));
+        } else if (diff == 0) {
+            p->setFont(chipFont);
+            p->setPen(QColor(143, 214, 164));
+            p->drawText(rb.update, Qt::AlignCenter, QStringLiteral("● = live"));
+        }
+        // PLAY: the only green of the row, full on the selected one
+        p->setPen(QPen(QColor(98, 173, 128), 1));
+        p->setBrush(selected ? QColor(47, 107, 58) : QColor(26, 40, 29));
+        p->drawRoundedRect(rb.play.adjusted(.5, .5, -.5, -.5), 6, 6);
+        chipFont.setPixelSize(10);
+        chipFont.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+        p->setFont(chipFont);
+        p->setPen(selected ? QColor(234, 251, 234) : QColor(143, 214, 164));
+        p->drawText(rb.play, Qt::AlignCenter, QStringLiteral("PLAY ▶"));
         const int left = opt.rect.left() + (index.data(Qt::DecorationRole).isValid() ? opt.decorationSize.width() + 14 : 8);
-        const int width = int(br.left()) - left - 6;
+        const int width = int(chipsLeft) - left - 6;
         QFont title = opt.font;
         title.setPixelSize(13);
         title.setBold(index.data(Qt::FontRole).isValid() && index.data(Qt::FontRole).value<QFont>().bold());
@@ -348,8 +383,8 @@ protected:
         meta.setPixelSize(10);
         p->setFont(meta);
         p->setPen(selected ? opt.palette.color(QPalette::HighlightedText).darker(115) : QColor(138, 138, 144));
-        p->drawText(QRect(left, opt.rect.top() + 23, width + 40, 14), Qt::AlignLeft | Qt::AlignVCenter,
-                    QFontMetrics(meta).elidedText(index.data(MetaRole).toString(), Qt::ElideRight, width + 40));
+        p->drawText(QRect(left, opt.rect.top() + 23, width, 14), Qt::AlignLeft | Qt::AlignVCenter,
+                    QFontMetrics(meta).elidedText(index.data(MetaRole).toString(), Qt::ElideRight, width));
         p->restore();
     }
 };
@@ -361,7 +396,6 @@ public:
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
     {
         paintRow(p, opt, index);
-        paintPlay(p, opt, index, SnapshotRole, index.siblingAtColumn(0).data(ActiveRole).toBool());
         const Engine::RecallProgress r = m_engine->recallProgress();
         if (!r.snapshot || index.siblingAtColumn(0).data(SnapshotRole).toULongLong() != r.snapshot) return;
         p->save();
@@ -392,7 +426,6 @@ public:
         const Engine::RecallProgress r = m_engine->recallProgress();
         const quint64 id = index.siblingAtColumn(0).data(PresetRole).toULongLong();
         const bool mine = id && r.preset == id;
-        paintPlay(p, opt, index, PresetRole, mine && r.running());
         if (!mine || !r.running()) return;
         // The whole row's width is the preset's time: the green line runs under it
         const QAbstractItemView *view = qobject_cast<const QAbstractItemView *>(opt.widget);
@@ -457,11 +490,12 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     lv->setContentsMargins(0, 0, 0, 0);
     auto *bar = new QHBoxLayout;
     bar->setSpacing(4);
-    bar->addStretch();
-    m_store = new QPushButton(QStringLiteral("+"));
+    m_store = new QPushButton(QStringLiteral("＋ New"));
     m_store->setObjectName(QStringLiteral("libraryAdd"));
     m_store->setToolTip(QStringLiteral("A new snapshot (the current state of the layers) or a new preset (empty)"));
-    symbolButton(m_store);
+    m_store->setObjectName(QStringLiteral("libraryAdd"));
+    m_store->setStyleSheet(QStringLiteral("QPushButton { color:#9fd6de; background:#183437; border:1px solid #2c5860; border-radius:6px; padding:4px 10px; }"
+                                          "QPushButton:hover { background:#1d4044; } QPushButton::menu-indicator { subcontrol-position: right center; right: 4px; }"));
     m_go = new QPushButton(QStringLiteral("PLAY ▶"));
     m_go->setStyleSheet("QPushButton { font-weight:bold; background:#2f6b3a; color:white; padding:3px 8px; }");
     m_go->setToolTip(QStringLiteral("Recall the selected snapshot (⌘Return in the list)"));
@@ -513,22 +547,13 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_list->header()->setStretchLastSection(false);
     m_list->setColumnWidth(0, 54); // room for the groups' indentation
     m_list->setColumnWidth(2, 58);
+    m_list->setColumnHidden(2, true); // its time is on the row's second line: the room goes to the name and the two buttons
     new FittedTableHeader(m_list, m_list->header(), 1);
     m_list->setToolTip(QStringLiteral("⌘Return: recall · Double-click or Return: rename · Delete: delete · ⌘D: duplicate · ⌘G: new group\n"
                                       "Drag to reorder, into a group, or onto a step of a sequence\n"
-                                      "The small ▶ at the left of a row plays it · green: the snapshot recalled last, and the line under it: its fade\n"
+                                      "Only the green PLAY ▶ of a row plays · green: the snapshot recalled last, and the line under it: its fade\n"
                                       "A snapshot is the whole scene (what it does not hold is switched off); a preset holds only the values put in it (P1, P2…)"));
     m_list->setItemDelegate(new MixedRowDelegate(m_engine, m_list));
-    connect(m_list, &QTreeWidget::itemPressed, this, [this](QTreeWidgetItem *it, int column) {
-        const quint64 snapshot = it->data(0, SnapshotRole).toULongLong(), preset = it->data(0, PresetRole).toULongLong();
-        if (column != 0 || !(snapshot || preset)) return;
-        const QRect r = m_list->visualItemRect(it);
-        const int x = m_list->viewport()->mapFromGlobal(QCursor::pos()).x();
-        if (x >= r.left() && x < r.left() + kPlayZone) { // the small play
-            if (preset) recallPreset(m_engine->indexOfPreset(preset));
-            else recall(indexOf(it));
-        }
-    });
     { // the fade running moves the line under its snapshot or its preset
         auto *t = new QTimer(this);
         t->setInterval(33);
@@ -540,7 +565,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         t->start();
     }
     m_list->setObjectName(QStringLiteral("snapshotList"));
-    lv->addWidget(new LibraryFilter(m_list, QStringLiteral("snapshotFilter"), [this] { refresh(); }));
+    bar->insertWidget(0, new LibraryFilter(m_list, QStringLiteral("snapshotFilter"), [this] { refresh(); }), 1);
     lv->addWidget(m_list, 1);
     left->setMinimumWidth(220);
     m_modeListStack = new QStackedWidget;
@@ -594,6 +619,12 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         }
     });
     concordance->start();
+    {
+        auto *diffs = new QTimer(this);
+        diffs->setInterval(600);
+        connect(diffs, &QTimer::timeout, this, [this] { if (m_list->isVisible()) refreshDiffs(); });
+        diffs->start();
+    }
     m_update = new QPushButton(QStringLiteral("Update"));
     m_update->setToolTip(QStringLiteral("Store the current state of the layers into this snapshot"));
     m_delete = new QPushButton(QStringLiteral("Delete"));
@@ -650,11 +681,16 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         auto *add = new QMenu(m_store);
         add->addAction(QStringLiteral("New Snapshot (current state of the layers)"), this, &SnapshotPanel::store);
         add->addAction(QStringLiteral("New Preset (empty: fill it in Edit mode, or right-click a value › Add to Preset)"), m_presetNew, &QPushButton::click);
+        add->addAction(QStringLiteral("New Group"), m_newGroup, &QPushButton::click);
         m_store->setMenu(add);
     }
-    for (QPushButton *b : {m_newGroup, m_store}) bar->addWidget(b);
-    for (QPushButton *b : m_presetButtons) bar->addWidget(b);
-    for (QPushButton *b : m_snapshotButtons) bar->addWidget(b);
+    bar->addWidget(m_store);
+    // The buttons that have a menu entry or a key stay alive, out of sight: what is shown of the selection is its card
+    for (QPushButton *b : m_snapshotButtons + m_presetButtons + QList<QPushButton *>{m_newGroup}) {
+        b->setParent(left);
+        b->hide();
+    }
+    installRowButtons();
     fitText(m_presetEdit);
     fitText(m_presetUpdate);
     fitText(m_presetGo, 22);
@@ -759,17 +795,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     for (QTreeWidget *sheet : {m_layers, m_presetValues}) new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
 
 
-    // --- The selected value
-    m_detail = new QWidget;
-    {   // Esc in the editor of a value: back to the sheet (the keys of the sheet that lead here are above)
-        auto *back = new QShortcut(QKeySequence(Qt::Key_Escape), m_detail);
-        back->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(back, &QShortcut::activated, this, [this] { (m_middle->currentIndex() == 1 ? m_presetValues : m_layers)->setFocus(Qt::TabFocusReason); });
-    }
-    m_detailLayout = new QVBoxLayout(m_detail);
-    m_detailLayout->setContentsMargins(8, 0, 0, 0);
-
-    split->addWidget(m_detail);
+    // --- The selected value: its editor opens under its row, in the sheet itself (see beginDetail / attachDetail)
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 2);
     split->setStretchFactor(2, 1);
@@ -795,7 +821,11 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     });
     connect(m_list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it, int column) {
         if (it->data(0, GroupRole).toULongLong()) return m_list->editItem(it, 0);
-        if (column != 2) return m_list->editItem(it, 1);
+        if (column != 2) { // a step with it (renaming: Return, or the menu)
+            const quint64 presetId = it->data(0, PresetRole).toULongLong();
+            emit contentActivated(presetId != 0, presetId ? presetId : it->data(0, SnapshotRole).toULongLong());
+            return;
+        }
         if (const quint64 presetId = it->data(0, PresetRole).toULongLong()) {
             const int i = m_engine->indexOfPreset(presetId);
             if (i < 0) return;
@@ -1074,6 +1104,7 @@ void SnapshotPanel::refresh()
     // Only the inspector shown: the two share the pane on the right, and one emptying it must not take the other's
     if (m_middle->currentIndex() == 1) showPreset();
     else showInspector(selected());
+    refreshDiffs();
     updateButtons();
     refreshStatus();
     applyChangedOnly(); // the filter still holds over the rows made again
@@ -1081,9 +1112,23 @@ void SnapshotPanel::refresh()
 
 void SnapshotPanel::updateButtons()
 {
-    const bool preset = selectedPreset() >= 0;
-    for (QPushButton *b : m_presetButtons) b->setVisible(preset);
-    for (QPushButton *b : m_snapshotButtons) b->setVisible(!preset);
+}
+
+// How far each row of the library is from the show: the number of its values that differ (read twice a second)
+void SnapshotPanel::refreshDiffs()
+{
+    bool changed = false;
+    for (QTreeWidgetItemIterator x(m_list); *x; ++x) {
+        const quint64 preset = (*x)->data(0, PresetRole).toULongLong(), snapshot = (*x)->data(0, SnapshotRole).toULongLong();
+        if (!(preset || snapshot)) continue;
+        const int n = contentLiveDifferences(m_engine, preset != 0, preset ? preset : snapshot);
+        if (!(*x)->data(0, DiffRole).isValid() || (*x)->data(0, DiffRole).toInt() != n) {
+            (*x)->setData(0, DiffRole, n);
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    m_list->viewport()->update();
 }
 
 void SnapshotPanel::showInspector(int i)
@@ -1263,9 +1308,15 @@ void SnapshotPanel::applyChangedOnly()
     const bool only = m_changedOnly && m_changedOnly->isChecked();
     const QString needle = m_valuesFilter ? m_valuesFilter->text().trimmed().toCaseFolded() : QString();
     QTreeWidget *tree = m_middle->currentIndex() == 1 ? m_presetValues : m_layers;
+    auto realChildren = [](QTreeWidgetItem *item) { // the editor opened under a value is not one of its values
+        int n = 0;
+        for (int k = 0; k < item->childCount(); ++k) n += !item->child(k)->data(0, DetailRowRole).toBool();
+        return n;
+    };
     std::function<bool(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *item) {
         bool any = false;
-        if (item->childCount() == 0) {
+        if (item->data(0, DetailRowRole).toBool()) return true;
+        if (realChildren(item) == 0) {
             const bool changed = !only || item->data(0, ChangedRole).toBool();
             const bool named = needle.isEmpty() || item->text(0).toCaseFolded().contains(needle) || item->toolTip(0).toCaseFolded().contains(needle);
             any = changed && named;
@@ -1308,7 +1359,7 @@ void SnapshotPanel::revealValue(const QString &owner, const QString &path)
         for (int k = 0; k < parent->childCount() && !found; ++k) {
             QTreeWidgetItem *child = parent->child(k);
             const bool match = !path.isEmpty() && (preset ? child->data(0, KeyRole).toString() == path : child->toolTip(0) == path);
-            if (match && child->childCount() == 0) found = child;
+            if (match && (child->childCount() == 0 || (child->childCount() == 1 && child->child(0)->data(0, DetailRowRole).toBool()))) found = child;
             else search(child);
         }
     };
@@ -1345,7 +1396,7 @@ void SnapshotPanel::refreshStatus()
     for (QPushButton *b : {m_updateAll, m_updateSelected, m_changedOnly, m_compare}) b->setEnabled(have);
     if (!have) {
         m_statusLabel->setText(QStringLiteral("Select a snapshot or a preset in the library."));
-        m_statusLabel->setStyleSheet(QStringLiteral("font-size:11px; color:#8a8a90;"));
+        m_statusLabel->setStyleSheet(QStringLiteral("font-size:11px; color:#8f8f8f;"));
         m_usageLabel->hide();
         return;
     }
@@ -1467,22 +1518,57 @@ void SnapshotPanel::refreshRows()
 // The selected value: what the snapshot holds (editable), and how it gets there at the recall
 void SnapshotPanel::clearDetail()
 {
-    while (QLayoutItem *item = m_detailLayout->takeAt(0)) {
-        if (QWidget *w = item->widget()) w->deleteLater();
-        else if (QLayout *l = item->layout()) {
-            while (QLayoutItem *x = l->takeAt(0)) {
-                if (x->widget()) x->widget()->deleteLater();
-                delete x;
-            }
-        }
-        delete item;
+    for (QTreeWidget *tree : {m_layers, m_presetValues}) {
+        QList<QTreeWidgetItem *> rows;
+        for (QTreeWidgetItemIterator x(tree); *x; ++x)
+            if ((*x)->data(0, DetailRowRole).toBool()) rows.push_back(*x);
+        qDeleteAll(rows); // the editor goes with its row
     }
+    m_detail = nullptr;
+    m_detailLayout = nullptr;
+}
+
+// A new editor, not on the sheet yet: its widgets are put in m_detailLayout, then attachDetail opens it under the row
+void SnapshotPanel::beginDetail()
+{
+    clearDetail();
+    m_detail = new QWidget;
+    m_detail->setObjectName(QStringLiteral("valueEditor"));
+    m_detail->setAutoFillBackground(true);
+    // Esc in the editor: back to the sheet
+    auto *back = new QShortcut(QKeySequence(Qt::Key_Escape), m_detail);
+    back->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(back, &QShortcut::activated, this, [this] { (m_middle->currentIndex() == 1 ? m_presetValues : m_layers)->setFocus(Qt::TabFocusReason); });
+    m_detailLayout = new QVBoxLayout(m_detail);
+    m_detailLayout->setContentsMargins(26, 6, 12, 10);
+    m_detailLayout->setSpacing(6);
+}
+
+// The editor opens right under its value, a row of the sheet that spans it and is not selectable
+void SnapshotPanel::attachDetail(QTreeWidget *tree, QTreeWidgetItem *it)
+{
+    if (!m_detail) return;
+    if (!it || m_detailLayout->isEmpty()) {
+        delete m_detail;
+        m_detail = nullptr;
+        m_detailLayout = nullptr;
+        return;
+    }
+    auto *row = new QTreeWidgetItem;
+    row->setData(0, DetailRowRole, true);
+    row->setFlags(Qt::ItemIsEnabled);
+    it->addChild(row);
+    it->setExpanded(true);
+    row->setFirstColumnSpanned(true);
+    const int width = std::max(200, tree->viewport()->width() - 24);
+    row->setSizeHint(0, QSize(width, m_detailLayout->totalHeightForWidth(width)));
+    tree->setItemWidget(row, 0, m_detail);
+    tree->scrollToItem(row);
 }
 
 void SnapshotPanel::showDetail(QTreeWidgetItem *it)
 {
-    clearDetail();
-    m_detail->show();
+    beginDetail();
     auto hint = [this](const QString &t) {
         auto *l = new QLabel(t);
         l->setWordWrap(true);
@@ -1498,10 +1584,10 @@ void SnapshotPanel::showDetail(QTreeWidgetItem *it)
             hint(it->checkState(0) == Qt::Checked
                      ? QStringLiteral("In the snapshot: the recall takes this layer to the values below.")
                      : QStringLiteral("Left out: the recall leaves this layer as it is."));
-        } else { // nothing to show: its room goes to the contents
-            m_detail->hide();
+            attachDetail(m_layers, it);
+        } else { // nothing to show: no row opens
+            attachDetail(m_layers, nullptr);
         }
-        m_detailLayout->addStretch();
         return;
     }
     const MemField f = m_fields[size_t(fi.toInt())];
@@ -1671,7 +1757,7 @@ void SnapshotPanel::showDetail(QTreeWidgetItem *it)
             applyEasingCurve(row0, key, curveCombo->currentData().toString());
         });
     }
-    m_detailLayout->addStretch();
+    attachDetail(m_layers, it);
 }
 
 // Everything the snapshot stores for this layer, as editable rows: what it is (its source, its mesh, its routing), then
@@ -2536,6 +2622,69 @@ Engine::Preset contentAsPreset(Engine *engine, bool preset, quint64 id, QString 
     return StoredContent::toPreset(engine->snapshot(i));
 }
 
+void contentAgainstLive(Engine *engine, const Engine::Preset &content, Engine::Preset *stored, Engine::Preset *live)
+{
+    *stored = content;
+    *live = content;
+    stored->values.clear();
+    live->values.clear();
+    for (const Engine::PresetValue &v : content.values) {
+        if (Engine::isRecallAction(v.path)) continue;
+        const QJsonValue now = engine->presetValue(v.layer, v.path).value;
+        if (now.isUndefined()) continue; // not a value the show has: nothing to compare
+        stored->values.push_back(v);
+        Engine::PresetValue shown = v;
+        shown.value = now;
+        live->values.push_back(shown);
+    }
+}
+
+std::vector<ContentRow> contentRows(Engine *engine, const Engine::Preset &a, const Engine::Preset &b)
+{
+    std::vector<ContentRow> rows;
+    for (const Engine::PresetValue &v : a.values) {
+        if (Engine::isRecallAction(v.path)) continue;
+        ContentRow r;
+        r.layer = v.layer;
+        r.path = v.path;
+        r.name = contentValueName(engine, v.layer, v.path);
+        r.a = presetValueText(v.value);
+        const int k = b.indexOf(v.layer, v.path);
+        if (k >= 0) {
+            r.b = presetValueText(b.values[size_t(k)].value);
+            r.differs = !sameValue(v.value, b.values[size_t(k)].value);
+        } else {
+            r.b = QStringLiteral("—");
+            r.differs = true;
+        }
+        rows.push_back(r);
+    }
+    for (const Engine::PresetValue &w : b.values) {
+        if (Engine::isRecallAction(w.path) || a.indexOf(w.layer, w.path) >= 0) continue;
+        ContentRow r;
+        r.layer = w.layer;
+        r.path = w.path;
+        r.name = contentValueName(engine, w.layer, w.path);
+        r.a = QStringLiteral("—");
+        r.b = presetValueText(w.value);
+        r.differs = true;
+        rows.push_back(r);
+    }
+    return rows;
+}
+
+int contentLiveDifferences(Engine *engine, bool preset, quint64 id)
+{
+    const Engine::Preset content = contentAsPreset(engine, preset, id);
+    if (content.values.empty()) return 0;
+    Engine::Preset stored, live;
+    contentAgainstLive(engine, content, &stored, &live);
+    int count = 0;
+    for (size_t i = 0; i < stored.values.size(); ++i)
+        if (!sameValue(stored.values[i].value, live.values[i].value)) ++count;
+    return count;
+}
+
 QTableWidget *contentDifferenceTable(Engine *engine, const Engine::Preset &first, const Engine::Preset &second,
                                      const QString &nameFirst, const QString &nameSecond, int *count)
 {
@@ -2631,7 +2780,69 @@ void SnapshotPanel::updatePreset(int i)
     emit edited();
 }
 
+// The buttons painted in the rows act on a click of their own: PLAY recalls, Update takes the show as it is now. A click
+// elsewhere in the row only selects; a double-click on a button is not a double-click on the row.
+namespace {
+class RowButtonClicks : public QObject
+{
+public:
+    using Hit = std::function<bool(const QPoint &pos, bool release)>;
+    RowButtonClicks(Hit hit, QObject *parent) : QObject(parent), m_hit(std::move(hit)) {}
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() == QEvent::MouseMove) return false;
+        if (e->type() != QEvent::MouseButtonRelease && e->type() != QEvent::MouseButtonDblClick) return false;
+        auto *m = static_cast<QMouseEvent *>(e);
+        if (m->button() != Qt::LeftButton) return false;
+        if (e->type() == QEvent::MouseButtonDblClick) return m_hit(m->position().toPoint(), false) ? (m_swallow = true) : false;
+        if (m_swallow) { m_swallow = false; return true; }
+        return m_hit(m->position().toPoint(), true);
+    }
+
+private:
+    Hit m_hit;
+    bool m_swallow = false;
+};
+}
+
+void SnapshotPanel::installRowButtons()
+{
+    auto find = [this](const QPoint &pos, bool *onPlay, bool *onUpdate, bool *isPreset, quint64 *id) {
+        QTreeWidgetItem *it = m_list->itemAt(pos);
+        if (!it) return false;
+        const quint64 preset = it->data(0, PresetRole).toULongLong(), snapshot = it->data(0, SnapshotRole).toULongLong();
+        if (!(preset || snapshot)) return false;
+        const QModelIndex idx = m_list->indexFromItem(it, 1);
+        const QRect row = m_list->visualRect(idx);
+        const int diff = it->data(0, DiffRole).isValid() ? it->data(0, DiffRole).toInt() : -1;
+        const RowButtons b = libraryRowButtons(row, diff);
+        *onPlay = b.play.contains(pos);
+        *onUpdate = diff > 0 && b.update.contains(pos);
+        *isPreset = preset != 0;
+        *id = preset ? preset : snapshot;
+        return *onPlay || *onUpdate;
+    };
+    auto *filter = new RowButtonClicks(
+        [this, find](const QPoint &pos, bool release) {
+            bool play = false, update = false, isPreset = false;
+            quint64 id = 0;
+            if (!find(pos, &play, &update, &isPreset, &id)) return false;
+            if (!release) return true;
+            if (play) playContent(isPreset, id);
+            else updateContent(isPreset, id);
+            return true;
+        },
+        this);
+    m_list->viewport()->installEventFilter(filter);
+}
+
 // From the sequences' library rail: the snapshot or the preset with this id takes the show as it is now
+void SnapshotPanel::playContent(bool preset, quint64 id)
+{
+    if (preset) recallPreset(m_engine->indexOfPreset(id));
+    else recall(m_engine->indexOfSnapshot(id));
+}
+
 void SnapshotPanel::updateContent(bool preset, quint64 id)
 {
     if (preset) updatePreset(m_engine->indexOfPreset(id));
@@ -2930,7 +3141,7 @@ void SnapshotPanel::showPreset()
             current = *x;
     if (current) m_presetValues->setCurrentItem(current);
     m_filling = false;
-    if (!m_presetDetailEditing && m_middle->currentIndex() == 1) showPresetDetail(current);
+    if (m_middle->currentIndex() == 1) showPresetDetail(current); // the editor lives in the sheet: made again with it
 }
 
 void SnapshotPanel::editPresetValue(quint64 layer, const QString &path, const QString &text, const QString &merge,
@@ -2958,8 +3169,7 @@ void SnapshotPanel::editPresetValue(quint64 layer, const QString &path, const QS
 // there (CUT, FOLLOW the preset's fade, or a TIME of its own) and its easing
 void SnapshotPanel::showPresetDetail(QTreeWidgetItem *it)
 {
-    clearDetail();
-    m_detail->show();
+    beginDetail();
     auto hint = [this](const QString &t) {
         auto *l = new QLabel(t);
         l->setWordWrap(true);
@@ -2969,15 +3179,14 @@ void SnapshotPanel::showPresetDetail(QTreeWidgetItem *it)
     const int pi = selectedPreset();
     const QString path = it ? it->data(0, KeyRole).toString() : QString();
     if (pi < 0 || path.isEmpty() || path.startsWith(QLatin1Char('@'))) {
-        m_detail->hide(); // nothing to show: its room goes to the values
-        m_detailLayout->addStretch();
+        attachDetail(m_presetValues, nullptr); // nothing to show: no row opens
         return;
     }
     const quint64 layer = it->data(0, IdRole).toULongLong();
     const Engine::Preset p = m_engine->preset(pi);
     const int k = p.indexOf(layer, path);
     if (k < 0) {
-        m_detailLayout->addStretch();
+        attachDetail(m_presetValues, nullptr);
         return;
     }
     const Engine::PresetValue v = p.values[size_t(k)];
@@ -3120,7 +3329,7 @@ void SnapshotPanel::showPresetDetail(QTreeWidgetItem *it)
         connect(curve, qOverload<int>(&QComboBox::activated), this, [setEasing, curve] { setEasing(curve->currentData().toString()); });
         m_detailLayout->addWidget(box);
     }
-    m_detailLayout->addStretch();
+    attachDetail(m_presetValues, it);
 }
 
 void SnapshotPanel::recallPreset(int i)

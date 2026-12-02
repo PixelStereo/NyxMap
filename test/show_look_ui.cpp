@@ -98,7 +98,7 @@ int main(int argc, char **argv)
     window.show();
     QApplication::processEvents();
     auto *tabs = window.findChild<QTabBar *>("showWorkspaceTabs");
-    check(tabs && tabs->count() == 3, "the three workspace tabs");
+    check(tabs && tabs->count() == 2, "the two workspace tabs");
     if (!tabs) return 1;
     // The picture is of the bottom workspace alone, on its own at the width of a show window (the offscreen screen is smaller)
     auto *workspace = window.findChild<QWidget *>("showWorkspace");

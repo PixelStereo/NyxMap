@@ -807,116 +807,15 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
     });
     look->start();
 
-    // The card under the list, as in the mockup: the selected media larger (the Preview button shows it), its name with
-    // Load and New Layer, and the size of the pictures in the list (three steps, kept between sessions)
-    auto *card = new QFrame;
-    card->setObjectName(QStringLiteral("mediaBinCard"));
-    card->setStyleSheet(QStringLiteral("#mediaBinCard { background:#17171c; border:1px solid #2c2c33; border-radius:10px; }"));
-    auto *cv = new QVBoxLayout(card);
-    cv->setContentsMargins(8, 8, 8, 8);
-    cv->setSpacing(6);
-    m_preview = new QLabel;
-    m_preview->setObjectName(QStringLiteral("mediaPreview"));
-    m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setFixedHeight(132);
-    m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_preview->setStyleSheet(QStringLiteral("QLabel { background:#111114; color:#8d8d98; border-radius:7px; }"));
-    m_preview->setWordWrap(true);
-    m_preview->hide();
-    cv->addWidget(m_preview);
-    auto *actions = new QHBoxLayout;
-    actions->setSpacing(6);
-    m_cardName = new QLabel;
-    m_cardName->setObjectName(QStringLiteral("mediaBinCardName"));
-    m_cardName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_cardName->setStyleSheet(QStringLiteral("QLabel { font-weight:600; color:#e1e1e4; background:transparent; }"));
-    actions->addWidget(m_cardName, 1);
-    m_load = new QPushButton(QStringLiteral("Load"));
-    m_load->setObjectName(QStringLiteral("mediaLoadButton"));
-    m_load->setToolTip(QStringLiteral("Load the selected file into the selected layer"));
-    m_load->setStyleSheet(QStringLiteral("QPushButton { background:#a598cf; color:#16161b; border:none; border-radius:6px; padding:4px 12px; "
-                                         "font-weight:700; } QPushButton:hover { background:#b6abdb; } "
-                                         "QPushButton:disabled { background:#33333a; color:#6f6f79; }"));
-    m_newLayer = new QPushButton(QStringLiteral("New Layer"));
-    m_newLayer->setObjectName(QStringLiteral("mediaNewLayerButton"));
-    m_newLayer->setToolTip(QStringLiteral("Load the selected file into a new layer above the selected one"));
-    m_newLayer->setStyleSheet(QStringLiteral("QPushButton { background:#2a2a31; color:#e1e1e4; border:1px solid #3d3d46; border-radius:6px; "
-                                             "padding:4px 10px; } QPushButton:hover { background:#34343c; } "
-                                             "QPushButton:disabled { color:#6f6f79; }"));
-    actions->addWidget(m_load);
-    actions->addWidget(m_newLayer);
-    cv->addLayout(actions);
-    auto *sizes = new QHBoxLayout;
-    sizes->setSpacing(8);
-    auto *sizeLabel = new QLabel(QStringLiteral("Thumbnails"));
-    sizeLabel->setStyleSheet(QStringLiteral("QLabel { color:#8d8d98; background:transparent; }"));
-    sizes->addWidget(sizeLabel);
-    m_thumbSize = new QSlider(Qt::Horizontal);
-    m_thumbSize->setObjectName(QStringLiteral("mediaBinThumbSize"));
-    m_thumbSize->setRange(0, 2);
-    m_thumbSize->setPageStep(1);
-    m_thumbSize->setToolTip(QStringLiteral("The size of the pictures in the list"));
-    sizes->addWidget(m_thumbSize, 1);
-    m_thumbLabel = new QLabel;
-    m_thumbLabel->setMinimumWidth(QFontMetrics(m_thumbLabel->font()).horizontalAdvance(QStringLiteral("Medium")));
-    m_thumbLabel->setStyleSheet(QStringLiteral("QLabel { color:#8d8d98; background:transparent; }"));
-    sizes->addWidget(m_thumbLabel);
-    cv->addLayout(sizes);
-    v->addWidget(card);
-    connect(m_thumbSize, &QSlider::valueChanged, this, [this](int step) {
-        QSettings().setValue(QStringLiteral("mediaBin/thumbSize"), step);
-        setThumbSize(step);
-    });
-    m_thumbSize->setValue(qBound(0, preferences.value(QStringLiteral("mediaBin/thumbSize"), 1).toInt(), 2));
-    setThumbSize(m_thumbSize->value());
-
-    // Under the card: the rest of what is done to a file
-    auto *buttons = new QHBoxLayout;
-    buttons->setSpacing(4);
-    m_previewButton = new QPushButton(QStringLiteral("Preview"));
-    m_previewButton->setObjectName(QStringLiteral("mediaPreviewButton"));
-    m_previewButton->setCheckable(true);
-    m_previewButton->setToolTip(QStringLiteral("Show the selected media larger, in the card: an image, or the first frame of a video"));
-    buttons->addWidget(m_previewButton);
-    m_relink = new QPushButton(QStringLiteral("Replace…"));
-    m_relink->setToolTip(QStringLiteral("Replace this file (media or ISF generator) with another everywhere it is used "
-                                        "(moved file, new version)"));
-    m_remove = new QPushButton(QStringLiteral("Remove"));
-    m_remove->setToolTip(QStringLiteral("Remove from the Media Bin (only files not used by any layer)"));
-#if defined(Q_OS_MACOS)
-    m_reveal = new QPushButton(QStringLiteral("Finder"));
-#elif defined(Q_OS_WIN)
-    m_reveal = new QPushButton(QStringLiteral("Explorer"));
-#else
-    m_reveal = new QPushButton(QStringLiteral("Folder"));
-#endif
-    m_reveal->setToolTip(QStringLiteral("Show the file in its folder"));
-    for (auto *b : {m_relink, m_remove, m_reveal}) buttons->addWidget(b);
-    v->addLayout(buttons);
+    // The size of the pictures in the list (three steps, kept between sessions): in the context menu
+    m_thumbStep = qBound(0, preferences.value(QStringLiteral("mediaBin/thumbSize"), 1).toInt(), 2);
+    setThumbSize(m_thumbStep);
     m_summary = new QLabel;
     m_summary->setStyleSheet("color:#888; font-size:11px;");
     m_summary->setWordWrap(true);
     v->addWidget(m_summary);
 
     connect(m_rebuild, &QToolButton::clicked, this, &MediaBin::rebuild);
-    connect(m_previewButton, &QPushButton::toggled, this, [this](bool on) {
-        m_preview->setVisible(on);
-        QSettings().setValue(QStringLiteral("mediabin/preview"), on);
-        if (on) refreshPreview();
-    });
-    m_previewButton->setChecked(QSettings().value(QStringLiteral("mediabin/preview"), false).toBool());
-    connect(m_load, &QPushButton::clicked, this, [this] {
-        const QString p = m_tree->selectedItems().first()->data(0, PathRole).toString();
-        if (!p.isEmpty()) emit useAsSourceRequested(p);
-    });
-    connect(m_newLayer, &QPushButton::clicked, this, [this] {
-        const QString p = m_tree->selectedItems().first()->data(0, PathRole).toString();
-        if (!p.isEmpty()) emit loadIntoNewLayerRequested(p);
-    });
-    connect(m_relink, &QPushButton::clicked, this, &MediaBin::relinkSelected);
-    connect(m_remove, &QPushButton::clicked, this, &MediaBin::removeSelected);
-    connect(m_reveal, &QPushButton::clicked, this, &MediaBin::revealSelected);
-    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, &MediaBin::updateButtons);
     connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &MediaBin::contextMenu);
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *it) {
         const QString p = it->data(0, PathRole).toString();
@@ -1015,7 +914,6 @@ void MediaBin::refresh()
                 m_tree->setCurrentItem(*it);
                 break;
             }
-    updateButtons();
     applyFilter();
 }
 
@@ -1513,131 +1411,23 @@ void MediaBin::probe(const QString &path)
     });
 }
 
-// The preview follows the selection: the picture of one file, read off the UI thread (a video's first frame), kept
-void MediaBin::refreshPreview()
+QString MediaBin::revealLabel()
 {
-    if (!m_preview || !m_previewButton || !m_previewButton->isChecked()) return;
-    const auto items = m_tree->selectedItems();
-    QString path;
-    if (items.size() == 1 && !items.first()->data(0, MissingRole).toBool()) path = items.first()->data(0, PathRole).toString();
-    m_previewPath = path;
-    if (path.isEmpty()) {
-        m_preview->setPixmap(QPixmap());
-        m_preview->setText(items.isEmpty() ? QStringLiteral("Select a media to see it here")
-                                           : items.size() > 1 ? QStringLiteral("Select one media") : QStringLiteral("No preview"));
-        return;
-    }
-    if (const auto it = m_previews.constFind(path); it != m_previews.constEnd()) {
-        showPreview(*it, path);
-        return;
-    }
-    const bool image = Engine::isImageFile(path), video = !image && !Engine::isAudioFile(path) && !QFileInfo(path).isDir() && Engine::isVideoFile(path);
-    if (!image && !video) {
-        m_preview->setPixmap(QPixmap());
-        m_preview->setText(Engine::isAudioFile(path) ? QStringLiteral("Sound: no picture") : QStringLiteral("No preview"));
-        return;
-    }
-    m_preview->setPixmap(QPixmap());
-    m_preview->setText(QStringLiteral("…"));
-    QPointer<MediaBin> self(this);
-    QThreadPool::globalInstance()->start([self, path, video] {
-        const QImage picture = readThumbnail(path, QSize(640, 360), video);
-        QMetaObject::invokeMethod(
-            QCoreApplication::instance(),
-            [self, path, picture] {
-                if (!self) return;
-                if (!picture.isNull()) {
-                    if (self->m_previews.size() > 24) self->m_previews.clear();
-                    self->m_previews.insert(path, QPixmap::fromImage(picture));
-                }
-                if (self->m_previewPath == path) {
-                    if (picture.isNull()) {
-                        self->m_preview->setText(QStringLiteral("No preview"));
-                    } else {
-                        self->showPreview(self->m_previews.value(path), path);
-                    }
-                }
-            },
-            Qt::QueuedConnection);
-    });
-}
-
-// The picture of the card: filling its rounded frame, PREVIEW in a corner and its size and duration in the other
-void MediaBin::showPreview(const QPixmap &picture, const QString &path)
-{
-    const qreal dpr = m_preview->devicePixelRatioF();
-    const QSize size = m_preview->size().expandedTo(QSize(40, 40));
-    QPixmap shown(size * dpr);
-    shown.setDevicePixelRatio(dpr);
-    shown.fill(Qt::transparent);
-    QPainter p(&shown);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    const QRect frame(QPoint(0, 0), size);
-    QPainterPath rounded;
-    rounded.addRoundedRect(QRectF(frame), 7, 7);
-    p.setClipPath(rounded);
-    p.fillRect(frame, QColor(17, 17, 20));
-    const QSize fitted = picture.size().scaled(size, Qt::KeepAspectRatioByExpanding);
-    p.drawPixmap(QRect(QPoint((size.width() - fitted.width()) / 2, (size.height() - fitted.height()) / 2), fitted), picture);
-    QFont f = font();
-    f.setPixelSize(10);
-    p.setFont(f);
-    const QFontMetrics fm(f);
-    auto tag = [&](const QString &text, bool right) {
-        const int w = fm.horizontalAdvance(text) + 12, h = fm.height() + 4;
-        const QRect r = right ? QRect(size.width() - w - 6, size.height() - h - 6, w, h) : QRect(6, 6, w, h);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, 150));
-        p.drawRoundedRect(r, 4, 4);
-        p.setPen(QColor(225, 225, 228));
-        p.drawText(r, Qt::AlignCenter, text);
-    };
-    tag(QStringLiteral("PREVIEW"), false);
-    const QString info = m_info.value(path).section('\t', 0, 0);
-    if (!info.isEmpty()) tag(info, true);
-    p.end();
-    m_preview->setText(QString());
-    m_preview->setPixmap(shown);
+#if defined(Q_OS_MACOS)
+    return QStringLiteral("Show in Finder");
+#elif defined(Q_OS_WIN)
+    return QStringLiteral("Show in Explorer");
+#else
+    return QStringLiteral("Show in Folder");
+#endif
 }
 
 void MediaBin::setThumbSize(int step)
 {
     step = qBound(0, step, 2);
     m_tree->setIconSize(kThumbSizes[step]);
-    if (m_thumbLabel) m_thumbLabel->setText(step == 0 ? QStringLiteral("Small") : step == 1 ? QStringLiteral("Medium") : QStringLiteral("Large"));
+    m_thumbStep = step;
     m_tree->doItemsLayout(); // the rows take the new height
-}
-
-void MediaBin::updateButtons()
-{
-    bool any = false, removable = false;
-    for (QTreeWidgetItem *it : m_tree->selectedItems()) {
-        if (it->data(0, PathRole).toString().isEmpty()) continue;
-        any = true;
-        removable |= !it->data(0, UsedRole).toBool();
-    }
-    // Load and New Layer: one file that is there (a missing one is only relinked); the same as the Load menu
-    const bool loadable = m_tree->selectedItems().size() == 1 && !m_tree->selectedItems().first()->data(0, PathRole).toString().isEmpty() &&
-                          !m_tree->selectedItems().first()->data(0, MissingRole).toBool();
-    m_load->setEnabled(loadable);
-    m_newLayer->setEnabled(loadable);
-    // A missing file is relinked: the button says so
-    const bool missing = m_tree->selectedItems().size() == 1 && m_tree->selectedItems().first()->data(0, MissingRole).toBool();
-    m_relink->setText(missing ? QStringLiteral("Relink") : QStringLiteral("Replace…"));
-    // The card names the selected media
-    const auto selection = m_tree->selectedItems();
-    const QString name = selection.size() == 1 && !selection.first()->data(0, PathRole).toString().isEmpty() ? selection.first()->text(0)
-                         : selection.size() > 1 ? QStringLiteral("%1 selected").arg(selection.size())
-                                                : QString();
-    m_cardName->setText(name.isEmpty() ? QStringLiteral("<span style='color:#6f6f79; font-weight:400'>Select a media</span>")
-                                       : name.toHtmlEscaped());
-    m_cardName->setToolTip(name);
-    m_relink->setEnabled(m_tree->selectedItems().size() == 1 && replaceable(m_tree->selectedItems().first()));
-    m_remove->setEnabled(removable);
-    m_reveal->setEnabled(any && !m_tree->selectedItems().first()->data(0, MissingRole).toBool() &&
-                         !Engine::isStreamUrl(m_tree->selectedItems().first()->data(0, PathRole).toString()));
-    refreshPreview();
 }
 
 static bool isMedia(const QString &p) { return Engine::isToxFile(p) || Model3D::isModelFile(p) || Engine::isVideoFile(p) || Engine::isImageFile(p) || Engine::isAudioFile(p); }
@@ -1833,13 +1623,25 @@ void MediaBin::contextMenu(const QPoint &pos)
                 m_tree->setCurrentItem(it);
                 relinkSelected();
             })->setEnabled(replaceable(it));
-        menu.addAction(m_reveal->text(), this, &MediaBin::revealSelected)->setEnabled(!missing);
+        menu.addAction(revealLabel(), this, &MediaBin::revealSelected)
+            ->setEnabled(!missing && !Engine::isStreamUrl(p));
         menu.addAction(QStringLiteral("Remove from Media Bin"), this, &MediaBin::removeSelected)->setEnabled(!it->data(0, UsedRole).toBool());
         menu.addSeparator();
     }
     menu.addAction(QStringLiteral("Import…"), this, &MediaBin::importDialog);
     menu.addAction(QStringLiteral("Import Image Sequence (Folder)…"), this, &MediaBin::importSequenceDialog);
     menu.addAction(QStringLiteral("Add Stream URL…"), this, &MediaBin::addStreamDialog);
+    menu.addSeparator();
+    QMenu *thumbs = menu.addMenu(QStringLiteral("Thumbnails"));
+    const char *names[] = {"Small", "Medium", "Large"};
+    for (int step = 0; step < 3; ++step) {
+        QAction *a = thumbs->addAction(QString::fromLatin1(names[step]), this, [this, step] {
+            QSettings().setValue(QStringLiteral("mediaBin/thumbSize"), step);
+            setThumbSize(step);
+        });
+        a->setCheckable(true);
+        a->setChecked(m_thumbStep == step);
+    }
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
 }
 
