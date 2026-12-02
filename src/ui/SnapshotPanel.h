@@ -107,6 +107,7 @@ private:
     int markChanged(); // the stored values no longer at their live value: orange, as in a preset (their number)
     int markPresetChanged(); // a preset's the same
     void applyChangedOnly();
+    void focusDetail(); // Return in the sheet: the editor of the value chosen takes the focus
     void refreshStatus();
     void updatePresetSelected();
     void updateWithLive(); // the selected values take their live value

@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTreeWidget>
@@ -137,6 +138,25 @@ int main(int argc, char **argv)
             filter->clear();
             app.processEvents();
             check(visibleLeaves(snapshotValues) == all, "emptied, all are back");
+        }
+    }
+    // Return in the sheet: the editor of the value chosen takes the focus
+    {
+        choose(Qt::UserRole + 6, cueId);
+        QTreeWidgetItem *opacityRow = nullptr;
+        for (QTreeWidgetItemIterator it(snapshotValues); *it; ++it)
+            if ((*it)->toolTip(0) == "opacity") opacityRow = *it;
+        check(opacityRow != nullptr, "the snapshot lists its opacity");
+        if (opacityRow) {
+            snapshotValues->setCurrentItem(opacityRow);
+            app.processEvents();
+            QKeyEvent ask(QEvent::ShortcutOverride, Qt::Key_Return, Qt::NoModifier);
+            ask.ignore();
+            QApplication::sendEvent(snapshotValues, &ask);
+            QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(snapshotValues, &down);
+            QWidget *next = panel.detailPanel()->focusWidget();
+            check(ask.isAccepted() && next && next != panel.detailPanel(), "Return in the sheet: the editor of the value takes the focus");
         }
     }
     // The values that differ between two contents

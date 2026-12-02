@@ -721,6 +721,8 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         refreshStatus();
     });
     connect(m_changedOnly, &QPushButton::toggled, this, [this](bool) { applyChangedOnly(); });
+    // Return in the sheet goes on to the editor of the value chosen (its first field), as a form does
+    for (QTreeWidget *sheet : {m_layers, m_presetValues}) new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
 
     // --- The selected value
     m_detail = new QWidget;
@@ -1226,6 +1228,17 @@ void SnapshotPanel::applyChangedOnly()
         return any;
     };
     for (int k = 0; k < tree->topLevelItemCount(); ++k) walk(tree->topLevelItem(k));
+}
+
+// The first field of the editor of the value chosen takes the focus
+void SnapshotPanel::focusDetail()
+{
+    if (!m_detail) return;
+    for (QWidget *w : m_detail->findChildren<QWidget *>())
+        if (w->focusPolicy() != Qt::NoFocus && w->isEnabled() && w->isVisibleTo(m_detail) && !qobject_cast<QLabel *>(w)) {
+            w->setFocus(Qt::TabFocusReason);
+            return;
+        }
 }
 
 // How the sheet stands against the show, and who uses it
