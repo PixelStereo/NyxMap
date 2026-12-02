@@ -11,10 +11,12 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QTimer>
 #include <QThread>
 #include <cmath>
+#include <utility>
 
 // Each one has a name of its own (its address in OSC, its name in the presets and the snapshots): an empty one is
 // given "Interaction N", one taken gets a number after it
@@ -35,42 +37,10 @@ static void nameInteractions(std::vector<Interaction> &list)
     }
 }
 
-static bool sameInputBinding(const Interaction &a, const Interaction &b)
-{
-    return a.source == b.source && a.key == b.key && a.midiPort == b.midiPort && a.midiChannel == b.midiChannel &&
-           a.midiMessage == b.midiMessage && a.midiNumber == b.midiNumber && a.oscAddress == b.oscAddress &&
-           a.oscArgument == b.oscArgument && a.sourceLayer == b.sourceLayer && a.sourceParam == b.sourceParam &&
-           a.audioLow == b.audioLow && a.audioHigh == b.audioHigh && a.audioFeature == b.audioFeature &&
-           a.audioInput == b.audioInput &&
-           a.layer == b.layer && a.param == b.param;
-}
-
-static bool sameXyInput(const Interaction &a, const Interaction &b)
-{
-    if (a.xyInputs.empty() != b.xyInputs.empty()) return false;
-    return a.xyInputs.empty() || sameInputBinding(a.xyInputs.front(), b.xyInputs.front());
-}
-
 void Engine::configureInteractionTarget(Interaction &it, quint64 layer, const QString &path) const
 {
-    if (it.layer == layer && it.param == path && !it.xyInputs.empty()) return;
-    it.layer = layer;
-    it.param = path;
-    it.xyInputs.clear();
-    ParamInfo x, y;
-    if (parameterInfo(layer, path + "/x", &x) && x.pointComponent == 0 &&
-        parameterInfo(layer, path + "/y", &y) && y.pointComponent == 1) {
-        Interaction second = it;
-        second.id = 0;
-        second.name.clear();
-        second.layer = 0;
-        second.param.clear();
-        if (second.source == InteractionSource::Osc) second.oscArgument = std::min(63, second.oscArgument + 1);
-        if (second.source == InteractionSource::Midi) second.midiNumber = std::min(127, second.midiNumber + 1);
-        if (second.source == InteractionSource::Internal && second.sourceParam.endsWith("/x"))
-            second.sourceParam = second.sourceParam.chopped(2) + "/y";
-        it.xyInputs.push_back(second);
-    }
+    Lock lk(&m_mutex);
+    m_interactionRunner.configureTarget(it, layer, path);
 }
 
 InteractionGraph Engine::interactionGraph() const
@@ -83,117 +53,13 @@ bool Engine::setInteractionGraph(const InteractionGraph &graph, QString *error)
 {
     {
         Lock lk(&m_mutex);
-        if (!m_graphProcessor.configure(graph, error)) return false;
-        for (auto at = m_graphTargets.begin(); at != m_graphTargets.end();) {
-            const auto node = std::find_if(graph.nodes.begin(), graph.nodes.end(), [&](const auto &n) { return n.id == at->first; });
-            const auto old = std::find_if(m_interactionGraph.nodes.begin(), m_interactionGraph.nodes.end(), [&](const auto &n) { return n.id == at->first; });
-            if (node == graph.nodes.end() || old == m_interactionGraph.nodes.end() || node->settings.toJson() != old->settings.toJson())
-                at = m_graphTargets.erase(at);
-            else ++at;
-        }
+        if (!graph.compile(nullptr, error)) return false;
         m_interactionGraph = graph;
-        ++m_graphRevision;
-        m_graphLastOutputs.clear();
+        m_interactionGraphDirty = true;
     }
     updateMidiInputs();
     emit interactionsChanged();
     return true;
-}
-
-// Continuous scalar graph path. Event/action and compound-value support is
-// deliberately kept separate until its edge-preservation tests are complete.
-void Engine::stepInteractionGraph(double dt, const std::vector<InteractionEvent> &events)
-{
-    using Kind = InteractionGraph::Kind;
-    std::optional<AudioAnalysis::Spectrum> spectra[2];
-    for (const auto &node : m_interactionGraph.nodes) {
-        if (node.kind != Kind::Source || !node.settings.enabled) continue;
-        const auto &source = node.settings;
-        if (node.mapping) {
-            const auto definition = std::find_if(m_interactions.begin(), m_interactions.end(), [&](const auto &it) { return it.id == node.mapping; });
-            const auto run = m_interactionRun.find(node.mapping);
-            const auto value = run == m_interactionRun.end() ? std::optional<double>{}
-                : source.sourceParam == QStringLiteral("shared") ? run->second.shared.output() : run->second.lastOut;
-            if (definition != m_interactions.end() && definition->enabled && !definition->isAction() && value)
-                m_graphProcessor.input(node.id, *value);
-            else m_graphProcessor.clearInput(node.id);
-        } else if (source.source == InteractionSource::Internal) {
-            if (const auto *parameter = findParameter(source.sourceLayer, source.sourceParam))
-                m_graphProcessor.input(node.id, parameter->asNumber());
-            else m_graphProcessor.clearInput(node.id);
-        } else if (source.source == InteractionSource::Audio) {
-            const bool input = source.audioInput;
-            const auto audio = input ? m_audioInput->analysis() : m_audio->analysis();
-            double value = 0;
-            if (source.audioFeature == Interaction::AudioFeature::Band) {
-                if (!spectra[input]) spectra[input] = input ? m_audioInput->spectrum() : m_audio->spectrum();
-                value = spectra[input]->band(float(source.audioLow), float(source.audioHigh));
-            } else if (source.audioFeature == Interaction::AudioFeature::Level) value = audio.level;
-            else if (source.audioFeature == Interaction::AudioFeature::Onset) value = audio.onset;
-            else value = m_graphProcessor.hit(node.id, input ? m_audioInput->onsetFlux() : m_audio->onsetFlux(), dt);
-            m_graphProcessor.input(node.id, value);
-        }
-    }
-    const auto revision = m_graphRevision;
-    auto write = [&](bool eventOnly) {
-        for (const auto &node : m_interactionGraph.nodes) {
-            if (node.kind != Kind::Destination || !node.settings.enabled || (eventOnly && !m_graphProcessor.eventOutput(node.id))) continue;
-            const Interaction target = node.settings;
-            const auto value = m_graphProcessor.value(node.id);
-            if (!value) {
-                m_graphLastOutputs.erase(node.id);
-                m_graphTargets.erase(node.id);
-                continue;
-            }
-            const auto last = m_graphLastOutputs.find(node.id);
-            const bool dmx = !target.layer && holdsDmxOutput(target.param);
-            if (!eventOnly && !dmx && last != m_graphLastOutputs.end() && std::abs(last->second - *value) <= 1e-9) continue;
-            if (!target.layer && writeInteractionOutput(target.param, *value, false)) {
-                m_graphLastOutputs[node.id] = *value;
-                continue;
-            }
-            m_graphLastOutputs[node.id] = *value;
-            if (target.layer) {
-                const int index = indexOfId(target.layer);
-                if (index < 0 || m_layers[size_t(index)]->locked) continue;
-            }
-            auto *parameter = findParameter(target.layer, target.param);
-            if (!parameter || !(parameter->info().access & ParamInfo::Write)) continue;
-            const auto info = parameter->info();
-            auto &state = m_graphTargets[node.id];
-            bool wrote = false;
-            if (parameter->isNumber()) {
-                const auto wanted = state.numberToWrite(target, *value, parameter->number(), std::max(info.step, .01 * std::abs(info.max - info.min)));
-                if (wanted) wrote = parameter->setNumber(*wanted);
-            } else if (info.type == ParamInfo::Type::Bool) {
-                if (parameter->value().toBool() != (*value >= .5)) wrote = parameter->setValue(*value >= .5);
-            } else if (info.type == ParamInfo::Type::Choice && !info.choices.empty()) {
-                const auto choice = info.choices[std::clamp(int(std::round(std::clamp(*value, 0., double(info.choices.size() - 1)))), 0, int(info.choices.size() - 1))];
-                if (parameter->value().toString() != choice) wrote = parameter->setValue(choice);
-            } else if (info.type == ParamInfo::Type::Trigger) {
-                const bool above = *value > .5, fire = above && !state.above;
-                state.above = above;
-                if (fire) wrote = parameter->setValue(QVariant());
-            }
-            if (revision != m_graphRevision) return false;
-            if (wrote && target.layer) releaseFromFades(target.layer, target.param);
-        }
-        return true;
-    };
-    // Preserve every external edge through stateless paths. Timed filters advance
-    // once below, using the frame duration rather than one duration per event.
-    for (const auto &event : events) {
-        m_graphProcessor.clearEvent();
-        for (const auto &node : m_interactionGraph.nodes)
-            if (node.kind == Kind::Source && !node.mapping && node.settings.enabled && node.settings.matches(event) && event.colorComponents == 0)
-                m_graphProcessor.input(node.id, event.value);
-        m_graphProcessor.step(0, true);
-        if (!write(true)) return;
-    }
-    m_graphProcessor.clearEvent();
-    m_graphProcessor.step(dt);
-    write(false);
-
 }
 
 std::vector<Interaction> Engine::interactions() const
@@ -224,12 +90,6 @@ void Engine::setInteractions(const std::vector<Interaction> &list)
 {
     {
         Lock lk(&m_mutex);
-        for (const auto &it : list) {
-            const auto old = std::find_if(m_interactions.begin(), m_interactions.end(), [&](const auto &x) { return x.id == it.id; });
-            if (old != m_interactions.end() && (!sameXyInput(*old, it) ||
-                ((!old->xyInputs.empty() || !it.xyInputs.empty()) && !sameInputBinding(*old, it))))
-                m_interactionRun.erase(it.id);
-        }
         m_interactions = list;
         nameInteractions(m_interactions);
         // Groups whose parent is gone (or that would hold themselves) go to the top level; so do interactions of a gone group
@@ -244,11 +104,7 @@ void Engine::setInteractions(const std::vector<Interaction> &list)
         for (Interaction &it : m_interactions)
             if (!it.id) it.id = m_nextInteractionId++;
         m_interactionParamsDirty = true;
-        // Those gone: their state goes; those that stay keep theirs (a fader held is not let go by an edit)
-        for (auto r = m_interactionRun.begin(); r != m_interactionRun.end();) {
-            const bool kept = std::any_of(m_interactions.begin(), m_interactions.end(), [&](const Interaction &it) { return it.id == r->first; });
-            r = kept ? std::next(r) : m_interactionRun.erase(r);
-        }
+        m_interactionDefinitionsDirty = true;
     }
     updateMidiInputs();
     emit interactionsChanged();
@@ -263,6 +119,7 @@ quint64 Engine::addInteraction(const Interaction &it)
         n.id = id = m_nextInteractionId++;
         m_interactions.push_back(n);
         nameInteractions(m_interactions);
+        m_interactionDefinitionsDirty = true;
         m_interactionParamsDirty = true;
     }
     updateMidiInputs();
@@ -276,24 +133,10 @@ bool Engine::setInteraction(const Interaction &it)
         Lock lk(&m_mutex);
         auto f = std::find_if(m_interactions.begin(), m_interactions.end(), [&](const Interaction &x) { return x.id == it.id; });
         if (f == m_interactions.end()) return false;
-        // (its filters: each one's state is kept, made again when it becomes another kind of filter)
-        const bool sourceChanged =
-            f->source != it.source || f->layer != it.layer || f->param != it.param ||
-            f->sourceLayer != it.sourceLayer || f->sourceParam != it.sourceParam || !sameXyInput(*f, it) ||
-            ((!f->xyInputs.empty() || !it.xyInputs.empty()) && !sameInputBinding(*f, it)) || f->mode != it.mode;
-        // An Action's test changed: tried again on the source's current value, from the answer it had (so that the
-        // change itself can make it true, or false)
-        const bool testChanged = f->conditions != it.conditions || f->conditionsAll != it.conditionsAll;
         *f = it;
         nameInteractions(m_interactions);
         m_interactionParamsDirty = true;
-        if (sourceChanged) m_interactionRun.erase(it.id); // starts again from what comes next
-        else if (testChanged)
-            if (auto run = m_interactionRun.find(it.id); run != m_interactionRun.end())
-            {
-                run->second.lastInternal = std::numeric_limits<double>::quiet_NaN();
-                run->second.lastColorValid = false;
-            }
+        m_interactionDefinitionsDirty = true;
     }
     updateMidiInputs();
     emit interactionsChanged();
@@ -308,7 +151,7 @@ void Engine::removeInteraction(quint64 id)
         m_interactions.erase(std::remove_if(m_interactions.begin(), m_interactions.end(), [id](const Interaction &x) { return x.id == id; }),
                              m_interactions.end());
         if (n == m_interactions.size()) return;
-        m_interactionRun.erase(id);
+        m_interactionDefinitionsDirty = true;
         m_interactionParamsDirty = true;
     }
     updateMidiInputs();
@@ -318,57 +161,21 @@ void Engine::removeInteraction(quint64 id)
 bool Engine::interactionLevels(quint64 id, double *level, double *output, double *curveIn) const
 {
     Lock lk(&m_mutex);
-    const auto r = m_interactionRun.find(id);
-    if (r == m_interactionRun.end() || !r->second.proc.level()) return false;
-    if (level) *level = r->second.shared.level().value_or(*r->second.proc.level());
-    if (output) *output = r->second.proc.output().value_or(*r->second.proc.level());
-    if (curveIn) *curveIn = r->second.proc.curveInput().value_or(*r->second.proc.level());
-    return true;
+    return m_interactionRunner.levels(id, level, output, curveIn);
 }
 
 bool Engine::sampleInteractionLevels(std::vector<InteractionLevel> *out) const
 {
     if (!out || !m_mutex.tryLock()) return false;
-    // Reuse the caller's capacity; copy only numbers, never interaction curves.
-    out->clear();
-    out->reserve(m_interactionRun.size());
-    for (const auto &[id, run] : m_interactionRun) {
-        const auto level = run.shared.level() ? run.shared.level() : run.proc.level();
-        if (!level && !run.xyY.level()) continue;
-        const double x = level.value_or(0);
-        auto &activity = out->emplace_back();
-        activity.id = id;
-        activity.input = x;
-        activity.output = run.proc.output().value_or(x);
-        activity.curveInput = run.proc.curveInput().value_or(x);
-        if (run.actionMet) out->back().met = *run.actionMet ? 1 : 0;
-        out->back().stages = run.proc.stageOutputs();
-        out->back().yStages = run.xyY.stageOutputs();
-        if (const auto y = run.xyY.level()) {
-            auto &sample = out->back();
-            sample.hasY = true;
-            sample.yInput = *y;
-            sample.yOutput = run.xyY.output().value_or(*y);
-            sample.yCurveInput = run.xyY.curveInput().value_or(*y);
-        }
-    }
+    m_interactionRunner.sampleLevels(out);
     m_mutex.unlock();
-    std::sort(out->begin(), out->end(), [](const InteractionLevel &a, const InteractionLevel &b) { return a.id < b.id; });
     return true;
 }
 
 bool Engine::oscAddressClaimed(const QString &address) const
 {
     Lock lk(&m_mutex);
-    return std::any_of(m_interactionGraph.nodes.begin(), m_interactionGraph.nodes.end(), [&](const auto &node) {
-        return node.kind == InteractionGraph::Kind::Source && node.settings.enabled && node.settings.source == InteractionSource::Osc &&
-               !node.settings.oscAddress.isEmpty() && node.settings.oscAddress == address;
-    }) || std::any_of(m_interactions.cbegin(), m_interactions.cend(), [&](const Interaction &it) {
-        const auto listens = [&](const Interaction &input) {
-            return input.enabled && input.source == InteractionSource::Osc && !input.oscAddress.isEmpty() && input.oscAddress == address;
-        };
-        return it.enabled && (listens(it) || (!it.xyInputs.empty() && listens(it.xyInputs.front())));
-    });
+    return m_interactionRunner.oscAddressClaimed(address);
 }
 
 void Engine::feedInteraction(const InteractionEvent &e)
@@ -381,47 +188,23 @@ void Engine::feedInteraction(const InteractionEvent &e)
             emit eventObserved(EventLog::channelName(channel), line);
         }
     }
-    std::lock_guard<std::mutex> lk(m_interactionEventsMutex);
-    if (m_interactionEvents.size() < 8192) m_interactionEvents.push_back(e); // a flood is cut, not kept forever
-    else m_interactionEventsDropped.fetch_add(1, std::memory_order_relaxed);
-    if (!m_interactionLearn || (m_learnKind && e.source != *m_learnKind)) return;
-    if (e.source == InteractionSource::Keyboard && e.value < 0.5) return; // a key: when pressed
-    for (InteractionEvent &x : m_learned)
-        if (x.source == e.source && x.address == e.address && x.port == e.port && x.channel == e.channel &&
-            x.message == e.message && x.number == e.number && x.argument == e.argument) {
-            x.value = e.value;
-            x.color = e.color;
-            x.colorComponents = e.colorComponents; // update tuple after scalar arg 0
-            return;
-        }
-    if (m_learned.empty()) m_learnClock.start();
-    if (m_learned.size() < 32) m_learned.push_back(e);
+    m_interactionRunner.feed(e);
 }
 
 void Engine::setInteractionLearn(bool on, std::optional<InteractionSource> kind)
 {
-    {
-        std::lock_guard<std::mutex> lk(m_interactionEventsMutex);
-        m_interactionLearn = on;
-        m_learnKind = kind;
-        m_learned.clear();
-    }
-    updateMidiInputs(); // a controller is listened to while learning
+    m_interactionRunner.setLearning(on, kind);
+    updateMidiInputs();
 }
 
 bool Engine::interactionLearning() const
 {
-    std::lock_guard<std::mutex> lk(const_cast<Engine *>(this)->m_interactionEventsMutex);
-    return m_interactionLearn;
+    return m_interactionRunner.learning();
 }
 
 std::vector<InteractionEvent> Engine::takeLearnedInteractions(int settleMs)
 {
-    std::lock_guard<std::mutex> lk(m_interactionEventsMutex);
-    if (m_learned.empty() || m_learnClock.elapsed() < settleMs) return {};
-    std::vector<InteractionEvent> out;
-    out.swap(m_learned);
-    return out;
+    return m_interactionRunner.takeLearned(settleMs / 1000.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -451,17 +234,11 @@ void Engine::updateMidiInputs()
     bool wanted;
     {
         Lock lk(&m_mutex);
-        wanted = std::any_of(m_interactionGraph.nodes.begin(), m_interactionGraph.nodes.end(), [](const auto &node) {
-            return node.kind == InteractionGraph::Kind::Source && node.settings.enabled && node.settings.source == InteractionSource::Midi;
-        }) || std::any_of(m_interactions.begin(), m_interactions.end(),
-                             [](const Interaction &it) { return it.enabled && (it.source == InteractionSource::Midi ||
-                                 (!it.xyInputs.empty() && it.xyInputs.front().source == InteractionSource::Midi)); });
-    }
-    {
-        std::lock_guard<std::mutex> lk(m_interactionEventsMutex);
-        wanted = wanted || m_interactionLearn;
+        syncInteractionDefinitions();
+        wanted = m_interactionRunner.wantsMidi();
     }
     m_midiInputs->setWanted(wanted);
+    if (wanted) m_midiInputs->rescan();
 }
 
 // ---------------------------------------------------------------------------
@@ -472,18 +249,8 @@ void Engine::updateMidiInputs()
 void Engine::feedControlAction(const QString &path, double value)
 {
     ChangeFeed::address(QLatin1Char('/') + path.section(QLatin1Char('/'), 0, 1)); // the control and what is under it: its feedback
-    for (const auto &interaction : m_interactions) {
-        if (!interaction.enabled || !interaction.isAction() || interaction.source != InteractionSource::Internal ||
-            interaction.sourceLayer != 0 || interaction.sourceParam != path) continue;
-        InteractionEvent event;
-        event.source = InteractionSource::Internal;
-        event.address = path;
-        event.value = value;
-        std::lock_guard<std::mutex> lock(m_interactionEventsMutex);
-        if (m_interactionEvents.size() < 8192) m_interactionEvents.push_back(event);
-        else m_interactionEventsDropped.fetch_add(1, std::memory_order_relaxed);
-        break;
-    }
+    syncInteractionDefinitions();
+    m_interactionRunner.feedControlAction(path, value);
 }
 
 void Engine::sendInteractionOsc(const InteractionConsequence &c, double sourceValue)
@@ -566,412 +333,104 @@ bool Engine::writeInteractionOutput(const QString &path, double value, bool acti
     return true;
 }
 
-void Engine::runConsequence(const InteractionConsequence &c, double sourceValue)
+bool Engine::runConsequence(const InteractionConsequence &c, double sourceValue)
 {
-    if (c.sendsOsc()) {
-        sendInteractionOsc(c, sourceValue);
-        return;
-    }
     const bool osc = c.param.startsWith(QLatin1String("output/osc/"));
-    if (!c.layer && writeInteractionOutput(c.param, osc ? sourceValue : c.value, true)) return;
+    if (!c.layer && writeInteractionOutput(c.param, osc ? sourceValue : c.value, true)) return true;
     releaseFromFades(c.layer, c.param);
     Parameter *p = c.time > 0 ? findParameter(c.layer, c.param) : nullptr;
     const ParamInfo info = p ? p->info() : ParamInfo{};
-    const bool locked = c.layer && std::any_of(m_layers.begin(), m_layers.end(), [&](const auto &l) { return l->id == c.layer && l->locked; });
-    if (!p || locked || !info.isNumber() || !(info.access & ParamInfo::Write) || info.ramp == ParamInfo::Ramp::Cut) {
+    if (!p || !holderWritable(c.layer) || !info.isNumber() || !(info.access & ParamInfo::Write) || info.ramp == ParamInfo::Ramp::Cut) {
         setEventValue(c.layer, c.param, c.value, true);
-        return;
+        return true;
     }
     const double from = p->asNumber();
     m_actionFades.push_back(ActionFade{c.layer, c.param, info.ramp, from, c.value, c.time, 0, from, c.curve});
+    return true;
+}
+
+bool Engine::readNumber(quint64 holder, const QString &path, double *value) const
+{
+    const auto *parameter = const_cast<Engine *>(this)->findParameter(holder, path);
+    if (!parameter) return false;
+    *value = parameter->asNumber();
+    return true;
+}
+
+bool Engine::writeValue(quint64 holder, const QString &path, const QVariant &value)
+{
+    auto *parameter = findParameter(holder, path);
+    return parameter && (parameter->info().access & ParamInfo::Write) && parameter->setValue(value);
+}
+
+bool Engine::holderWritable(quint64 holder) const
+{
+    if (!holder) return true;
+    const int index = indexOfId(holder);
+    return index >= 0 && !m_layers[size_t(index)]->locked;
+}
+
+void Engine::written(quint64 holder, const QString &path)
+{
+    if (holder) releaseFromFades(holder, path);
+}
+
+bool Engine::writeOutput(const QString &path, double value, bool action)
+{
+    return writeInteractionOutput(path, value, action);
+}
+
+bool Engine::rewritesEachFrame(const QString &path) const { return holdsDmxOutput(path); }
+void Engine::sendOsc(const InteractionConsequence &c, double value) { sendInteractionOsc(c, value); }
+
+double Engine::audioBand(bool input, double low, double high)
+{
+    auto &spectrum = m_interactionSpectrum[input];
+    if (!spectrum) spectrum = input ? m_audioInput->spectrum() : m_audio->spectrum();
+    return spectrum->band(float(low), float(high));
+}
+double Engine::audioLevel(bool input) { return input ? m_audioInput->analysis().level : m_audio->analysis().level; }
+double Engine::audioOnset(bool input) { return input ? m_audioInput->analysis().onset : m_audio->analysis().onset; }
+OnsetFlux Engine::audioFlux(bool input) { return input ? m_audioInput->onsetFlux() : m_audio->onsetFlux(); }
+
+bool Engine::adsr(const QString &key, std::array<double, 4> *values) const
+{
+    for (const auto &control : m_controls) {
+        if (control.kind == ShowControl::Kind::Adsr && control.key == key) {
+            *values = control.adsr;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Engine::syncInteractionDefinitions()
+{
+    if (m_steppingInteractions) return;
+    if (m_interactionDefinitionsDirty.exchange(false))
+        m_interactionRunner.setInteractions(m_interactions, m_interactionGroups);
+    if (std::exchange(m_interactionGraphDirty, false))
+        m_interactionRunner.setGraph(m_interactionGraph);
+    if (std::exchange(m_interactionOutputsDirty, false))
+        m_interactionRunner.invalidateOutputs(QStringLiteral("output/device/"));
+    if (std::exchange(m_interactionResetPending, false))
+        m_interactionRunner.reset();
+}
+
+void Engine::resetInteractionRuntime()
+{
+    m_interactionResetPending = true;
+    syncInteractionDefinitions();
 }
 
 void Engine::stepInteractions(double dt)
 {
     m_interactionDmx.clear();
     m_deviceDmx.clear();
-    std::vector<InteractionEvent> events;
-    {
-        std::lock_guard<std::mutex> lk(m_interactionEventsMutex);
-        events.swap(m_interactionEvents);
-    }
-    if (m_interactions.empty()) {
-        if (!m_interactionGraph.nodes.empty()) stepInteractionGraph(dt, events);
-        return;
-    }
-    // The program mix and the live input, each read only when an Audio interaction measures its bands
-    auto needsSpectrum = [this](bool input) {
-        const auto needs = [input](const Interaction &it) {
-            return it.source == InteractionSource::Audio && it.audioInput == input && it.audioFeature == Interaction::AudioFeature::Band;
-        };
-        return std::any_of(m_interactions.begin(), m_interactions.end(), [&](const Interaction &it) {
-            return it.enabled && (needs(it) || (!it.xyInputs.empty() && needs(it.xyInputs.front())));
-        });
-    };
-    const AudioAnalysis::Spectrum spectra[2]={needsSpectrum(false)?m_audio->spectrum():AudioAnalysis::Spectrum{},
-                                              needsSpectrum(true)?m_audioInput->spectrum():AudioAnalysis::Spectrum{}};
-    const AudioAnalysis::Values audios[2]={m_audio->analysis(),m_audioInput->analysis()};
-    // The flux of the last hops, read only when an interaction listens for hits (its own detector turns it into a trigger)
-    auto needsFlux = [this](bool input) {
-        const auto needs = [input](const Interaction &it) {
-            return it.source == InteractionSource::Audio && it.audioInput == input && it.audioFeature == Interaction::AudioFeature::Hit;
-        };
-        return std::any_of(m_interactions.begin(), m_interactions.end(), [&](const Interaction &it) {
-            return it.enabled && (needs(it) || (!it.xyInputs.empty() && needs(it.xyInputs.front())));
-        });
-    };
-    const OnsetFlux fluxes[2] = {needsFlux(false) ? m_audio->onsetFlux() : OnsetFlux{}, needsFlux(true) ? m_audioInput->onsetFlux() : OnsetFlux{}};
-    // A show commonly maps the same few audio regions to several layers.
-    // Integrate each exact region once per frame; fixed storage avoids heap work.
-    struct BandSample { bool input; float low, high, value; };
-    std::array<BandSample, 32> bands{};
-    size_t bandCount = 0;
-    auto bandValue = [&](bool input, float low, float high) {
-        for (size_t i = 0; i < bandCount; ++i)
-            if (bands[i].input == input && bands[i].low == low && bands[i].high == high) return bands[i].value;
-        const float value = spectra[input].band(low, high);
-        if (bandCount < bands.size()) bands[bandCount++] = {input, low, high, value};
-        return value;
-    };
-    // An Envelope filter that takes its four numbers from an ADSR control (its Attack, Decay, Sustain, Release follow it)
-    {
-        auto follow = [this](std::vector<InteractionStage> &stages) {
-            for (InteractionStage &stage : stages) {
-                if (stage.kind != InteractionFilter::Envelope || stage.adsrControl.isEmpty()) continue;
-                for (const ShowControl &control : m_controls)
-                    if (control.kind == ShowControl::Kind::Adsr && control.key == stage.adsrControl) {
-                        stage.a = std::max(0.001, control.adsr[0]);
-                        stage.b = std::max(0.001, control.adsr[1]);
-                        stage.c = control.adsr[2];
-                        stage.d = std::max(0.001, control.adsr[3]);
-                        break;
-                    }
-            }
-        };
-        for (Interaction &linked : m_interactions) {
-            follow(linked.filters);
-            follow(linked.sharedFilters);
-            for (Interaction &child : linked.xyInputs) follow(child.filters);
-        }
-    }
-    std::vector<double> values; // reused from one Action to the next: no allocation each frame
-    for (const Interaction &it : m_interactions) {
-        if (it.enabled && it.isAction() && it.xyInputs.empty()) {
-            InteractionRun &run = m_interactionRun[it.id];
-            // Each value the source gives, in order (a key pressed then let go in one frame: both), in its own units
-            values.clear();
-            if (it.source == InteractionSource::Audio) {
-                const AudioAnalysis::Values &audio = audios[it.audioInput];
-                values.push_back(it.audioFeature == Interaction::AudioFeature::Band
-                                     ? bandValue(it.audioInput, float(it.audioLow), float(it.audioHigh))
-                                     : it.audioFeature == Interaction::AudioFeature::Level ? audio.level
-                                     : it.audioFeature == Interaction::AudioFeature::Hit ? run.proc.hit(fluxes[it.audioInput], it, dt)
-                                                                                          : audio.onset);
-            } else if (it.source == InteractionSource::Internal) {
-                const bool control = it.sourceLayer == 0 && it.sourceParam.startsWith(QLatin1String("control/"));
-                if (control) {
-                    for (const auto &event : events) {
-                        if (event.source == InteractionSource::Internal && event.address == it.sourceParam) {
-                            run.lastInternal = event.value;
-                            values.push_back(event.value);
-                        }
-                    }
-                }
-                if (const Parameter *src = findParameter(it.sourceLayer, it.sourceParam)) {
-                    const double x = src->asNumber();
-                    if (std::isfinite(x) && !(x == run.lastInternal)) {
-                        const auto oscOnly = [](const auto &actions) {
-                            return std::all_of(actions.begin(), actions.end(), [](const auto &action) { return action.sendsOsc(); });
-                        };
-                        const bool initialOsc = control && !std::isfinite(run.lastInternal) &&
-                                                oscOnly(it.onTrue) && oscOnly(it.onFalse);
-                        run.lastInternal = x;
-                        if (!initialOsc) values.push_back(x);
-                    }
-                }
-            } else {
-                for (const InteractionEvent &e : events)
-                    if (it.matches(e)) values.push_back(e.value);
-            }
-            for (const double x : values) {
-                if (!std::isfinite(x)) continue;
-                run.proc.input(it, x); // shown (In)
-                if (it.conditions.empty()) { // no test: each value the source gives does the "if true" actions
-                    run.actionMet = true;
-                    for (const InteractionConsequence &c : it.onTrue) runConsequence(c, x);
-                    journal(QStringLiteral("interaction"), QStringLiteral("%1 true").arg(it.id));
-                    continue;
-                }
-                const bool met = it.conditionsMet(x);
-                const bool first = !run.actionMet;
-                if (!first && *run.actionMet == met) continue; // only when the answer changes
-                run.actionMet = met;
-                if (first && !met) continue; // nothing was true before: nothing to undo
-                for (const InteractionConsequence &c : met ? it.onTrue : it.onFalse) runConsequence(c, x);
-                journal(QStringLiteral("interaction"), QStringLiteral("%1 %2").arg(it.id).arg(met ? QStringLiteral("true") : QStringLiteral("false")));
-            }
-            continue;
-        }
-        if (!it.enabled || (it.isAction() && it.xyInputs.empty()) || (it.param.isEmpty() && !it.xyInputs.empty())) continue;
-        InteractionRun &run = m_interactionRun[it.id];
-        if (!it.xyInputs.empty()) {
-            std::array<Parameter *, 2> params{};
-            bool valid = true;
-            for (int axis = 0; axis < 2; ++axis) {
-                auto *p = findParameter(it.layer, it.param + (axis ? "/y" : "/x"));
-                params[size_t(axis)] = p;
-                valid &= p && p->info().pointComponent == axis && p->isNumber() && (p->info().access & ParamInfo::Write);
-            }
-            if (!valid) continue; // no partial write to a replaced source or FX
-            auto evaluate = [&](const Interaction &input, InteractionProcessor &proc, InteractionTargetState &targetState,
-                                std::optional<double> &lastOut, double &lastInternal, Parameter *targetParam) -> std::optional<double> {
-                if (!input.enabled) return std::nullopt;
-                bool freshInput = false;
-                if (input.source == InteractionSource::Audio) {
-                    const auto &audio = audios[input.audioInput];
-                    const double raw = input.audioFeature == Interaction::AudioFeature::Band
-                        ? bandValue(input.audioInput, float(input.audioLow), float(input.audioHigh))
-                        : input.audioFeature == Interaction::AudioFeature::Level ? audio.level
-                        : input.audioFeature == Interaction::AudioFeature::Hit ? proc.hit(fluxes[input.audioInput], input, dt)
-                                                                              : audio.onset;
-                    proc.input(input, raw);
-                    freshInput = true;
-                } else if (input.source == InteractionSource::Internal) {
-                    if (const auto *source = findParameter(input.sourceLayer, input.sourceParam)) {
-                        const double raw = source->asNumber();
-                        if (std::isfinite(raw) && raw != lastInternal) {
-                            lastInternal = raw;
-                            proc.input(input, raw);
-                            freshInput = true;
-                        }
-                    }
-                } else
-                    for (const auto &event : events)
-                        if (input.matches(event) && event.colorComponents == 0) {
-                            proc.input(input, event.value); // preserve raw XY units; never apply RGB byte conversion
-                            freshInput = true;
-                        }
-                const auto output = proc.step(input, dt);
-                if (!output) return std::nullopt;
-                const bool changed = freshInput || !lastOut || std::abs(*lastOut - *output) > 1e-9;
-                lastOut = output;
-                if (!changed) return std::nullopt;
-                const auto info = targetParam->info();
-                return targetState.numberToWrite(input, *output, targetParam->number(),
-                                                  std::max(info.step, 0.01 * std::abs(info.max - info.min)));
-            };
-            const auto x = evaluate(it, run.proc, run.target, run.lastOut, run.lastInternal, params[0]);
-            const auto y = evaluate(it.xyInputs.front(), run.xyY, run.xyYTarget, run.xyYLastOut, run.xyYLastInternal, params[1]);
-            if (it.layer) {
-                const int index = indexOfId(it.layer);
-                if (index < 0 || m_layers[size_t(index)]->locked) continue;
-            }
-            for (int axis = 0; axis < 2; ++axis) {
-                const auto &value = axis ? y : x;
-                if (value && std::isfinite(*value) && params[size_t(axis)]->setNumber(*value) && it.layer)
-                    releaseFromFades(it.layer, params[size_t(axis)]->path());
-            }
-            continue;
-        }
-        bool fresh = false;
-        // Stateless trigger mappings retain every edge in a batch. Continuous
-        // values and filters still advance once per frame with the full dt.
-        Parameter *const target = findParameter(it.layer, it.param);
-        const bool eventTrigger = !it.movesOverTime() && target && target->info().type == ParamInfo::Type::Trigger;
-        // A Toggle counts each press, even several in a frame: the chain takes each value as it comes
-        const bool eachValue = eventTrigger || std::any_of(it.filters.begin(), it.filters.end(), [](const InteractionStage &f) {
-            return f.enabled && f.kind == InteractionFilter::Toggle;
-        });
-        // A whole color: each channel through the chain, but a Toggle (a channel is not pressed)
-        auto colorChain = [](const Interaction &from) {
-            Interaction chain = from;
-            chain.filters.insert(chain.filters.begin(), from.sharedFilters.begin(), from.sharedFilters.end());
-            chain.filters.erase(std::remove_if(chain.filters.begin(), chain.filters.end(),
-                                               [](const InteractionStage &f) { return f.kind == InteractionFilter::Toggle; }),
-                                chain.filters.end());
-            return chain;
-        };
-        Interaction shared;
-        shared.filters = it.sharedFilters;
-        const auto feed = [&](double value) {
-            if (const auto common = run.shared.input(shared, value))
-                run.proc.input(it, *common);
-        };
-        unsigned rises = 0;
-        if (it.source == InteractionSource::Audio) {
-            const AudioAnalysis::Values &audio=audios[it.audioInput];
-            const double x=it.audioFeature==Interaction::AudioFeature::Band?bandValue(it.audioInput,float(it.audioLow),float(it.audioHigh)):
-                it.audioFeature==Interaction::AudioFeature::Level?audio.level:
-                it.audioFeature==Interaction::AudioFeature::Hit?run.proc.hit(fluxes[it.audioInput],it,dt):audio.onset;
-            feed(x);
-            fresh=true;
-        } else if (it.source == InteractionSource::Internal) {
-            if (const Parameter *src = findParameter(it.sourceLayer, it.sourceParam)) {
-                const double x = src->asNumber();
-                if (std::isfinite(x) && !(x == run.lastInternal)) {
-                    run.lastInternal = x;
-                    feed(x);
-                    fresh = true;
-                }
-            } else {
-                // A whole color followed (its address without /r /g /b, with an /a): as an OSC color, each channel goes through its
-                // own chain, one interaction for the three of them
-                if (run.colorPathsFor != it.sourceParam) { // the addresses of its channels, made once
-                    run.colorPathsFor = it.sourceParam;
-                    for (int c = 0; c < 4; ++c) run.colorPaths[size_t(c)] = it.sourceParam + QLatin1Char('/') + QChar("rgba"[c]);
-                }
-                std::array<const Parameter *, 4> channel{};
-                for (int c = 0; c < 4; ++c) channel[size_t(c)] = findParameter(it.sourceLayer, run.colorPaths[size_t(c)]);
-                bool whole = true;
-                for (int c = 0; c < 3; ++c)
-                    whole &= channel[size_t(c)] && channel[size_t(c)]->isNumber() && (channel[size_t(c)]->info().access & ParamInfo::Read);
-                if (whole) {
-                    const int n = channel[3] && channel[3]->isNumber() ? 4 : 3;
-                    std::array<double, 4> now{{0, 0, 0, 1}};
-                    for (int c = 0; c < n; ++c) now[size_t(c)] = std::clamp(channel[size_t(c)]->number(), 0.0, 1.0);
-                    if (!run.lastColorValid || now != run.lastColor) {
-                        run.lastColorValid = true;
-                        run.lastColor = now;
-                        feed(now[0]); // what the scalar chain shows, as an OSC color gives its first channel
-                        run.color = now;
-                        run.colorComponents = n;
-                        const Interaction chain = colorChain(it);
-                        for (int c = 0; c < 4; ++c) run.channels[size_t(c)].input(chain, now[size_t(c)]);
-                        fresh = true;
-                    }
-                }
-            }
-        } else {
-            for (const InteractionEvent &e : events)
-                if (it.matches(e)) {
-                    feed(e.value);
-                    if (eachValue) {
-                        const auto value = run.proc.step(it, 0);
-                        if (eventTrigger) {
-                            const bool above = value && *value > 0.5;
-                            if (above && !run.target.above) ++rises;
-                            run.target.above = above;
-                        }
-                    }
-                    run.color = e.color;
-                    run.colorComponents = e.colorComponents;
-                    if (e.colorComponents >= 3) { // a whole color: each channel through its own chain (no toggle)
-                        const Interaction chain = colorChain(it);
-                        for (int c = 0; c < 4; ++c) run.channels[size_t(c)].input(chain, e.color[size_t(c)]);
-                    }
-                    fresh = true;
-                }
-        }
-        if (const auto value = run.shared.advance(shared, dt)) run.proc.input(it, *value);
-        const std::optional<double> out = run.proc.step(it, dt);
-        if (!out) continue;
-        // A whole color: its channels move on too (a filter keeps moving them after the last message); the alpha
-        // without the master level
-        bool colorMoved = false;
-        if (run.colorComponents >= 3) {
-            Interaction chain = colorChain(it);
-            for (int c = 0; c < 4; ++c) {
-                if (c == 3) chain.master = 1;
-                const std::optional<double> o = run.channels[size_t(c)].step(chain, dt);
-                if (o && (!run.channelOut[size_t(c)] || std::abs(*run.channelOut[size_t(c)] - *o) > 1e-9)) colorMoved = true;
-                run.channelOut[size_t(c)] = o;
-            }
-        }
-        const bool changed = fresh || colorMoved || !run.lastOut || std::abs(*run.lastOut - *out) > 1e-9;
-        run.lastOut = out;
-        const bool dmx = !it.layer && holdsDmxOutput(it.param);
-        if (!changed && !dmx) continue; // nothing new: the target is left to whatever else moves it
-        if (!it.layer && writeInteractionOutput(it.param, *out, false)) continue;
-        if (it.param.isEmpty()) continue; // no target yet: its source and its filters still shown moving
-        if (it.layer) {
-            const int li = indexOfId(it.layer);
-            if (li < 0 || m_layers[size_t(li)]->locked) continue; // a locked layer is left alone
-        }
-        Parameter *p = target; // nothing in between adds or removes a parameter
-        if (!p) {
-            // An ISF color has four scalar Parameter entries but OSC and the
-            // ColorPicker expose the natural group address (param/color).
-            // Resolve that group here without changing scalar parameter storage
-            // or disrupting existing animations, snapshots and presets.
-            const QString prefix = it.param + QLatin1Char('/');
-            std::array<Parameter *, 4> channels{};
-            for (int c = 0; c < 4; ++c)
-                channels[size_t(c)] = findParameter(it.layer, prefix + QChar("rgba"[c]));
-            bool valid = true;
-            for (int c = 0; c < 3; ++c)
-                valid &= channels[size_t(c)] && (channels[size_t(c)]->info().access & ParamInfo::Write) &&
-                         channels[size_t(c)]->info().isNumber();
-            if (!valid) continue;
-            // A whole color (OSC 'r', three / four numbers): each channel through its own chain, then the target
-            // range, with a pick-up on the whole color. Alpha only with Map alpha and a fourth channel (some senders
-            // fill an unused alpha with zero). A single number: a gray, through the usual chain.
-            const bool whole = run.colorComponents >= 3;
-            const int n = whole && it.colorMapAlpha && run.colorComponents >= 4 && channels[3] &&
-                                  (channels[3]->info().access & ParamInfo::Write)
-                              ? 4
-                              : 3;
-            std::array<double, 4> want{{0, 0, 0, 1}}, current{{0, 0, 0, 1}};
-            bool ready = true;
-            for (int c = 0; c < n; ++c) {
-                const std::optional<double> o = whole ? run.channelOut[size_t(c)] : out;
-                if (!o) ready = false;
-                want[size_t(c)] = std::clamp(o.value_or(0), 0.0, 1.0);
-                current[size_t(c)] = channels[size_t(c)]->number();
-            }
-            if (!ready) continue;
-            const double tolerance = 0.004;
-            const std::optional<std::array<double, 4>> w = run.colorTarget.toWrite(it, want, current, n, tolerance);
-            if (!w) continue;
-            for (int c = 0; c < n; ++c) {
-                Parameter *ch = channels[size_t(c)];
-                if (std::abs(ch->number() - (*w)[size_t(c)]) > 1e-6 && ch->setNumber((*w)[size_t(c)]) && it.layer)
-                    releaseFromFades(it.layer, prefix + QChar("rgba"[c]));
-            }
-            continue;
-        }
-        if (!(p->info().access & ParamInfo::Write)) continue;
-        const ParamInfo info = p->info();
-        bool wrote = false;
-        switch (info.type) {
-        case ParamInfo::Type::Float:
-        case ParamInfo::Type::Int: {
-            const double tolerance = std::max(info.step, 0.01 * std::abs(info.max - info.min));
-            if (const std::optional<double> v = run.target.numberToWrite(it, *out, p->number(), tolerance))
-                wrote = p->setNumber(*v);
-            break;
-        }
-        case ParamInfo::Type::Bool: {
-            const bool on = *out >= 0.5;
-            if (on != p->value().toBool()) wrote = p->setValue(on);
-            break;
-        }
-        case ParamInfo::Type::Choice: {
-            if (info.choices.isEmpty()) break;
-            const int n = int(info.choices.size());
-            const int k = std::clamp(int(std::lround(*out)), 0, n - 1); // the one of that index
-            if (!run.choiceSet || k != run.lastChoice) {
-                run.choiceSet = true;
-                run.lastChoice = k;
-                wrote = p->setValue(info.choices[k]);
-            }
-            break;
-        }
-        case ParamInfo::Type::Trigger: {
-            const bool above = *out > 0.5;
-            if (above && !run.target.above) ++rises;
-            run.target.above = above;
-            for (unsigned edge = 0; edge < rises; ++edge) {
-                // An action may reload its source: resolve its address again for
-                // each edge rather than retaining a parameter across actions.
-                if (Parameter *action = findParameter(it.layer, it.param)) wrote |= action->setValue(QVariant());
-            }
-            break;
-        }
-        case ParamInfo::Type::Text: break;
-        }
-        if (wrote && it.layer) releaseFromFades(it.layer, it.param); // a fade running on it lets go
-    }
-    if (!m_interactionGraph.nodes.empty()) stepInteractionGraph(dt, events);
+    syncInteractionDefinitions();
+    for (auto &spectrum : m_interactionSpectrum) spectrum.reset();
+    const QScopedValueRollback stepping(m_steppingInteractions, true);
+    m_interactionRunner.step(dt);
 }
 
 // ---------------------------------------------------------------------------
@@ -979,6 +438,7 @@ void Engine::stepInteractions(double dt)
 // ---------------------------------------------------------------------------
 void Engine::interactionValuesTouched()
 {
+    m_interactionDefinitionsDirty = true;
     if (m_interactionValuesPending.exchange(true)) return; // one is on its way
     QMetaObject::invokeMethod(this, "notifyInteractionValuesChanged", Qt::QueuedConnection);
 }
@@ -1064,6 +524,12 @@ void Engine::makeInteractionParams()
                 sLo = p->info().min;
                 sHi = p->info().max;
             }
+        }
+        if (it.source == InteractionSource::Device) {
+            const auto device = m_deviceInputParams.find(it.sourceLayer);
+            if (device != m_deviceInputParams.end())
+                for (const auto &p : device->second)
+                    if (p.path == it.sourceParam) { sLo = p.min; sHi = p.max; break; }
         }
         if (const Parameter *p = lookup(root.layer, root.xyInputs.empty() ? root.param : root.param + (axis ? "/y" : "/x")); p && p->isNumber()) {
                 tLo = p->info().min;
@@ -1206,7 +672,7 @@ void Engine::makeInteractionParams()
         choice(
             QStringLiteral("source/kind"), QStringLiteral("Source"),
             {QStringLiteral("keyboard"), QStringLiteral("midi"), QStringLiteral("osc"), QStringLiteral("internal"),
-             QStringLiteral("audio")},
+             QStringLiteral("audio"), QStringLiteral("device")},
             [](const Interaction &x) { return int(x.source); },
             [](Interaction &x, int k) { x.source = InteractionSource(k); });
         text(QStringLiteral("source/key"), QStringLiteral("Key"), [](const Interaction &x) { return x.key; },
@@ -1229,6 +695,10 @@ void Engine::makeInteractionParams()
         text(QStringLiteral("source/internal"), QStringLiteral("Follows"),
              [valueRef](const Interaction &x) { return valueRef(x.sourceLayer, x.sourceParam); },
              [parseRef](Interaction &x, const QString &v) { parseRef(v, &x.sourceLayer, &x.sourceParam); });
+        if (it.source == InteractionSource::Device)
+            text(QStringLiteral("source/device"), QStringLiteral("Device address"),
+                 [valueRef](const Interaction &x) { return valueRef(x.sourceLayer, x.sourceParam); },
+                 [parseRef](Interaction &x, const QString &v) { parseRef(v, &x.sourceLayer, &x.sourceParam); });
         if (it.source == InteractionSource::Audio)
         number(QStringLiteral("source/audio/low"),QStringLiteral("Audio Low Hz"),20,20000,20,[](Interaction &x)->double &{return x.audioLow;}).limits(20,20000);
         if (it.source == InteractionSource::Audio)

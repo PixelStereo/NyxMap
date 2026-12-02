@@ -136,7 +136,7 @@ constexpr int kGroupRole = Qt::UserRole + 1; // an item of a group: its id (an i
 
 constexpr char kMime[] = "application/x-nyxmap-interaction-settings";
 const InteractionSource kKinds[] = {InteractionSource::Keyboard, InteractionSource::Midi,  InteractionSource::Osc,
-                                    InteractionSource::Internal, InteractionSource::Audio};
+                                    InteractionSource::Internal, InteractionSource::Audio, InteractionSource::Device};
 
 // A frame that tells when it is clicked (where no child takes the click): a filter selected
 class ClickFrame : public QFrame
@@ -537,6 +537,11 @@ QString InteractionPanel::describe(const Interaction &it) const
         return it.oscAddress.isEmpty() ? QStringLiteral("OSC (no address)")
                                        : QStringLiteral("OSC %1").arg(it.oscAddress) + (it.oscArgument ? QStringLiteral(" [%1]").arg(it.oscArgument) : QString());
     case InteractionSource::Internal: return showmenu::valueLabel(m_engine, it.sourceLayer, it.sourceParam, QStringLiteral("(no source)"));
+    case InteractionSource::Device: {
+        if (it.sourceParam.isEmpty()) return QStringLiteral("(no device address)");
+        const QString name = m_engine->devices().nameOf(it.sourceLayer);
+        return QStringLiteral("%1 · %2").arg(name.isEmpty() ? QStringLiteral("Device %1").arg(it.sourceLayer) : name, it.sourceParam);
+    }
     case InteractionSource::Audio: {Interaction named=it;named.name.clear();return named.label();}
     }
     return QString();
@@ -927,6 +932,10 @@ void InteractionPanel::applyLearned(const InteractionEvent &ev)
         input.oscAddress = e->address;
         input.oscArgument = e->argument;
         break;
+    case InteractionSource::Device:
+        input.sourceLayer = e->holder;
+        input.sourceParam = e->address;
+        break;
     case InteractionSource::Audio:
     case InteractionSource::Internal: break;
     }
@@ -1208,6 +1217,9 @@ std::pair<double, double> InteractionPanel::sourceSpan(const Interaction &it) co
         if (info.type == ParamInfo::Type::Choice) return {0.0, double(std::max(1, int(info.choices.size()) - 1))};
         if (info.isNumber()) return {info.min, info.max};
     }
+    if (it.source == InteractionSource::Device)
+        for (const auto &param : m_engine->devices().params(it.sourceLayer))
+            if (param.path == it.sourceParam) return {param.min, param.max};
     return {0.0, 1.0};
 }
 
@@ -1513,6 +1525,29 @@ void InteractionPanel::rebuildSettings()
             attachPreset({gap},{QStringLiteral("source/audio/gap")});
             form->addRow(QString(),note(QStringLiteral("A pulse of 40 ms at the hit's velocity: add an Envelope filter for a flash or an impact.")));
         }
+        break;
+    }
+    case InteractionSource::Device: {
+        auto *source = new QToolButton;
+        source->setText(describe(it));
+        source->setPopupMode(QToolButton::InstantPopup);
+        source->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        source->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *menu = new QMenu(source);
+        source->setMenu(menu);
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, edit, device = it.sourceLayer, path = it.sourceParam] {
+            clearInteractionMenu(menu);
+            pxs::devices::addDeviceSources(menu, m_engine->devices(), this,
+                [this, edit](quint64 id, const ParamInfo &param) {
+                    edit(QStringLiteral("Change Device Source"), [id, path = param.path](Interaction &x) {
+                        x.sourceLayer = id;
+                        x.sourceParam = path;
+                    });
+                    rebuildSettings();
+                }, device, path);
+        });
+        form->addRow(QStringLiteral("Device address"), source);
+        attachPreset({source}, {QStringLiteral("source/device")});
         break;
     }
     case InteractionSource::Internal: {

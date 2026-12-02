@@ -1,3 +1,4 @@
+#include <pxs/InteractionCore.h>
 #include "AnimationDrivers.h"
 #include "Engine.h"
 #include "InteractionPanel.h"
@@ -82,14 +83,14 @@ int main(int argc, char **argv)
         smooth.tracks.front().filters = {average};
         Interaction config;
         config.filters = {average};
-        InteractionProcessor reference;
-        reference.input(config, .1);
-        reference.step(config, 0);
+        pxs::core::interaction::Processor reference;
+        reference.input(pxs::interaction::toCore(config), .1);
+        reference.step(pxs::interaction::toCore(config), 0);
         e.setLayerAnim(smoothId, "opacity", &smooth);
         for (int tick = 1; tick <= 4; ++tick) {
             const double raw = smooth.tracks.front().valueAt(tick * .1, tick * .1);
-            reference.input(config, raw);
-            const double expected = reference.step(config, .1).value();
+            reference.input(pxs::interaction::toCore(config), raw);
+            const double expected = reference.step(pxs::interaction::toCore(config), .1).value();
             e.advanceFades(.1);
             check(e.animParamValue(smoothId, "opacity", &value) && near(value, expected),
                   "animation smoothing retains the existing processor history across frames");

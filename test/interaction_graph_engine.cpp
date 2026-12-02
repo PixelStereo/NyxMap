@@ -2,7 +2,9 @@
 #include "OscCodec.h"
 #include "InteractionOutput.h"
 #include "SequenceFeedback.h"
+#include <pxs/Midi.h>
 #include <atomic>
+#include <QFile>
 #include <QThread>
 #include <QNetworkDatagram>
 #include <QUdpSocket>
@@ -209,6 +211,65 @@ int main(int argc, char **argv)
         check(!sawOpacity(false), "and not again");
     }
     feedback.setEnabled(false);
+
+    // An OSC message received on a device's IN patch drives an ordinary interaction.
+    {
+        QUdpSocket probe;
+        check(probe.bind(QHostAddress::LocalHost, 0), "reserve a port for the device OSC input");
+        auto endpoint = *pxs::core::device::defaultEndpoint(pxs::devices::Kind::Osc);
+        endpoint.port = probe.localPort();
+        probe.close();
+        auto device = *pxs::core::device::defaultDevice(pxs::devices::Kind::Osc);
+        device.name = "OSC input";
+        pxs::devices::Address address;
+        address.path = "/opacity";
+        device.addresses = {address};
+        const auto port = engine.devices().addEndpoint(endpoint);
+        device.patches = {{port, pxs::devices::Direction::In}};
+        const auto id = engine.devices().add(device);
+        auto mapping = Interaction::made(InteractionSource::Device);
+        mapping.sourceLayer = id;
+        mapping.sourceParam = "/opacity";
+        mapping.layer = aid;
+        mapping.param = "opacity";
+        engine.addInteraction(mapping);
+        const auto packet = osc::encode({QStringLiteral("/opacity"), QStringLiteral("f"), {0.375f}});
+        check(engine.devices().online(id) && probe.writeDatagram(packet, QHostAddress::LocalHost, endpoint.port) == packet.size(),
+              "send OSC to the device");
+        app.processEvents();
+        engine.renderFrame();
+        double value = 0;
+        check(engine.devices().value(id, "/opacity", &value) && value == .375 &&
+              engine.parameterValue(aid, "opacity").toDouble() == .375, "a device address routes into the interaction runner");
+    }
+
+    bool virtualMidi = pxs::midi::available() && pxs::midi::virtualPorts();
+#ifdef Q_OS_LINUX
+    virtualMidi = virtualMidi && QFile::exists(QStringLiteral("/dev/snd/seq"));
+#endif
+    if (virtualMidi) {
+        engine.newProject();
+        const auto id = engine.devices().applicationMidiDevice();
+        const auto *device = engine.devices().find(id);
+        check(device && engine.devices().online(id), "NyxMap's virtual MIDI device is online");
+        pxs::midi::Output external;
+        const bool opened = external.open(QStringLiteral("NyxMap Midi In"), &error);
+        check(opened, "an external sender opens NyxMap Midi In");
+        if (opened) {
+            engine.setInteractionLearn(true, InteractionSource::Midi);
+            external.send(pxs::midi::controlChange(2, 21, .5));
+            std::vector<InteractionEvent> learned;
+            for (int i = 0; i < 100 && learned.empty(); ++i) {
+                app.processEvents();
+                learned = engine.takeLearnedInteractions(0);
+                if (learned.empty()) QThread::msleep(5);
+            }
+            engine.setInteractionLearn(false);
+            check(learned.size() == 1 && learned.front().port == QStringLiteral("NyxMap Midi In") &&
+                  learned.front().channel == 2 && learned.front().number == 21,
+                  "MIDI learn sees the application's virtual input by name");
+        }
+    }
     engine.shutdown();
     return failures ? 1 : 0;
 }

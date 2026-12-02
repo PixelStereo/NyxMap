@@ -8,8 +8,12 @@ void Engine::updateDeviceConfiguration()
 {
     const QJsonObject json = m_devices->toJson();
     std::map<quint64, pxs::devices::Device> dmx;
-    for (const auto *device : m_devices->all())
+    std::map<quint64, std::vector<ParamInfo>> inputs;
+    for (const auto *device : m_devices->all()) {
         if (device->kind == pxs::devices::Kind::Dmx) dmx.emplace(device->id, *device);
+        if (std::any_of(device->patches.begin(), device->patches.end(), [](const auto &patch) { return patch.direction == pxs::devices::Direction::In; }))
+            inputs.emplace(device->id, m_devices->params(device->id));
+    }
 
     bool edited;
     {
@@ -17,15 +21,9 @@ void Engine::updateDeviceConfiguration()
         edited = json.value("devices") != m_deviceJson.value("devices");
         m_deviceJson = json;
         m_dmxDevices = std::move(dmx);
+        m_deviceInputParams = std::move(inputs);
         // A device can become reachable after the interaction's source has stopped moving.
-        for (const auto &interaction : m_interactions) {
-            if (interaction.layer || !interaction.param.startsWith(QLatin1String("output/device/"))) continue;
-            const auto run = m_interactionRun.find(interaction.id);
-            if (run != m_interactionRun.end()) run->second.lastOut.reset();
-        }
-        for (const auto &node : m_interactionGraph.nodes)
-            if (!node.settings.layer && node.settings.param.startsWith(QLatin1String("output/device/")))
-                m_graphLastOutputs.erase(node.id);
+        m_interactionOutputsDirty = true;
         for (auto *levels : {&m_deviceDmxActions, &m_timelineDeviceDmx}) {
             for (auto it = levels->begin(); it != levels->end();) {
                 const auto device = m_dmxDevices.find(it->first.first);

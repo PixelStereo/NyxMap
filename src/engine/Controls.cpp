@@ -152,13 +152,10 @@ void Engine::remapControlKeys(const QHash<QString, QString> &keys)
     }
     if (!m_interactionGraph.nodes.empty()) {
         remapGraph(m_interactionGraph);
-        m_graphProcessor.configure(m_interactionGraph);
-        ++m_graphRevision;
-        m_graphLastOutputs.clear();
+        m_interactionGraphDirty = true;
     }
-    std::lock_guard<std::mutex> lock(m_interactionEventsMutex);
-    for (auto &event : m_interactionEvents)
-        if (event.source == InteractionSource::Internal) remap(0, event.address);
+    m_interactionDefinitionsDirty = true;
+    m_interactionRunner.remapControlEvents([&](QString &path) { remap(0, path); });
 }
 
 bool Engine::setControlsJson(const QJsonArray &a, QString *error, bool remapKeys)
