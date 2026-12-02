@@ -216,7 +216,9 @@ int runStepFadeTests(Engine &e)
     }
     Sequencer::Step scaledStep;
     scaledStep.snapshot = snapId;
-    scaledStep.setFade(fadeOf(4, StepFade::Mode::Scale));
+    StepFade scaledFade = fadeOf(4, StepFade::Mode::Scale);
+    scaledFade.modeSet = true; // a mode that is not Follow is always the step's own: that is what reading it back says
+    scaledStep.setFade(scaledFade);
     scaledStep.next = Sequencer::StepContinue::AutoFollow;
     check(near(seq.stepDuration(scaledStep), 4), "Scale: the step lasts its time");
     const Sequencer::Step read = Sequencer::stepFromJson(Sequencer::stepToJson(scaledStep));
