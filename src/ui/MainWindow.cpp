@@ -568,7 +568,11 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         "#showWorkspace QLineEdit:focus { border-color: #3d5c63; }"
         "#showWorkspace QTreeView, #showWorkspace QTableView { background: #16161b; alternate-background-color: #1a1a1f; border: 0; }"
         "#showWorkspace QTableView { gridline-color: #212127; }"
-        "#showWorkspace QTreeView, #showWorkspace QTableView { selection-background-color: #1b2c31; selection-color: #ececf0; }"));
+        "#showWorkspace QTreeView, #showWorkspace QTableView { selection-background-color: #1b2c31; selection-color: #ececf0; }"
+        "#showWorkspace QTreeView::item { min-height: 26px; }"
+        "#showLibraryColumn QPushButton { border: 1px solid #34343b; border-radius: 6px; background: #1f1f25; padding: 4px 9px; }"
+        "#showLibraryColumn QPushButton:hover { background: #26262d; border-color: #4a4a52; }"
+        "#showLibraryColumn QPushButton:disabled { color: #6a6a72; background: #1a1a1f; }"));
     auto *workspaceLayout = new QVBoxLayout(workspace);
     workspaceLayout->setContentsMargins(0, 0, 0, 0);
     workspaceLayout->setSpacing(0);
