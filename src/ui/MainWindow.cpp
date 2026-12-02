@@ -645,7 +645,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     // it is worked), the sequences a wide list of steps
     struct SplitMemory {
         QList<int> byTab[3];
-        int tab = kSequencesTab;
+        int tab = 0; // the sequences' tab (a local class does not see the enumerators above for MSVC: no kSequencesTab here)
     };
     auto memory = std::make_shared<SplitMemory>();
     connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages, editorScroll, bottomRow, memory](int tab) {
