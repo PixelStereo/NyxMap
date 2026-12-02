@@ -85,6 +85,15 @@ int main(int argc, char **argv)
     app.processEvents();
     check(tabs->currentIndex() == 1, "another row of the library: its values");
 
+    // A step that recalls it asks for its content: the library chooses it
+    {
+        library->setCurrentItem(nullptr);
+        app.processEvents();
+        panel.selectContent(false, cueId);
+        app.processEvents();
+        QTreeWidgetItem *now = library->currentItem();
+        check(now && now->data(0, Qt::UserRole + 6).toULongLong() == cueId, "selectContent chooses the snapshot in the list");
+    }
     // A line of the timing, double-clicked: the values it stands for, in the sheet
     {
         tabs->setCurrentIndex(0);

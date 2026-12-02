@@ -1,3 +1,4 @@
+#include "Commands.h"
 #include "Naming.h"
 #include "SequencePanel.h"
 #include "FittedTableHeader.h"

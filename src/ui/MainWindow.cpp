@@ -631,6 +631,10 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     inspector->setValuePanels(m_snapshots->valuesPanel(), m_snapshots->detailPanel());
     connect(m_snapshots, &SnapshotPanel::valueSelected, inspector, &StepInspector::showValue);
     connect(inspector, &StepInspector::valuesRequested, m_snapshots, &SnapshotPanel::revealValue); // a line of the timing: its values
+    connect(inspector, &StepInspector::contentRequested, this, [this](bool preset, quint64 id) { // a step: to the values of what it recalls
+        m_workspaceTabs->setCurrentIndex(1); // the library
+        m_snapshots->selectContent(preset, id);
+    });
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
     connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);

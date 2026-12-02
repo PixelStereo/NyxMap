@@ -10,6 +10,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QShortcut>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QUndoStack>
@@ -157,6 +158,15 @@ int main(int argc, char **argv)
             QApplication::sendEvent(snapshotValues, &down);
             QWidget *next = panel.detailPanel()->focusWidget();
             check(ask.isAccepted() && next && next != panel.detailPanel(), "Return in the sheet: the editor of the value takes the focus");
+            // Esc in the editor: back to the sheet
+            QShortcut *back = nullptr;
+            for (QShortcut *s : panel.detailPanel()->findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly))
+                if (s->key() == QKeySequence(Qt::Key_Escape)) back = s;
+            check(back != nullptr, "the editor has an Esc");
+            if (back) {
+                emit back->activated();
+                check(panel.window()->focusWidget() == snapshotValues, "Esc in the editor gives the focus back to the sheet");
+            }
         }
     }
     // The values that differ between two contents

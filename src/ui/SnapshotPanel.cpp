@@ -755,11 +755,17 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         refreshStatus();
     });
     connect(m_changedOnly, &QPushButton::toggled, this, [this](bool) { applyChangedOnly(); });
-    // Return in the sheet goes on to the editor of the value chosen (its first field), as a form does
+    // Return in the sheet goes on to the editor of the value chosen (its first field), as a form does; Esc there comes back to the sheet
     for (QTreeWidget *sheet : {m_layers, m_presetValues}) new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
+
 
     // --- The selected value
     m_detail = new QWidget;
+    {   // Esc in the editor of a value: back to the sheet (the keys of the sheet that lead here are above)
+        auto *back = new QShortcut(QKeySequence(Qt::Key_Escape), m_detail);
+        back->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(back, &QShortcut::activated, this, [this] { (m_middle->currentIndex() == 1 ? m_presetValues : m_layers)->setFocus(Qt::TabFocusReason); });
+    }
     m_detailLayout = new QVBoxLayout(m_detail);
     m_detailLayout->setContentsMargins(8, 0, 0, 0);
 
@@ -1270,6 +1276,18 @@ void SnapshotPanel::applyChangedOnly()
         return any;
     };
     for (int k = 0; k < tree->topLevelItemCount(); ++k) walk(tree->topLevelItem(k));
+}
+
+void SnapshotPanel::selectContent(bool preset, quint64 id)
+{
+    const int role = preset ? PresetRole : SnapshotRole;
+    for (QTreeWidgetItemIterator it(m_list); *it; ++it)
+        if ((*it)->data(0, role).toULongLong() == id) {
+            for (QTreeWidgetItem *p = (*it)->parent(); p; p = p->parent()) p->setExpanded(true); // its group open
+            m_list->scrollToItem(*it);
+            m_list->setCurrentItem(*it);
+            return;
+        }
 }
 
 void SnapshotPanel::revealValue(const QString &owner, const QString &path)

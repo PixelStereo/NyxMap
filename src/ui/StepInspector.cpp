@@ -393,8 +393,17 @@ void StepInspector::build()
     m_copyHere->setStyleSheet(QStringLiteral("QPushButton { color:#ffd9a0; border:1px solid #6b5230; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
     m_copyHere->hide();
     connect(m_copyHere, &QPushButton::clicked, this, [this] { m_sequences->makeLocalCopy(); });
+    m_editContent = new QPushButton(QStringLiteral("Edit content"));
+    m_editContent->setObjectName(QStringLiteral("stepEditContent"));
+    m_editContent->setFlat(true);
+    m_editContent->setCursor(Qt::PointingHandCursor);
+    m_editContent->setToolTip(QStringLiteral("Go to the values of what this step recalls, in the library"));
+    m_editContent->setStyleSheet(QStringLiteral("QPushButton { color:#a4a4ae; border:1px solid #3a3a42; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
+    m_editContent->hide();
+    connect(m_editContent, &QPushButton::clicked, this, [this] { if (m_valid && m_mode == Mode::Step) emit contentRequested(m_preset, m_id); });
     nameRow->addWidget(m_usedIn);
     nameRow->addWidget(m_copyHere);
+    nameRow->addWidget(m_editContent);
     nameRow->addStretch();
     hv->addLayout(nameRow);
     m_tabs = new QTabBar;
@@ -993,6 +1002,7 @@ void StepInspector::fillHeader()
         m_nameLabel->setText(QString());
         m_usedIn->hide();
         m_copyHere->hide();
+        m_editContent->hide();
         m_tabs->setEnabled(false);
         return;
     }
@@ -1004,6 +1014,7 @@ void StepInspector::fillHeader()
         m_nameLabel->setText(m_name);
         m_usedIn->hide();
         m_copyHere->hide();
+        m_editContent->hide();
         m_tabs->setEnabled(false);
         return;
     }
@@ -1021,6 +1032,7 @@ void StepInspector::fillHeader()
     const size_t uses = m_multi ? 0 : usagesOf(m_preset, m_id).size();
     m_usedIn->setVisible(step && !m_multi && uses > 1);
     m_copyHere->setVisible(step && !m_multi && uses > 1); // shared with others: a copy of its own is offered
+    m_editContent->setVisible(step && !m_multi);
     m_usedIn->setText(QStringLiteral("Used in %1 steps").arg(uses));
 }
 

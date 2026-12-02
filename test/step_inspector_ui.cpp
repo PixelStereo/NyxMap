@@ -273,6 +273,25 @@ int main(int argc, char **argv)
     check(usage && usage->count() == 2 && !usage->isHidden(), "the library item lists the two steps that use it");
     check(lanes->topLevelItemCount() >= 1, "and its stored timing");
 
+    // From a step to the values of what it recalls
+    {
+        inspector.showStep();
+        steps->setCurrentCell(0, 1);
+        QCoreApplication::processEvents();
+        bool asked = false, askedPreset = true;
+        quint64 askedId = 0;
+        auto link = QObject::connect(&inspector, &StepInspector::contentRequested, &inspector, [&](bool preset, quint64 id) {
+            asked = true;
+            askedPreset = preset;
+            askedId = id;
+        });
+        auto *edit = button("stepEditContent");
+        check(edit && edit->isVisibleTo(&inspector), "a step offers to edit its content");
+        if (edit) edit->click();
+        check(asked && !askedPreset && askedId == current(0).snapshot, "and names the snapshot it recalls");
+        QObject::disconnect(link);
+    }
+
     // A step that shares its snapshot with another: a copy of its own
     {
         inspector.showStep();

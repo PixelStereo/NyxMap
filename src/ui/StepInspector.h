@@ -40,6 +40,8 @@ signals:
     // A line of the timing of a library item was double-clicked: the value it stands for (the owner, "layer:12", and an address of
     // the line) is to be shown in the sheet
     void valuesRequested(const QString &owner, const QString &path);
+    // The step's content is to be edited: the snapshot or preset it recalls, to be chosen in the library
+    void contentRequested(bool preset, quint64 id);
 
 public slots:
     void showProfile(quint64 id);              // a timing profile, edited here
@@ -111,6 +113,7 @@ private:
     QLabel *m_crumb = nullptr, *m_chipLabel = nullptr, *m_nameLabel = nullptr, *m_placeholder = nullptr;
     QPushButton *m_usedIn = nullptr;
     QPushButton *m_copyHere = nullptr; // Copy for this step: shared content, a copy of its own
+    QPushButton *m_editContent = nullptr; // Edit content: from a step to the values of what it recalls
     QTabBar *m_tabs = nullptr;
     QStackedWidget *m_pages = nullptr;
     QWidget *m_timing = nullptr, *m_top = nullptr, *m_card = nullptr;
