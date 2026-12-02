@@ -358,7 +358,7 @@ SetStructure::SetStructure(Engine *e, const LayerTree &before, const LayerTree &
 }
 
 RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, double fadeOverride)
-    : RecallSnapshot(e, snapshot, StepFade{fadeOverride, StepFade::Mode::Follow, -1})
+    : RecallSnapshot(e, snapshot, StepFade{fadeOverride, StepFade::Mode::Follow, -1, {}})
 {
 }
 
