@@ -135,7 +135,7 @@ int runShowControlUiTests(Engine &engine)
         auto *workspaceTabs = window.findChild<QTabBar *>("showWorkspaceTabs");
         auto *bottomPages = window.findChild<QStackedWidget *>("showBottomPages");
         auto *left = window.findChild<QTabWidget *>("workspaceLeftTabs");
-        check(workspaceTabs && workspaceTabs->count() == 3 && workspaceTabs->tabText(0) == "Sequences" && bottomPages,
+        check(workspaceTabs && workspaceTabs->count() == 2 && workspaceTabs->tabText(0) == "Sequences" && bottomPages,
               "Sequences is the first tab of the workspace");
         check(left && left->indexOf(window.findChild<QWidget *>("sequenceEditorScroll")) < 0,
               "the sequence editor is not a tab of the left column");
@@ -172,22 +172,15 @@ int runShowControlUiTests(Engine &engine)
             for (auto *b : sequences->findChildren<QPushButton *>()) timelinesButton = timelinesButton || b->text().startsWith("Timelines");
             check(!timelinesButton, "no Timelines button");
             check(!sequences->findChild<TimelineActivity *>(), "the timelines' view left the panel");
-            // Edit mode at hand, the sequence's other properties and the tempo behind ⚙
+            // Edit mode at hand, the sequence's other properties and the tempo on the same line
             auto *editMode = sequences->findChild<QWidget *>("sequenceEditMode");
             check(editMode && editMode->isVisibleTo(sequences), "Edit mode stays in the panel");
-            auto *settings = sequences->findChild<QPushButton *>("sequenceSettings");
-            auto *popup = sequences->findChild<QWidget *>("sequenceSettingsPopup");
-            check(settings && popup && !popup->isVisible(), "the settings, closed");
+            check(!sequences->findChild<QWidget *>("sequenceSettings") && !sequences->findChild<QWidget *>("sequenceSettingsPopup"), "no settings button");
             for (const char *name : {"sequenceTracking", "sequenceBeats", "sequenceClock", "clockBpm"}) {
-                auto *field = popup ? popup->findChild<QWidget *>(name) : nullptr;
-                check(field && field->isVisibleTo(popup), "the sequence's properties are behind the settings button");
+                auto *field = sequences->findChild<QWidget *>(name);
+                check(field && field->isVisibleTo(sequences), "the sequence's properties are on the toolbar's line");
             }
-            if (settings && popup) {
-                settings->click();
-                qApp->processEvents();
-                check(popup->isVisible(), "the settings button opens them");
-                popup->hide();
-            }
+            check(menu && menu->sizeHint().width() < 260, "the sequence menu is small (20 characters)");
             // GO and GO BACK here too, not taking the focus from the steps
             auto *goHere = sequences->findChild<QPushButton *>("sequenceGo");
             auto *backHere = sequences->findChild<QPushButton *>("sequenceBack");
@@ -289,7 +282,7 @@ int runShowControlUiTests(Engine &engine)
         window.resize(1600, 980);
         qApp->processEvents();
         auto *tabsBar = window.findChild<QTabBar *>("showWorkspaceTabs");
-        auto *library = window.findChild<QWidget *>("showLibraryColumn");
+        auto *library = window.findChild<QWidget *>("libraryRail");
         auto *librarySplit = window.findChild<QSplitter *>("showLibrarySplit");
         check(tabsBar && library && librarySplit, "the library");
         if (tabsBar && library && librarySplit) {

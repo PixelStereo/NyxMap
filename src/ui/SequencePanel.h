@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine.h"
 #include <QPersistentModelIndex>
+#include <QHBoxLayout>
 #include <QWidget>
 
 class Engine;
@@ -70,6 +71,7 @@ public:
         int sequence = -1;
         QString number;   // "4", "2.2"
         quint64 snapshot = 0, preset = 0;
+        quint64 prevSnapshot = 0, prevPreset = 0; // what the step before it recalls (none: the first one)
         StepFade fade;
     };
     CurrentStep currentStep() const;
@@ -104,8 +106,6 @@ protected:
     void resizeEvent(QResizeEvent *e) override;     // the library on the left goes where the steps need the room
 
 private:
-    void refreshStepChanges();
-    QPlainTextEdit *m_stepChanges = nullptr;
     LibraryRail *m_rail = nullptr;
     class QVBoxLayout *m_stepsColumn = nullptr;
     void addFromRail(int kind, quint64 id);
@@ -123,6 +123,11 @@ private:
     void copySteps(bool cut = false);
     void pasteSteps();
     void duplicateSteps();
+    void relayoutToolbar();
+    QHBoxLayout *toolsLayout() const; // the flags, the clock when it fits, Edit mode
+    void showEvent(QShowEvent *e) override;
+    QWidget *m_clockBar = nullptr; // the show's clock: source, tempo, tap, beat
+    QHBoxLayout *m_toolbar = nullptr, *m_clockRow = nullptr;
     Sequencer::Step *stepAt(Sequencer::Sequence &s, int row) const;
     Sequencer::Step *targetAt(Sequencer::Sequence &s, int row) const;
     void insertStep(int row, bool before, quint64 snapshot = 0);
@@ -151,7 +156,7 @@ private:
     QPersistentModelIndex m_disclosurePress;
     QLabel *m_status; // the step played, and whether something changed since
     bool m_modified = false;
-    QPushButton *m_add, *m_dup, *m_del, *m_stepAdd, *m_stepDel, *m_up, *m_down, *m_stop, *m_stopAll, *m_go, *m_back;
+    QPushButton *m_add, *m_dup, *m_del, *m_stop, *m_stopAll, *m_go, *m_back;
     bool m_filling = false;
     std::vector<Sequencer::Run> m_runs; // the steps on their way, drawn in their time columns
     int m_position = -1, m_upcoming = -1; // the step played (green frame) and the one GO plays (red frame)

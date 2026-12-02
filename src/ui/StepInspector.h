@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine.h"
 #include "SequencePanel.h"
+#include "SnapshotPanel.h"
 
 #include <QSet>
 #include <QWidget>
@@ -16,6 +17,7 @@ class QStackedWidget;
 class QTabBar;
 class QToolButton;
 class QVBoxLayout;
+class QTableWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class NumberBox;
@@ -34,7 +36,7 @@ public:
     // The sheet of what a snapshot or a preset holds (its values, with their times) and under it the editor of the value
     // chosen (its value, time, delay and curve), in the Value tab: the inspector of the library's content holds them, as it
     // holds its timing
-    void setValuePanels(QWidget *sheet, QWidget *detail);
+    void setValuePanels(QWidget *sheet);
 
 signals:
     // A line of the timing of a library item was double-clicked: the value it stands for (the owner, "layer:12", and an address of
@@ -42,6 +44,12 @@ signals:
     void valuesRequested(const QString &owner, const QString &path);
     // The step's content is to be edited: the snapshot or preset it recalls, to be chosen in the library
     void contentRequested(bool preset, quint64 id);
+    // The Edit view of a step's content: the snapshot or preset it recalls is to be chosen in the library, for its values to show here
+    // (the library keeps its tab, and the inspector stays on the step)
+    void contentEditRequested(bool preset, quint64 id);
+    // The library's content shown here is to be played (out of any sequence), or to take the show as it is now
+    void playRequested(bool preset, quint64 id);
+    void updateRequested(bool preset, quint64 id);
 
 public slots:
     void showProfile(quint64 id);              // a timing profile, edited here
@@ -62,7 +70,12 @@ private:
     void fillCard();
     void fillLanes();
     void fillUsage();
-    void fillContentTab();
+    void fillContentTab();                         // the Content tab: the comparison, or the sheet when it is edited
+    void computeCompare();                         // the rows of the comparison (with the show, the step before, another)
+    void updateVs();                               // the bar under the tabs: how many values differ
+    void chooseCompare(int mode);                  // 0 the show, 1 the step before, 2 another (asked in a menu)
+    void setEditing(bool on);                      // the content's sheet in place of the comparison, with its banner
+    void refreshLive();                            // the show moved: the comparison follows
     void updateBulk();
     std::vector<Usage> usagesOf(bool preset, quint64 id) const;
     void edit(const std::function<void(StepFade &)> &change); // the step's timing changed: one undo step
@@ -95,6 +108,10 @@ private:
     std::vector<SequenceWindow::CurrentStep> m_selected;
     bool m_preset = false;
     quint64 m_id = 0;
+    quint64 m_prevSnapshot = 0, m_prevPreset = 0; // what the step before the one shown recalls
+    bool m_holdStep = false;      // the library is being asked to select the step's content: the inspector stays on the step
+    bool m_editShown = false, m_editPreset = false;
+    quint64 m_editId = 0;         // the content the sheet was last asked to show for the Edit view
     QString m_number;          // the step's, in the list
     QString m_name, m_chip;
     StepFade m_fade;           // what the step says (or the profile's, or none): what is edited
@@ -110,10 +127,9 @@ private:
     QWidget *m_profileRow = nullptr;
     QComboBox *m_profileBox = nullptr;
     QPushButton *m_profileEdit = nullptr, *m_profileRename = nullptr, *m_profileDelete = nullptr;
-    QLabel *m_crumb = nullptr, *m_chipLabel = nullptr, *m_nameLabel = nullptr, *m_placeholder = nullptr;
+    QLabel *m_crumb = nullptr, *m_nameLabel = nullptr, *m_placeholder = nullptr;
     QPushButton *m_usedIn = nullptr;
     QPushButton *m_copyHere = nullptr; // Copy for this step: shared content, a copy of its own
-    QPushButton *m_editContent = nullptr; // Edit content: from a step to the values of what it recalls
     QTabBar *m_tabs = nullptr;
     QStackedWidget *m_pages = nullptr;
     QWidget *m_timing = nullptr, *m_top = nullptr, *m_card = nullptr;
@@ -123,7 +139,28 @@ private:
     QWidget *m_valuePage = nullptr;   // the Value tab: what the content holds, and the value chosen in the library
     QVBoxLayout *m_valueLayout = nullptr;
     class QSplitter *m_valueSplit = nullptr;
-    QLabel *m_valueCaption = nullptr;
+    QFrame *m_band = nullptr;                    // what is edited, as wide as the inspector, in the colour of its kind
+    QLabel *m_scope = nullptr;
+    QPushButton *m_bandPlay = nullptr;
+    QWidget *m_recalls = nullptr;
+    QFrame *m_vsBar = nullptr;
+    QLabel *m_vsText = nullptr;
+    QPushButton *m_vsSee = nullptr, *m_vsUpdate = nullptr;
+    QFrame *m_editBanner = nullptr;
+    QLabel *m_editTitle = nullptr, *m_editNote = nullptr;
+    QPushButton *m_editCopy = nullptr, *m_editToggle = nullptr, *m_diffOnly = nullptr;
+    QWidget *m_compareRow = nullptr, *m_comparePage = nullptr, *m_hiddenRow = nullptr;
+    SegmentedControl *m_compareStep = nullptr, *m_compareLibrary = nullptr;
+    QLabel *m_hiddenText = nullptr;
+    QStackedWidget *m_contentPages = nullptr;
+    QTreeWidget *m_compareTree = nullptr;
+    std::vector<ContentRow> m_rows;
+    QString m_compareTitle, m_compareWhat, m_compareUnavailable, m_rowsSignature;
+    int m_compareMode = 0;      // 0 the show, 1 the step before, 2 another
+    bool m_otherPreset = false;
+    quint64 m_otherId = 0;
+    int m_differing = 0, m_differingOwners = 0;
+    bool m_editing = false;     // the content's sheet is open, its values being changed
     SegmentedControl *m_modes = nullptr;
     NumberBox *m_seconds = nullptr;
     QToolButton *m_curve = nullptr;

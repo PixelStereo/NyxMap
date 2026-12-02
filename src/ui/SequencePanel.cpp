@@ -874,7 +874,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     // The GO block: GO, what plays and what is coming, the buttons that stop it (filled below, where those are made)
     auto *goPanel = new QFrame;
     goPanel->setObjectName(QStringLiteral("sequenceGoPanel"));
-    goPanel->setStyleSheet(QStringLiteral("#sequenceGoPanel { background: #1b1b20; border: 1px solid #2c2c33; border-radius: 8px; }"));
+    goPanel->setStyleSheet(QStringLiteral("#sequenceGoPanel { background: #1e1e1e; border: 1px solid #303030; border-radius: 8px; }"));
     auto *goRow = new QHBoxLayout(goPanel);
     goRow->setContentsMargins(10, 8, 10, 8);
     goRow->setSpacing(12);
@@ -891,10 +891,10 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_sequences->setObjectName(QStringLiteral("sequenceMenu"));
     m_sequences->setEditable(true);
     m_sequences->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_sequences->setMinimumContentsLength(8);
+    m_sequences->setMinimumContentsLength(20); // room for 20 characters, no more
     m_sequences->setInsertPolicy(QComboBox::NoInsert);
     m_sequences->setCompleter(nullptr);
-    m_sequences->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_sequences->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_sequences->setToolTip(QStringLiteral("The sequence GO / Stop controls. Other sequences keep playing in the background. Type here to rename it."));
     m_add = new QPushButton(QStringLiteral("+"));
     m_add->setObjectName(QStringLiteral("sequenceNew"));
@@ -908,30 +908,15 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_dup->setObjectName(QStringLiteral("sequenceDuplicate"));
     m_dup->setToolTip(QStringLiteral("Duplicate the sequence"));
     symbolButton(m_dup);
-    // What holds for the whole sequence, and the show's clock: out of the way, a click from here
-    auto *settings = new QPushButton(QStringLiteral("⚙"));
-    settings->setObjectName(QStringLiteral("sequenceSettings"));
-    settings->setToolTip(QStringLiteral("The sequence's Loop, Tracking, waits in beats and Timecode, and the show's tempo"));
-    symbolButton(settings);
-    top->addWidget(m_sequences, 1);
+    top->addWidget(m_sequences);
     for (QPushButton *b : {m_add, m_del, m_dup}) top->addWidget(b);
     top->addSpacing(8);
     right->addLayout(top);
-    auto *popup = new QFrame(this, Qt::Popup);
-    popup->setObjectName(QStringLiteral("sequenceSettingsPopup"));
-    popup->setFrameShape(QFrame::StyledPanel);
-    popup->setMinimumWidth(400);
-    auto *popupLayout = new QVBoxLayout(popup);
+    // What holds for the whole sequence and the show's clock: all on this one line, nothing behind a button
     auto *options = new QHBoxLayout;
-    connect(settings, &QPushButton::clicked, this, [this, settings, popup] {
-        popup->adjustSize();
-        QPoint at = settings->mapToGlobal(settings->rect().bottomRight()) - QPoint(popup->width(), 0);
-        if (const QScreen *screen = this->screen(); screen && at.y() + popup->height() > screen->availableGeometry().bottom())
-            at.setY(settings->mapToGlobal(QPoint(0, 0)).y() - popup->height());
-        popup->move(at);
-        popup->show();
-    });
-    auto *clockRows = new QVBoxLayout;
+    options->setSpacing(10);
+    auto *clockRows = new QHBoxLayout;
+    clockRows->setSpacing(6);
     m_loop = new FlagBox(QStringLiteral("Loop"));
     m_loop->setToolTip(QStringLiteral("GO on the last step plays the first"));
     options->addWidget(m_loop);
@@ -946,14 +931,12 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_beats->setToolTip(QStringLiteral("The pre-wait and post-wait of this sequence's steps are counted in beats of the show's clock, "
                                        "taken at its tempo when each step starts"));
     options->addWidget(m_beats);
-    popupLayout->addLayout(options);
-    popupLayout->addLayout(clockRows);
     // The clock it follows: its steps with a timecode get their GO when it gets there
     m_clock = new QToolButton;
     m_clock->setObjectName(QStringLiteral("sequenceClock"));
     m_clock->setPopupMode(QToolButton::InstantPopup);
     m_clock->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    m_clock->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_clock->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_clock->setToolTip(QStringLiteral("The clock the steps' timecodes are read on: a soundtrack's or a video's playhead, "
                                        "a Timecode generator (internal, LTC, MTC, ATC). A step with a timecode gets its "
                                        "GO when the clock gets there; after a jump, the last step before it plays."));
@@ -964,7 +947,6 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         QStringLiteral("Mutes timecode and auto-follow. Stops this sequence's pending waits. Incoming timecode is ignored; manual GO auditions only "
                        "one cue, without pre-wait, tracking or automatic chaining. The source clock keeps running. "
                        "Unmuting does not replay cues crossed while muted."));
-    top->addWidget(m_editMode);
     connect(m_editMode, &QCheckBox::toggled, this, [this](bool on) {
         if (m_filling)
             return;
@@ -975,13 +957,32 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         emit edited();
     });
     // The show's musical clock: tempo, tap, start / stop, and where it is
-    top->addStretch();
-    top->addWidget(settings);
+    // The sequence's own flags and Edit mode stay on the menu's line; the show's clock (source, tempo, beat) goes there too when
+    // the room allows, else under it: never squeezed
+    auto *tools = new QWidget; // takes the room that is left, gives way in a narrow window: never widens the panel
+    tools->setObjectName(QStringLiteral("sequenceTools"));
+    tools->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    auto *toolsLayout = new QHBoxLayout(tools);
+    toolsLayout->setContentsMargins(8, 0, 0, 0);
+    toolsLayout->setSpacing(10);
+    toolsLayout->addLayout(options);
+    toolsLayout->addStretch();
+    top->addWidget(tools, 1);
+    m_clockBar = new QWidget;
+    m_clockBar->setObjectName(QStringLiteral("sequenceClockBar"));
+    clockRows->setContentsMargins(0, 0, 0, 0);
+    m_clockBar->setLayout(clockRows);
+    m_toolbar = top;
+    m_clockRow = new QHBoxLayout;
+    m_clockRow->setContentsMargins(0, 0, 0, 0);
+    m_clockRow->addWidget(m_clockBar);
+    m_clockRow->addStretch();
+    m_clockRow->addWidget(m_editMode);
+    right->addLayout(m_clockRow); // under the menu's line until the room is there; relayoutToolbar() moves it
     clockRows->addWidget(m_clock);
     auto *clock = new QHBoxLayout;
     clock->setSpacing(4);
     clockRows->addLayout(clock);
-    clock->addWidget(new QLabel(QStringLiteral("Tempo")));
     m_bpm = new NumberBox;
     m_bpm->setObjectName(QStringLiteral("clockBpm"));
     m_bpm->setRange(BeatClock::kMinBpm, BeatClock::kMaxBpm);
@@ -999,7 +1000,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_clockRun->setToolTip(QStringLiteral("Start the clock from the first beat of a bar / stop it. A stopped clock holds no quantize"));
     m_beatLabel = new QLabel;
     m_beatLabel->setObjectName(QStringLiteral("clockBeat"));
-    m_beatLabel->setMinimumWidth(70);
+    m_beatLabel->setMinimumWidth(56);
     clockRows->addWidget(m_beatLabel); // where the show's clock is
     clock->addWidget(m_bpm);
     clock->addWidget(m_tap);
@@ -1110,31 +1111,13 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
                            [this] { if (m_steps->currentRow() >= 0) emit goToRequested(stepOfRow(m_steps->currentRow())); },
                            [this] { removeSteps(); }, [this] { duplicateSteps(); }, [this] { groupSteps(); }});
     right->addWidget(m_steps, 1);
-    m_stepChanges = new QPlainTextEdit;
-    m_stepChanges->setObjectName(QStringLiteral("sequenceStepChanges"));
-    m_stepChanges->setReadOnly(true);
-    m_stepChanges->setFocusPolicy(Qt::NoFocus);
-    m_stepChanges->setMaximumHeight(110);
-    m_stepChanges->setToolTip(QStringLiteral("Stored changes from the preceding steps in this sequence. Selecting a row never recalls it."));
-    m_stepChanges->hide();
-    right->addWidget(m_stepChanges);
     connect(m_steps, &QTableWidget::currentCellChanged, this, [this] {
         if (m_filling) return;
-        refreshStepChanges();
         emit currentStepChanged();
     });
     connect(m_steps, &QTableWidget::itemSelectionChanged, this, [this] {
         if (!m_filling) emit currentStepChanged(); // several steps selected: the inspector sets them together
     });
-    auto *stb = new QHBoxLayout;
-    m_stepAdd = new QPushButton(QStringLiteral("+ Step"));
-    m_stepDel = new QPushButton(QStringLiteral("−"));
-    m_stepDel->setToolTip(QStringLiteral("Delete the selected steps"));
-    m_up = new QPushButton(QStringLiteral("▲"));
-    m_down = new QPushButton(QStringLiteral("▼"));
-    for (QPushButton *b : {m_stepDel, m_up, m_down}) symbolButton(b);
-    for (QPushButton *b : {m_stepAdd, m_stepDel, m_up, m_down}) stb->addWidget(b);
-    stb->addStretch();
     auto *stops = new QHBoxLayout;
     stops->setSpacing(4);
     m_stop = new QPushButton(QStringLiteral("■ Stop"));
@@ -1156,11 +1139,10 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     for (QCheckBox *box : {static_cast<QCheckBox *>(m_loop), static_cast<QCheckBox *>(m_tracking), static_cast<QCheckBox *>(m_beats), m_editMode})
         box->setMinimumWidth(box->fontMetrics().horizontalAdvance(box->text()) + 28); // with its square
     goButtons->addLayout(stops);
-    auto *hint = new QLabel(QStringLiteral("<span style='color:#8a8a90'>Shift-click: several steps · drag from the library onto a step</span>"));
+    auto *hint = new QLabel(QStringLiteral("<span style='color:#8f8f8f'>Shift-click: several steps · drag from the library onto a step</span>"));
     hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // it gives way where the room is short
     hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    stb->addWidget(hint, 1);
-    right->addLayout(stb);
+    right->addWidget(hint); // no buttons under the table: its menu, its keys, and the library's double-click
 
     auto current = [this] { return m_engine->sequencer().current(); };
     connect(m_sequences, qOverload<int>(&QComboBox::activated), this, [this](int r) {
@@ -1311,24 +1293,6 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         fillStepMenu(&menu, row);
         menu.exec(m_steps->viewport()->mapToGlobal(pos));
     });
-    connect(m_stepAdd, &QPushButton::clicked, this, [this] {
-        const int r = m_steps->currentRow();
-        if (r >= 0) insertStep(r, false);
-        else addStep(-1, 0);
-    });
-    connect(m_stepDel, &QPushButton::clicked, this, &SequenceWindow::removeSteps);
-    auto *duplicateStep = new QPushButton(QStringLiteral("⧉"));
-    duplicateStep->setToolTip(QStringLiteral("Duplicate the selected steps"));
-    duplicateStep->setObjectName("sequenceDuplicateSteps");
-    symbolButton(duplicateStep);
-    stb->insertWidget(stb->indexOf(m_up), duplicateStep);
-    connect(duplicateStep, &QPushButton::clicked, this, &SequenceWindow::duplicateSteps);
-    auto *group = new QPushButton(QStringLiteral("Group"));
-    group->setObjectName("sequenceGroupSteps");
-    group->setToolTip(QStringLiteral("A group of the selected steps, or a new one (⌘G): its steps start on one GO, each after its own pre-wait. "
-                                     "Drag steps in and out of it"));
-    stb->insertWidget(stb->indexOf(m_down) + 1, group);
-    connect(group, &QPushButton::clicked, this, &SequenceWindow::groupSteps);
     // GO: from the keyboard's Space too. Neither takes the focus: Space and Return stay with the rest of the panel
     m_back = new QPushButton(QStringLiteral("‹"));
     m_back->setObjectName(QStringLiteral("sequenceBack"));
@@ -1349,7 +1313,9 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     for (auto entry : {std::pair<QKeySequence, int>{QKeySequence(QKeySequence::Copy), 0},
                        {QKeySequence(QKeySequence::Cut), 1},
                        {QKeySequence(QKeySequence::Paste), 2},
-                       {QKeySequence(Qt::Key_Insert), 3}}) {
+                       {QKeySequence(Qt::Key_Insert), 3},
+                       {QKeySequence(Qt::ALT | Qt::Key_Up), 4},
+                       {QKeySequence(Qt::ALT | Qt::Key_Down), 5}}) {
         auto *shortcut = new QShortcut(entry.first, m_steps);
         shortcut->setContext(Qt::WidgetShortcut);
         connect(shortcut, &QShortcut::activated, this, [this, action = entry.second] {
@@ -1357,13 +1323,16 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
                 copySteps(action == 1);
             else if (action == 2)
                 pasteSteps();
+            else if (action == 4)
+                moveStep(-1);
+            else if (action == 5)
+                moveStep(+1);
             else
                 insertStep(std::max(0, m_steps->currentRow()), true);
         });
     }
 
     connect(m_rail, &LibraryRail::addStepRequested, this, &SequenceWindow::addFromRail);
-    connect(m_rail, &LibraryRail::newSnapshotRequested, this, [this] { newSnapshotStep(m_steps->currentRow()); });
     connect(m_rail, &LibraryRail::newProfileRequested, this, [this] {
         auto list = m_engine->sequencer().profiles();
         Sequencer::TimingProfile profile;
@@ -1376,8 +1345,6 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         m_rail->setKind(LibraryRail::Profiles);
         emit edited();
     });
-    connect(m_up, &QPushButton::clicked, this, [this] { moveStep(-1); });
-    connect(m_down, &QPushButton::clicked, this, [this] { moveStep(+1); });
     connect(&m_engine->sequencer(), &Sequencer::changed, this, &SequenceWindow::refresh);
     connect(&m_engine->sequencer(), &Sequencer::positionChanged, this, &SequenceWindow::refreshTransport);
     connect(m_engine, &Engine::snapshotsChanged, this, &SequenceWindow::refresh);
@@ -1422,6 +1389,7 @@ void SequenceWindow::resizeEvent(QResizeEvent *e)
     const int need = LibraryRail::kWidth + m_stepsColumn->minimumSize().width() + m_stepsColumn->contentsMargins().left() + m_stepsColumn->contentsMargins().right();
     const bool room = width() >= need;
     if (room != m_rail->isVisibleTo(this)) m_rail->setVisible(room);
+    relayoutToolbar();
 }
 
 // A row of the library double-clicked: a step with it after the current one; a profile: given to the selected steps
@@ -1458,6 +1426,42 @@ void SequenceWindow::giveProfile(const QList<int> &rows, quint64 profile)
     if (!changed) return;
     applySequence(cur, s, QStringLiteral("Set Timing Profile"));
     emit edited();
+}
+
+// The clock's controls beside the flags when the line is wide enough for all, else on a line of their own under it
+QHBoxLayout *SequenceWindow::toolsLayout() const { return static_cast<QHBoxLayout *>(findChild<QWidget *>(QStringLiteral("sequenceTools"))->layout()); }
+
+void SequenceWindow::relayoutToolbar()
+{
+    if (!m_clockBar || !m_toolbar) return;
+    QHBoxLayout *tools = toolsLayout();
+    const int fixed = m_sequences->sizeHint().width() + 3 * 34 + 8 * 6;
+    int flags = 0;
+    for (QWidget *w : {static_cast<QWidget *>(m_loop), static_cast<QWidget *>(m_tracking), static_cast<QWidget *>(m_beats)}) flags += w->sizeHint().width() + 10;
+    const int room = width() - (m_rail && m_rail->isVisibleTo(this) ? LibraryRail::kWidth : 0) - 40;
+    const bool wide = room >= fixed + flags + m_clockBar->sizeHint().width() + m_editMode->sizeHint().width() + 40;
+    const bool beside = tools->indexOf(m_clockBar) >= 0;
+    if (wide == beside) return;
+    tools->removeWidget(m_clockBar);
+    tools->removeWidget(m_editMode);
+    m_clockRow->removeWidget(m_clockBar);
+    m_clockRow->removeWidget(m_editMode);
+    if (wide) {
+        tools->addWidget(m_clockBar);
+        tools->addStretch();
+        tools->addWidget(m_editMode);
+    } else {
+        m_clockRow->insertWidget(0, m_clockBar);
+        m_clockRow->addWidget(m_editMode);
+    }
+    m_clockBar->show();
+    m_editMode->show();
+}
+
+void SequenceWindow::showEvent(QShowEvent *e)
+{
+    QWidget::showEvent(e);
+    relayoutToolbar();
 }
 
 void SequenceWindow::toggleNext(int row)
@@ -1804,6 +1808,13 @@ SequenceWindow::CurrentStep SequenceWindow::currentStep() const
     c.preset = st->preset;
     c.fade = st->fade();
     if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
+    for (int before = row - 1; before >= 0; --before) { // the step before it that recalls something
+        const Sequencer::Step *p = stepAt(s, before);
+        if (!p || !p->actions.empty() || !(p->snapshot || p->preset)) continue;
+        c.prevSnapshot = p->snapshot;
+        c.prevPreset = p->preset;
+        break;
+    }
     return c;
 }
 
@@ -1874,107 +1885,6 @@ bool SequenceWindow::showStep(int sequence, int step, int action)
     return true;
 }
 
-void SequenceWindow::refreshStepChanges()
-{
-    const int row = m_steps->currentRow(), index = stepOfRow(row), child = actionOfRow(row);
-    const auto sequence = m_engine->sequencer().sequence(m_engine->sequencer().current());
-    const bool selected = index >= 0 && index < int(sequence.steps.size()) && child != kHeaderRow;
-    m_stepChanges->setVisible(selected);
-    if (!selected) return;
-
-    CueValues values;
-    QMap<QString, QString> owners;
-    QStringList actions;
-    auto layerOwner = [&](quint64 id) {
-        if (!id) return QStringLiteral("Composition");
-        const QString key = QStringLiteral("Layer %1").arg(id);
-        if (!owners.contains(key)) {
-            Engine::Lock lock(&m_engine->mutex());
-            const auto *layer = m_engine->layer(m_engine->indexOfId(id));
-            if (layer) owners[key] = layer->name;
-        }
-        return key;
-    };
-    auto put = [&](const QString &owner, const QJsonObject &params) {
-        for (auto it = params.begin(); it != params.end(); ++it)
-            values[{owner, it.key()}] = it.value();
-    };
-    auto apply = [&](const Sequencer::Step &step, bool report) {
-        if (step.preset) {
-            const int i = m_engine->indexOfPreset(step.preset);
-            if (i < 0) { if (report) actions << stepTarget(m_engine, step); return; }
-            const auto preset = m_engine->preset(i);
-            for (const auto &value : preset.values)
-                values[{layerOwner(value.layer), value.path}] = value.value;
-            put(QStringLiteral("Preset structure"), preset.categories);
-            put(QStringLiteral("Mapping"), preset.geometry);
-        } else if (step.snapshot) {
-            const int i = m_engine->indexOfSnapshot(step.snapshot);
-            if (i < 0) { if (report) actions << stepTarget(m_engine, step); return; }
-            const auto snapshot = m_engine->snapshot(i);
-            for (const auto &entry : snapshot.layers) {
-                const auto layer = entry.toObject();
-                if (!layer.value("included").toBool(true) || layer.value("viewport").toBool()) continue;
-                const QString owner = layerOwner(layer.value("id").toString().toULongLong());
-                put(owner, layer.value("params").toObject());
-                for (const QString &field : {QStringLiteral("enable"), QStringLiteral("source"), QStringLiteral("fx"),
-                                             QStringLiteral("parent"), QStringLiteral("mesh"), QStringLiteral("masks"),
-                                             QStringLiteral("matte"), QStringLiteral("viewports"), QStringLiteral("anims")}) {
-                    if (layer.contains(field)) values[{owner, field}] = layer.value(field);
-                }
-            }
-            if (snapshot.composition.value("included").toBool(true))
-                for (const QString &field : {QStringLiteral("opacity"), QStringLiteral("volume")})
-                    if (snapshot.composition.contains(field))
-                        values[{QStringLiteral("Composition"), field}] = snapshot.composition.value(field);
-            for (const auto &[kind, entries] : {std::pair{QStringLiteral("Interaction"), snapshot.interactions},
-                                               std::pair{QStringLiteral("Fixture"), snapshot.fixtures}}) {
-                for (const auto &entry : entries) {
-                    const auto object = entry.toObject();
-                    if (!object.value("included").toBool(true)) continue;
-                    const QString owner = kind + QLatin1Char(' ') + object.value("id").toString();
-                    owners[owner] = object.value("name").toString(owner);
-                    put(owner, object.value("params").toObject());
-                    if (object.contains("enabled")) values[{owner, QStringLiteral("enabled")}] = object.value("enabled");
-                }
-            }
-        } else if (step.timeline || step.sequence) {
-            if (report) actions << stepTarget(m_engine, step);
-            if (step.sequence) values.clear(); // its execution is independent of this cue list
-            const int timeline = m_engine->indexOfAnimation(step.timeline);
-            if (timeline >= 0)
-                for (const auto &track : m_engine->animation(timeline).tracks)
-                    if (track.enabled)
-                        for (const auto &path : track.drivenParams()) values.remove({layerOwner(track.layer), path});
-        }
-    };
-    auto applyStep = [&](const Sequencer::Step &step, bool report) {
-        if (step.actions.empty()) apply(step, report);
-        else for (const auto &action : step.actions) apply(action, report);
-    };
-    for (int i = 0; i < index; ++i) applyStep(sequence.steps[size_t(i)], false);
-    const CueValues before = values;
-    const auto &step = sequence.steps[size_t(index)];
-    if (child >= 0 && child < int(step.actions.size())) apply(step.actions[size_t(child)], true);
-    else applyStep(step, true);
-
-    QStringList lines{index == 0 ? QStringLiteral("Changes · first GO")
-                                : QStringLiteral("Changes · compared with the state after GO %1").arg(index)};
-    for (auto it = values.cbegin(); it != values.cend(); ++it) {
-        const QJsonValue old = before.value(it.key(), QJsonValue::Undefined);
-        if (old == it.value()) continue;
-        const auto &[owner, path] = it.key();
-        const QString afterText = cueValueText(it.value());
-        const QString beforeText = cueValueText(old);
-        lines << QStringLiteral("%1 · %2    %3").arg(owners.value(owner, owner), path,
-            beforeText == afterText ? QStringLiteral("changed") : beforeText + QStringLiteral(" → ") + afterText);
-    }
-    lines.append(actions);
-    if (lines.size() == 1) lines << QStringLiteral("No stored changes.");
-    const QString text = lines.join(QLatin1Char('\n'));
-    if (m_stepChanges->toPlainText() != text) m_stepChanges->setPlainText(text);
-}
-
 void SequenceWindow::refresh()
 {
     m_filling = true;
@@ -2014,7 +1924,7 @@ void SequenceWindow::refresh()
     m_steps->setColumnHidden(ColQuantize, !s.clockParam.isEmpty());
     m_editMode->setChecked(s.editMode);
     m_editMode->setEnabled(cur >= 0);
-    for (QWidget *w : std::initializer_list<QWidget *>{m_dup, m_del, m_loop, m_beats, m_tracking, m_clock, m_stepDel, m_up, m_down}) // steps: a first one makes a sequence
+    for (QWidget *w : std::initializer_list<QWidget *>{m_dup, m_del, m_loop, m_beats, m_tracking, m_clock}) // steps: a first one makes a sequence
         w->setEnabled(cur >= 0);
     const int keep = m_steps->currentRow();
     const QList<int> keptSelection = selectedSteps().size() > 1 ? selectedSteps() : QList<int>(); // several selected: still after an edit
@@ -2200,7 +2110,6 @@ void SequenceWindow::refresh()
     }
     refreshTransport();
     m_filling = false;
-    refreshStepChanges();
     emit stepsRefreshed();
 }
 
@@ -2806,7 +2715,7 @@ void SequenceWindow::refreshTransport()
         };
         auto named = [&](int step) {
             const auto &st = s.steps[size_t(step)];
-            const QString desc = st.description.isEmpty() ? QString() : QStringLiteral(" <span style='color:#8a8a90'>%1</span>").arg(st.description.toHtmlEscaped());
+            const QString desc = st.description.isEmpty() ? QString() : QStringLiteral(" <span style='color:#8f8f8f'>%1</span>").arg(st.description.toHtmlEscaped());
             return QStringLiteral("<b>%1 · %2</b>%3").arg(step + 1).arg(stepTarget(m_engine, st, false, false).toHtmlEscaped(), desc);
         };
         QStringList lines;
@@ -2816,7 +2725,7 @@ void SequenceWindow::refreshTransport()
             lines << line((m_modified ? QColor(QString::fromLatin1(kChanged)) : kLive).name(), QStringLiteral("PLAYED"), named(pos)
                           + (m_modified ? QStringLiteral(" <span style='color:%1'>— changed since it was played</span>").arg(QLatin1String(kChanged)) : QString()));
         else
-            lines << QStringLiteral("<span style='color:#8a8a90'>No step played yet</span>");
+            lines << QStringLiteral("<span style='color:#8f8f8f'>No step played yet</span>");
         m_status->setText(lines.join(QStringLiteral("<br>")));
     }
     // Update only the old/new cue's styling. Item identity and any active text editor survive GO.

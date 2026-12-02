@@ -146,8 +146,7 @@ public:
         setStyleSheet(QStringLiteral("QTabBar::tab { padding-left: 16px; }") +
                       QStringLiteral("QTabBar::tab, QTabBar::tab:selected, QTabBar::tab:hover:!selected {"
                                      " border-color: transparent; border-bottom-color: transparent; }"));
-        addCueTab(QStringLiteral("Sequences"), theme::CueKind::Sequence);
-        addCueTab(QStringLiteral("Library"), theme::CueKind::Snapshot); // the snapshots and the presets, one list
+        addCueTab(QStringLiteral("Sequences"), theme::CueKind::Sequence); // with the library (snapshots, presets) in its rail
         addCueTab(QStringLiteral("Timelines"), theme::CueKind::Timeline);
     }
 
@@ -558,20 +557,20 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     workspace->setObjectName(QStringLiteral("showWorkspace"));
     // The bottom workspace's finish: thin splitter handles, quiet column headers, field-like search boxes, a calm list ground
     workspace->setStyleSheet(QStringLiteral(
-        "#showWorkspace QSplitter::handle { background: #2a2a31; }"
+        "#showWorkspace QSplitter::handle { background: #2c2c2c; }"
         "#showWorkspace QSplitter::handle:horizontal { width: 1px; }"
         "#showWorkspace QSplitter::handle:vertical { height: 1px; }"
-        "#showWorkspace QHeaderView::section { background: #141418; color: #8a8a90; border: 0; border-bottom: 1px solid #2a2a31;"
+        "#showWorkspace QHeaderView::section { background: #161616; color: #8f8f8f; border: 0; border-bottom: 1px solid #2c2c2c;"
         " padding: 5px 8px; font-size: 10.5px; font-weight: 600; }"
-        "#showWorkspace QLineEdit { background: #131317; border: 1px solid #34343b; border-radius: 6px; padding: 4px 8px; }"
-        "#showWorkspace QLineEdit:focus { border-color: #3d5c63; }"
-        "#showWorkspace QTreeView, #showWorkspace QTableView { background: #16161b; alternate-background-color: #1a1a1f; border: 0; }"
-        "#showWorkspace QTableView { gridline-color: #212127; }"
-        "#showWorkspace QTreeView, #showWorkspace QTableView { selection-background-color: #1b2c31; selection-color: #ececf0; }"
+        "#showWorkspace QLineEdit { background: #141414; border: 1px solid #363636; border-radius: 6px; padding: 4px 8px; }"
+        "#showWorkspace QLineEdit:focus { border-color: #3d6670; }"
+        "#showWorkspace QTreeView, #showWorkspace QTableView { background: #1a1a1a; alternate-background-color: #1e1e1e; border: 0; }"
+        "#showWorkspace QTableView { gridline-color: #242424; }"
+        "#showWorkspace QTreeView, #showWorkspace QTableView { selection-background-color: #1f3235; selection-color: #ececec; }"
         "#showWorkspace QTreeView::item { min-height: 26px; }"
-        "#showLibraryColumn QPushButton { border: 1px solid #34343b; border-radius: 6px; background: #1f1f25; padding: 4px 9px; }"
-        "#showLibraryColumn QPushButton:hover { background: #26262d; border-color: #4a4a52; }"
-        "#showLibraryColumn QPushButton:disabled { color: #6a6a72; background: #1a1a1f; }"));
+        "#showLibraryRail QPushButton, #libraryRail QPushButton { border: 1px solid #363636; border-radius: 6px; background: #222222; padding: 4px 9px; }"
+        "#libraryRail QPushButton:hover { background: #2a2a2a; border-color: #4a4a4a; }"
+        "#libraryRail QPushButton:disabled { color: #6e6e6e; background: #1e1e1e; }"));
     auto *workspaceLayout = new QVBoxLayout(workspace);
     workspaceLayout->setContentsMargins(0, 0, 0, 0);
     workspaceLayout->setSpacing(0);
@@ -581,40 +580,31 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_workspaceTabs->setExpanding(true);
     m_workspaceTabs->setUsesScrollButtons(false);
     m_workspaceTabs->setElideMode(Qt::ElideRight);
-    auto *library = new QWidget;
-    library->setObjectName(QStringLiteral("showLibraryColumn"));
-    library->setMinimumWidth(302);
-    auto *libraryLayout = new QVBoxLayout(library);
-    libraryLayout->setContentsMargins(0, 0, 0, 0);
-    auto *libraryPages = new QStackedWidget;
-    libraryPages->setObjectName(QStringLiteral("showLibraryPages"));
-    libraryPages->addWidget(m_snapshots->listPanel()); // Snapshots and Presets: the same list, switched by the mode
-    libraryPages->addWidget(m_timelineWindow->listPanel());
-    libraryLayout->addWidget(libraryPages, 1);
-    auto *workspacePages = new QStackedWidget;
-    workspacePages->setObjectName(QStringLiteral("showWorkspacePages"));
-    workspacePages->addWidget(m_snapshots);
-    workspacePages->addWidget(m_timelineWindow->workspace());
+    // The library (snapshots and presets) lives in the rail, on the left of the steps: its panel is only the controller of the list
+    // and of what a row holds, which the inspector shows. The Timelines tab keeps its list and its editor
+    m_snapshots->setParent(this);
+    m_snapshots->hide();
+    m_seqWindow->rail()->setLibrary(m_snapshots->listPanel());
+    auto *timelineList = workspacePane(m_timelineWindow->listPanel(), QStringLiteral("showLibraryScroll"));
+    auto *timelineEditor = workspacePane(m_timelineWindow->workspace(), QStringLiteral("showEditorScroll"));
     m_timelineWindow->hide(); // retains the library/editor controller connections
     auto *librarySplit = new AdaptiveSplitter(730);
     librarySplit->setObjectName(QStringLiteral("showLibrarySplit"));
     librarySplit->setChildrenCollapsible(false);
-    auto *libraryScroll = workspacePane(library, QStringLiteral("showLibraryScroll"));
-    auto *editorScroll = workspacePane(workspacePages, QStringLiteral("showEditorScroll"));
-    for (auto *pane : {sequencePage, libraryScroll, editorScroll})
+    for (auto *pane : {sequencePage, timelineList, timelineEditor})
         pane->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    libraryScroll->setMinimumWidth(316);
-    librarySplit->addWidget(libraryScroll);
-    librarySplit->addWidget(editorScroll);
+    timelineList->setMinimumWidth(316);
+    librarySplit->addWidget(timelineList);
+    librarySplit->addWidget(timelineEditor);
     librarySplit->setStretchFactor(0, 0);
     librarySplit->setStretchFactor(1, 1);
     librarySplit->setSizes({316, 825});
-    // Tab 0 (Sequences) is the page alone; the others are the library and its editor
+    // Tab 0 (Sequences) is the page alone, with the library in its rail; the other is the timelines and their editor
     auto *bottomPages = new QStackedWidget;
     bottomPages->setObjectName(QStringLiteral("showBottomPages"));
     bottomPages->addWidget(sequencePage);
     bottomPages->addWidget(librarySplit);
-    // The timing inspector, on the right of every tab: the step the list is on, or the snapshot / preset chosen in the library
+    // The inspector, on the right of every tab: the step the list is on, or the snapshot / preset chosen in the rail
     auto *inspector = new StepInspector(m_engine, m_seqWindow);
     auto *inspectorPane = workspacePane(inspector, QStringLiteral("showInspectorScroll")); // its minimum does not widen the window
     inspectorPane->setMinimumWidth(0);
@@ -627,55 +617,45 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomRow->setStretchFactor(0, 1);
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});
-    // The value chosen in the library is edited in the inspector, in its Value tab: the content, its timing and its value, one place
-    inspector->setValuePanels(m_snapshots->valuesPanel(), m_snapshots->detailPanel());
+    // The value chosen in the library is edited in the inspector, in its Content tab: the content, its timing and its value, one place
+    inspector->setValuePanels(m_snapshots->valuesPanel());
     connect(m_snapshots, &SnapshotPanel::valueSelected, inspector, &StepInspector::showValue);
     connect(inspector, &StepInspector::valuesRequested, m_snapshots, &SnapshotPanel::revealValue); // a line of the timing: its values
     connect(inspector, &StepInspector::contentRequested, this, [this](bool preset, quint64 id) { // a step: to the values of what it recalls
-        m_workspaceTabs->setCurrentIndex(1); // the library
+        m_seqWindow->rail()->setKind(LibraryRail::Snapshots); // the library, in the rail
         m_snapshots->selectContent(preset, id);
     });
+    connect(inspector, &StepInspector::contentEditRequested, m_snapshots, &SnapshotPanel::selectContent); // a step's Edit view: its content, in the sheet
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
-    connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
-    connect(m_seqWindow->rail(), &LibraryRail::updateRequested, m_snapshots, &SnapshotPanel::updateContent);
+    connect(inspector, &StepInspector::playRequested, m_snapshots, &SnapshotPanel::playContent);
+    connect(inspector, &StepInspector::updateRequested, m_snapshots, &SnapshotPanel::updateContent);
+    // A row of the library double-clicked: a step with it, after the one the list is on
+    connect(m_snapshots, &SnapshotPanel::contentActivated, this, [this](bool preset, quint64 id) {
+        emit m_seqWindow->rail()->addStepRequested(preset ? int(LibraryRail::Presets) : int(LibraryRail::Snapshots), id);
+    });
     connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
-    enum { kSequencesTab, kLibraryTab, kTimelinesTab };
-    // Each tab keeps the proportions of its list and its inspector: the library is a narrow list and a wide inspector (that is where
-    // it is worked), the sequences a wide list of steps
+    enum { kSequencesTab, kTimelinesTab };
+    // Each tab keeps the proportions of its list and its inspector
     struct SplitMemory {
-        QList<int> byTab[3];
-        int tab = 0; // the sequences' tab (a local class does not see the enumerators above for MSVC: no kSequencesTab here)
+        QList<int> byTab[2];
+        int tab = 0; // the sequences' tab
     };
     auto memory = std::make_shared<SplitMemory>();
-    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages, editorScroll, bottomRow, memory](int tab) {
-        {
-            const QList<int> now = bottomRow->sizes();
-            if (now.size() == 2 && now[1] > 0) memory->byTab[memory->tab] = now; // what the tab left had
-            memory->tab = tab;
-            const int total = now.size() == 2 ? now[0] + now[1] : 0;
-            if (total > 0 && now[1] > 0) { // (a folded inspector stays folded)
-                QList<int> want = memory->byTab[tab];
-                if (want.size() != 2 && tab == kLibraryTab) {
-                    const int list = std::clamp(total * 30 / 100, 340, 460);
-                    want = {list, total - list};
-                }
-                if (want.size() == 2 && want[0] + want[1] > 0) {
-                    const int sum = want[0] + want[1];
-                    bottomRow->setSizes({want[0] * total / sum, total - want[0] * total / sum});
-                }
+    connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, bottomRow, memory](int tab) {
+        const QList<int> now = bottomRow->sizes();
+        if (now.size() == 2 && now[1] > 0) memory->byTab[memory->tab] = now; // what the tab left had
+        memory->tab = tab;
+        const int total = now.size() == 2 ? now[0] + now[1] : 0;
+        if (total > 0 && now[1] > 0) { // (a folded inspector stays folded)
+            const QList<int> want = memory->byTab[tab];
+            if (want.size() == 2 && want[0] + want[1] > 0) {
+                const int sum = want[0] + want[1];
+                bottomRow->setSizes({want[0] * total / sum, total - want[0] * total / sum});
             }
         }
-        bottomPages->setCurrentIndex(tab == kSequencesTab ? 0 : 1);
-        if (tab == kSequencesTab) return;
-        const bool timelines = tab == kTimelinesTab;
-        workspacePages->setCurrentIndex(timelines ? 1 : 0);
-        libraryPages->setCurrentIndex(timelines ? 1 : 0);
-        editorScroll->setVisible(timelines); // the library's content is edited in the inspector: its list has the room
-
+        bottomPages->setCurrentIndex(tab);
     });
-    // What the list shows is chosen by the row selected (a snapshot, a preset): the tab is the library's either way
-    connect(m_snapshots, &SnapshotPanel::modeChanged, this, [this](int) { m_workspaceTabs->setCurrentIndex(kLibraryTab); });
     // Left column | preview and inspector, all above the bottom workspace, which spans the whole width. The bottom's
     // height is its own: its split with the columns above does not follow the left column's width.
     top->setObjectName("topSplit3");
@@ -3693,7 +3673,7 @@ void MainWindow::openSequences()
 
 void MainWindow::openTimelines()
 {
-    m_workspaceTabs->setCurrentIndex(2);
+    m_workspaceTabs->setCurrentIndex(1);
     m_timelineWindow->editor()->setFocus();
 }
 

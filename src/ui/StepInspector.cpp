@@ -3,6 +3,7 @@
 #include <set>
 #include "InspectorWidgets.h"
 #include "SequencePanel.h"
+#include "SnapshotPanel.h"
 #include "Widgets.h"
 
 #include <QAction>
@@ -26,6 +27,8 @@
 #include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTimer>
+#include <QTableWidget>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -44,6 +47,48 @@ enum Role {
 };
 enum Col { ColValue, ColDelay, ColTime, ColCurve, ColTrack, ColCount };
 using Source = Engine::TimingSource;
+
+// The comparison's rows: a group is a band with its number of differences; a value that differs has an orange bar at its left, its
+// ground tinted, and the other side's value in orange
+constexpr int kCompareDiff = Qt::UserRole + 40;
+class CompareRowDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override { return QSize(100, index.parent().isValid() ? 30 : 26); }
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
+    {
+        const bool group = !index.parent().isValid();
+        const bool differs = index.siblingAtColumn(0).data(kCompareDiff).toBool();
+        p->save();
+        p->setClipRect(opt.rect);
+        if (group) p->fillRect(opt.rect, QColor(0x22, 0x22, 0x22));
+        else if (differs) p->fillRect(opt.rect, QColor(0x21, 0x1a, 0x12));
+        p->fillRect(QRect(opt.rect.left(), opt.rect.bottom(), opt.rect.width(), 1), QColor(0x24, 0x24, 0x24));
+        if (differs && !group && index.column() == 0) p->fillRect(QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height()), QColor(255, 159, 67));
+        QFont f = opt.font;
+        const QString text = index.data(Qt::DisplayRole).toString();
+        QRect r = opt.rect.adjusted(index.column() == 0 ? (group ? 14 : 26) : 4, 0, -10, 0);
+        if (index.column() == 0) {
+            f.setPixelSize(group ? 11 : 12);
+            f.setBold(group);
+            p->setFont(f);
+            p->setPen(group ? QColor(0xec, 0xec, 0xec) : QColor(0xd8, 0xd8, 0xd8));
+            p->drawText(r, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(f).elidedText(text, Qt::ElideRight, r.width()));
+        } else {
+            f.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("Menlo"), QStringLiteral("monospace")});
+            f.setPixelSize(group ? 10 : 12);
+            f.setBold((differs && index.column() == 2) || (group && index.column() == 2));
+            p->setFont(f);
+            QColor ink = QColor(0xa9, 0xa9, 0xa9);
+            if (group) ink = QColor(255, 197, 138);
+            else if (differs) ink = index.column() == 2 ? QColor(255, 184, 107) : QColor(0xec, 0xec, 0xec);
+            p->setPen(ink);
+            p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, QFontMetrics(f).elidedText(text, Qt::ElideLeft, r.width()));
+        }
+        p->restore();
+    }
+};
 
 const QStringList kCategoryOrder{QStringLiteral("source"), QStringLiteral("roi"), QStringLiteral("color"), QStringLiteral("spatial"),
                                  QStringLiteral("effects"), QStringLiteral("compositing"), QStringLiteral("masks"),
@@ -337,75 +382,90 @@ void StepInspector::build()
 {
     setAttribute(Qt::WA_StyledBackground);
     setStyleSheet(QStringLiteral(
-        "#stepInspector { background:#1a1a1f; border-left:1px solid #2a2a31; }"
+        "#stepInspector { background:#1b1b1b; border-left:1px solid #2c2c2c; }"
         "#stepInspector QLabel { color:#ececf0; }"
-        "#stepInspector QLabel[dim=\"true\"] { color:#8a8a90; }"
-        "#stepInspector QTreeWidget { background:#1a1a1f; border:0; outline:0; }"
-        "#stepInspector QTreeWidget QHeaderView::section { background:#1a1a1f; color:#8a8a90; border:0; "
-        "border-bottom:1px solid #2a2a31; padding:0 4px; font-size:10px; }"
-        "#stepInspector QListWidget { background:#1a1a1f; border:0; outline:0; }"
-        "#stepInspector QPushButton { background:#1f1f25; border:1px solid #34343b; border-radius:5px; padding:2px 9px; color:#ececf0; }"
-        "#stepInspector QPushButton:hover { border-color:#4a4a52; background:#26262d; }"
+        "#stepInspector QLabel[dim=\"true\"] { color:#8f8f8f; }"
+        "#stepInspector QTreeWidget { background:#1b1b1b; border:0; outline:0; }"
+        "#stepInspector QTreeWidget QHeaderView::section { background:#1b1b1b; color:#8f8f8f; border:0; "
+        "border-bottom:1px solid #2c2c2c; padding:0 4px; font-size:10px; }"
+        "#stepInspector QListWidget { background:#1b1b1b; border:0; outline:0; }"
+        "#stepInspector QPushButton { background:#222222; border:1px solid #363636; border-radius:5px; padding:2px 9px; color:#ececf0; }"
+        "#stepInspector QPushButton:hover { border-color:#4a4a4a; background:#2a2a2a; }"
         "#stepInspector QPushButton:checked { background:#17363b; border-color:#3d5c63; }"
         "#stepInspector QPushButton:disabled { color:#5a5a62; }"
-        "#stepInspector QComboBox { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 6px; color:#ececf0; }"
-        "#stepInspector QLineEdit { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 6px; color:#ececf0; }"
-        "#stepInspector #stepInspectorCurve { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 20px 2px 6px; color:#ececf0; }"
+        "#stepInspector QComboBox { background:#141414; border:1px solid #363636; border-radius:5px; padding:2px 6px; color:#ececf0; }"
+        "#stepInspector QLineEdit { background:#141414; border:1px solid #363636; border-radius:5px; padding:2px 6px; color:#ececf0; }"
+        "#stepInspector #stepInspectorCurve { background:#141414; border:1px solid #363636; border-radius:5px; padding:2px 20px 2px 6px; color:#ececf0; }"
         "#stepInspector #stepInspectorCurve::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:6px; }"
-        "#stepInspector #card { background:#1e1e24; border:1px solid #2a2a31; border-radius:8px; }"
+        "#stepInspector #card { background:#202020; border:1px solid #2c2c2c; border-radius:8px; }"
         "#stepInspector #banner { background:#2a2212; border:1px solid #5c4a22; border-radius:8px; }"
         "#stepInspector #banner QLabel { color:#f5d08a; }"
         "#stepInspector #bulk { background:#15272b; border-top:1px solid #2c5860; }"
-        "#stepInspector #legend { background:#18181d; border-top:1px solid #2a2a31; }"));
+        "#stepInspector #legend { background:#1a1a1a; border-top:1px solid #2c2c2c; }"));
     setMinimumWidth(400); // narrower, its pane scrolls
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // The header: what it is about, its name, and the tabs
-    auto *head = new QWidget;
-    auto *hv = new QVBoxLayout(head);
-    hv->setContentsMargins(12, 10, 12, 0);
-    hv->setSpacing(6);
-    auto *crumbRow = new QHBoxLayout;
+    // The band: what is edited, in the colour of its kind (a step: blue; a snapshot: teal; a preset: violet), as wide as the
+    // inspector. Nothing else says it as loudly
+    m_band = new QFrame;
+    m_band->setObjectName(QStringLiteral("stepBand"));
+    auto *bandRow = new QHBoxLayout(m_band);
+    bandRow->setContentsMargins(12, 11, 14, 11);
+    bandRow->setSpacing(12);
     m_crumb = new QLabel;
-    m_crumb->setStyleSheet(QStringLiteral("font-size:10px; font-weight:600; color:#8a8a90;"));
-    crumbRow->addWidget(m_crumb, 1);
-    hv->addLayout(crumbRow);
-    auto *nameRow = new QHBoxLayout;
-    nameRow->setSpacing(8);
-    m_chipLabel = new QLabel;
+    m_crumb->setObjectName(QStringLiteral("stepBandKind"));
+    auto *bandText = new QVBoxLayout;
+    bandText->setSpacing(1);
     m_nameLabel = new QLabel;
-    m_nameLabel->setStyleSheet(QStringLiteral("font-size:15px; font-weight:700;"));
+    m_nameLabel->setObjectName(QStringLiteral("stepBandName"));
+    m_nameLabel->setStyleSheet(QStringLiteral("font-size:13px; font-weight:600;"));
+    m_scope = new QLabel;
+    m_scope->setObjectName(QStringLiteral("stepBandScope"));
+    bandText->addWidget(m_nameLabel);
+    bandText->addWidget(m_scope);
+    bandRow->addWidget(m_crumb);
+    bandRow->addLayout(bandText, 1);
+    m_bandPlay = new QPushButton(QStringLiteral("PLAY ▶"));
+    m_bandPlay->setObjectName(QStringLiteral("stepBandPlay"));
+    m_bandPlay->setMinimumSize(112, 34);
+    m_bandPlay->setCursor(Qt::PointingHandCursor);
+    m_bandPlay->setToolTip(QStringLiteral("Recall it, out of any sequence"));
+    m_bandPlay->setStyleSheet(QStringLiteral(
+        "QPushButton { font-weight:700; letter-spacing:1px; background:#2f6b3a; color:#eafbea; border:1px solid #62ad80; border-radius:6px; padding:0 14px; }"
+        "QPushButton:hover { background:#357a42; }"));
+    m_bandPlay->hide();
+    connect(m_bandPlay, &QPushButton::clicked, this, [this] { if (m_valid && m_mode == Mode::Content) emit playRequested(m_preset, m_id); });
+    bandRow->addWidget(m_bandPlay);
+    root->addWidget(m_band);
+
+    // What a step recalls: its snapshot or preset, one click away, and a copy of its own when it is shared
+    m_recalls = new QWidget;
+    m_recalls->setObjectName(QStringLiteral("stepRecalls"));
+    auto *recallsRow = new QHBoxLayout(m_recalls);
+    recallsRow->setContentsMargins(12, 7, 12, 7);
+    recallsRow->setSpacing(8);
+    auto *recallsLabel = new QLabel(QStringLiteral("Recalls"));
+    recallsLabel->setProperty("dim", true);
     m_usedIn = new QPushButton;
     m_usedIn->setObjectName(QStringLiteral("stepUsedIn"));
-    m_usedIn->setFlat(true);
     m_usedIn->setCursor(Qt::PointingHandCursor);
-    m_usedIn->setStyleSheet(QStringLiteral("QPushButton { color:#9fd6de; border:1px solid #2c5860; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
-    nameRow->addWidget(m_chipLabel);
-    nameRow->addWidget(m_nameLabel);
+    m_usedIn->setToolTip(QStringLiteral("Show it, in the library"));
     m_copyHere = new QPushButton(QStringLiteral("Copy for this step"));
     m_copyHere->setObjectName(QStringLiteral("stepCopyHere"));
-    m_copyHere->setFlat(true);
     m_copyHere->setCursor(Qt::PointingHandCursor);
     m_copyHere->setToolTip(QStringLiteral("This content is shared with other steps. Make a copy that this step alone recalls: editing it "
                                           "leaves the others as they are."));
     m_copyHere->setStyleSheet(QStringLiteral("QPushButton { color:#ffd9a0; border:1px solid #6b5230; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
     m_copyHere->hide();
     connect(m_copyHere, &QPushButton::clicked, this, [this] { m_sequences->makeLocalCopy(); });
-    m_editContent = new QPushButton(QStringLiteral("Edit content"));
-    m_editContent->setObjectName(QStringLiteral("stepEditContent"));
-    m_editContent->setFlat(true);
-    m_editContent->setCursor(Qt::PointingHandCursor);
-    m_editContent->setToolTip(QStringLiteral("Go to the values of what this step recalls, in the library"));
-    m_editContent->setStyleSheet(QStringLiteral("QPushButton { color:#a4a4ae; border:1px solid #3a3a42; border-radius:9px; padding:0 8px; background:transparent; font-size:10px; }"));
-    m_editContent->hide();
-    connect(m_editContent, &QPushButton::clicked, this, [this] { if (m_valid && m_mode == Mode::Step) emit contentRequested(m_preset, m_id); });
-    nameRow->addWidget(m_usedIn);
-    nameRow->addWidget(m_copyHere);
-    nameRow->addWidget(m_editContent);
-    nameRow->addStretch();
-    hv->addLayout(nameRow);
+    recallsRow->addWidget(recallsLabel);
+    recallsRow->addWidget(m_usedIn);
+    recallsRow->addStretch();
+    recallsRow->addWidget(m_copyHere);
+    root->addWidget(m_recalls);
+
     m_tabs = new QTabBar;
     m_tabs->setObjectName(QStringLiteral("stepInspectorTabs"));
     m_tabs->setDrawBase(false);
@@ -413,14 +473,42 @@ void StepInspector::build()
     m_tabs->addTab(QStringLiteral("Timing"));
     m_tabs->addTab(QStringLiteral("Value"));
     m_tabs->setStyleSheet(QStringLiteral(
-        "QTabBar::tab { background:transparent; color:#a4a4ae; padding:6px 2px; margin-right:16px; border:0; border-bottom:2px solid transparent; }"
-        "QTabBar::tab:selected { color:#ececf0; border-bottom:2px solid #6fb9c4; }"));
-    hv->addWidget(m_tabs);
+        "QTabBar::tab { background:transparent; color:#a9a9a9; padding:8px 4px 6px 4px; margin-right:18px; border:0; border-bottom:2px solid transparent; font-size:12.5px; font-weight:500; }"
+        "QTabBar::tab:hover { color:#ececec; }"
+        "QTabBar::tab:selected { color:#ececec; border-bottom:2px solid #6fb9c4; }"));
+    auto *tabsRow = new QWidget;
+    tabsRow->setObjectName(QStringLiteral("stepTabsRow"));
+    auto *tabsLayout = new QHBoxLayout(tabsRow);
+    tabsLayout->setContentsMargins(12, 0, 12, 0);
+    tabsLayout->addWidget(m_tabs);
+    tabsLayout->addStretch();
+    root->addWidget(tabsRow);
     auto *rule = new QFrame;
     rule->setFixedHeight(1);
-    rule->setStyleSheet(QStringLiteral("background:#2a2a31;"));
-    root->addWidget(head);
+    rule->setStyleSheet(QStringLiteral("background:#2c2c2c;"));
     root->addWidget(rule);
+
+    // How far it is from the show (or from what it is compared with): on both tabs, so it is seen whatever is being done
+    m_vsBar = new QFrame;
+    m_vsBar->setObjectName(QStringLiteral("stepVsBar"));
+    auto *vsRow = new QHBoxLayout(m_vsBar);
+    vsRow->setContentsMargins(14, 8, 12, 8);
+    vsRow->setSpacing(10);
+    m_vsText = new QLabel;
+    m_vsText->setObjectName(QStringLiteral("stepVsText"));
+    m_vsText->setTextFormat(Qt::RichText);
+    m_vsSee = new QPushButton(QStringLiteral("See them →"));
+    m_vsSee->setObjectName(QStringLiteral("stepVsSee"));
+    m_vsSee->setFlat(true);
+    m_vsSee->setCursor(Qt::PointingHandCursor);
+    m_vsUpdate = new QPushButton(QStringLiteral("Update"));
+    m_vsUpdate->setObjectName(QStringLiteral("stepVsUpdate"));
+    m_vsUpdate->setCursor(Qt::PointingHandCursor);
+    vsRow->addWidget(m_vsText, 1);
+    vsRow->addWidget(m_vsSee);
+    vsRow->addWidget(m_vsUpdate);
+    root->addWidget(m_vsBar);
+    connect(m_vsSee, &QPushButton::clicked, this, [this] { m_tabs->setCurrentIndex(1); });
 
     m_pages = new QStackedWidget;
     root->addWidget(m_pages, 1);
@@ -495,6 +583,7 @@ void StepInspector::build()
     auto *modeLabel = new QLabel(QStringLiteral("Mode"));
     modeLabel->setProperty("dim", true);
     m_modes = new SegmentedControl;
+    m_modes->setObjectName(QStringLiteral("stepTimingModes"));
     m_modes->setFixedHeight(26);
     m_modes->addItem(QStringLiteral("Follow"), 0, QStringLiteral("Values with a time of their own keep it; the others take the step's time"));
     m_modes->addItem(QStringLiteral("Scale"), 1, QStringLiteral("Every stored time and delay stretched together: the longest ends at the step's time"));
@@ -540,7 +629,7 @@ void StepInspector::build()
     cv->addLayout(timeRow);
     m_help = new QLabel;
     m_help->setWordWrap(true);
-    m_help->setStyleSheet(QStringLiteral("font-size:11px; color:#8a8a90;"));
+    m_help->setStyleSheet(QStringLiteral("font-size:11px; color:#8f8f8f;"));
     cv->addWidget(m_help);
     top->addWidget(m_card);
 
@@ -568,7 +657,7 @@ void StepInspector::build()
     topScroll->setWidget(m_top);
     topScroll->setObjectName(QStringLiteral("stepInspectorTop"));
     topScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    topScroll->setStyleSheet(QStringLiteral("QScrollArea { background:#1a1a1f; } #qt_scrollarea_viewport { background:#1a1a1f; }"));
+    topScroll->setStyleSheet(QStringLiteral("QScrollArea { background:#1b1b1b; } #qt_scrollarea_viewport { background:#1b1b1b; }"));
     tv->addWidget(topScroll);
 
     // The lines
@@ -606,7 +695,7 @@ void StepInspector::build()
     m_multiNote->setWordWrap(true);
     m_multiNote->setAlignment(Qt::AlignCenter);
     m_multiNote->setMargin(24);
-    m_multiNote->setStyleSheet(QStringLiteral("color:#8a8a90;"));
+    m_multiNote->setStyleSheet(QStringLiteral("color:#8f8f8f;"));
     m_multiNote->hide();
     tv->addWidget(m_multiNote, 1);
     tv->addWidget(m_lanes, 1);
@@ -647,8 +736,8 @@ void StepInspector::build()
         tile->setIconSize(QSize(28, 16));
         tile->setToolTip(names[i]);
         tile->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        tile->setStyleSheet(QStringLiteral("QToolButton { background:#131317; border:1px solid #34343b; border-radius:5px; padding:2px 6px; }"
-                                           "QToolButton:hover { border-color:#4a4a52; }"));
+        tile->setStyleSheet(QStringLiteral("QToolButton { background:#141414; border:1px solid #363636; border-radius:5px; padding:2px 6px; }"
+                                           "QToolButton:hover { border-color:#4a4a4a; }"));
         tiles->addWidget(tile);
         connect(tile, &QToolButton::clicked, this, [this, i] { setRule(selectedKeys(), [i](StepFade::Rule &r) { r.curve = i; }); });
     }
@@ -681,21 +770,131 @@ void StepInspector::build()
     tv->addWidget(legend);
     m_pages->addWidget(m_timing);
 
-    // ---- The value page: a caption on what the content holds, then the value chosen in the library
+    // ---- The content page: what it holds against the show (or against another), read only; the ✎ Edit button opens its sheet
     m_valuePage = new QWidget;
     m_valuePage->setObjectName(QStringLiteral("stepInspectorContent"));
     m_valueLayout = new QVBoxLayout(m_valuePage);
-    m_valueLayout->setContentsMargins(12, 8, 12, 8);
-    m_valueLayout->setSpacing(8);
-    m_valueCaption = new QLabel;
-    m_valueCaption->setWordWrap(true);
-    m_valueCaption->setStyleSheet(QStringLiteral("font-size:11px; color:#a4a4ae;"));
-    m_valueLayout->addWidget(m_valueCaption);
-    m_valueSplit = new QSplitter(Qt::Vertical);
+    m_valueLayout->setContentsMargins(0, 0, 0, 0);
+    m_valueLayout->setSpacing(0);
+    // The editing banner: it says that the snapshot or the preset itself is being changed, and for whom
+    m_editBanner = new QFrame;
+    m_editBanner->setObjectName(QStringLiteral("stepEditBanner"));
+    auto *editLayout = new QVBoxLayout(m_editBanner);
+    editLayout->setContentsMargins(12, 9, 12, 9);
+    editLayout->setSpacing(7);
+    m_editTitle = new QLabel;
+    m_editTitle->setObjectName(QStringLiteral("stepEditTitle"));
+    m_editNote = new QLabel;
+    m_editNote->setObjectName(QStringLiteral("stepEditNote"));
+    m_editNote->setWordWrap(true);
+    auto *editButtons = new QHBoxLayout;
+    editButtons->setSpacing(8);
+    m_editCopy = new QPushButton(QStringLiteral("⧉  Make a copy for this step only"));
+    m_editCopy->setObjectName(QStringLiteral("stepEditCopy"));
+    auto *done = new QPushButton(QStringLiteral("Done"));
+    done->setObjectName(QStringLiteral("stepEditDone"));
+    done->setToolTip(QStringLiteral("Back to the comparison (Esc)"));
+    editButtons->addWidget(m_editCopy);
+    editButtons->addStretch();
+    editButtons->addWidget(done);
+    editLayout->addWidget(m_editTitle);
+    editLayout->addWidget(m_editNote);
+    editLayout->addLayout(editButtons);
+    m_valueLayout->addWidget(m_editBanner);
+    connect(m_editCopy, &QPushButton::clicked, this, [this] { m_sequences->makeLocalCopy(); });
+    connect(done, &QPushButton::clicked, this, [this] { setEditing(false); });
+    // What it is compared with, and how
+    m_compareRow = new QWidget;
+    m_compareRow->setObjectName(QStringLiteral("stepCompareRow"));
+    auto *compareLayout = new QHBoxLayout(m_compareRow);
+    compareLayout->setContentsMargins(12, 8, 12, 8);
+    compareLayout->setSpacing(8);
+    auto *compareLabel = new QLabel(QStringLiteral("COMPARE WITH"));
+    compareLabel->setStyleSheet(QStringLiteral("font-size:10px; font-weight:600; letter-spacing:1px; color:#8f8f8f;"));
+    m_compareStep = new SegmentedControl; // a step: the show, the step before, another
+    m_compareStep->setObjectName(QStringLiteral("stepCompare"));
+    m_compareStep->addItem(QStringLiteral("Live"), 0, QStringLiteral("The show as it is now"));
+    m_compareStep->addItem(QStringLiteral("Step before"), 1, QStringLiteral("The content of the step before this one"));
+    m_compareStep->addItem(QStringLiteral("Other ▾"), 2, QStringLiteral("Another snapshot or preset of the library"));
+    m_compareLibrary = new SegmentedControl; // the library: the show, or another
+    m_compareLibrary->setObjectName(QStringLiteral("libraryCompare"));
+    m_compareLibrary->addItem(QStringLiteral("Live"), 0, QStringLiteral("The show as it is now"));
+    m_compareLibrary->addItem(QStringLiteral("Other ▾"), 2, QStringLiteral("Another snapshot or preset of the library"));
+    m_diffOnly = new QPushButton(QStringLiteral("Differences only"));
+    m_diffOnly->setObjectName(QStringLiteral("stepDiffOnly"));
+    m_diffOnly->setCheckable(true);
+    m_diffOnly->setChecked(true);
+    m_diffOnly->setToolTip(QStringLiteral("Only the values that differ; the others are counted below"));
+    m_editToggle = new QPushButton(QStringLiteral("✎  Edit"));
+    m_editToggle->setObjectName(QStringLiteral("stepEditToggle"));
+    m_editToggle->setToolTip(QStringLiteral("Change its values: the snapshot or preset itself changes"));
+    compareLayout->addWidget(compareLabel);
+    compareLayout->addWidget(m_compareStep);
+    compareLayout->addWidget(m_compareLibrary);
+    compareLayout->addStretch();
+    compareLayout->addWidget(m_diffOnly);
+    compareLayout->addWidget(m_editToggle);
+    m_valueLayout->addWidget(m_compareRow);
+    m_contentPages = new QStackedWidget;
+    m_contentPages->setObjectName(QStringLiteral("stepContentPages"));
+    // The comparison: the values of what it holds, group by group; those that differ marked in orange
+    m_compareTree = new QTreeWidget;
+    m_compareTree->setObjectName(QStringLiteral("stepContentCompare"));
+    m_compareTree->setColumnCount(3);
+    m_compareTree->setHeaderLabels({QStringLiteral("Value"), QStringLiteral("This"), QStringLiteral("Live")});
+    m_compareTree->setRootIsDecorated(false);
+    m_compareTree->setIndentation(0);
+    m_compareTree->setUniformRowHeights(true);
+    m_compareTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_compareTree->setSelectionMode(QAbstractItemView::NoSelection);
+    m_compareTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_compareTree->setFrameShape(QFrame::NoFrame);
+    m_compareTree->setItemDelegate(new CompareRowDelegate(m_compareTree));
+    m_compareTree->header()->setStretchLastSection(false);
+    m_compareTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_compareTree->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+    m_compareTree->header()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_compareTree->header()->resizeSection(1, 100);
+    m_compareTree->header()->resizeSection(2, 100);
+    m_compareTree->header()->setSectionsMovable(false);
+    m_comparePage = new QWidget;
+    m_comparePage->setObjectName(QStringLiteral("stepContentComparePage"));
+    auto *comparePageLayout = new QVBoxLayout(m_comparePage);
+    comparePageLayout->setContentsMargins(0, 0, 0, 0);
+    comparePageLayout->setSpacing(0);
+    comparePageLayout->addWidget(m_compareTree, 1);
+    m_hiddenRow = new QWidget;
+    m_hiddenRow->setObjectName(QStringLiteral("stepHiddenRow"));
+    auto *hiddenLayout = new QHBoxLayout(m_hiddenRow);
+    hiddenLayout->setContentsMargins(14, 8, 14, 8);
+    m_hiddenText = new QLabel;
+    m_hiddenText->setStyleSheet(QStringLiteral("color:#8f8f8f; font-size:11.5px;"));
+    auto *showAll = new QPushButton(QStringLiteral("Show"));
+    showAll->setObjectName(QStringLiteral("stepShowAll"));
+    showAll->setFlat(true);
+    showAll->setCursor(Qt::PointingHandCursor);
+    showAll->setStyleSheet(QStringLiteral("QPushButton { color:#9fd6de; border:0; background:transparent; padding:0; }"));
+    connect(showAll, &QPushButton::clicked, this, [this] { m_diffOnly->setChecked(false); refresh(); });
+    hiddenLayout->addWidget(m_hiddenText);
+    hiddenLayout->addWidget(showAll);
+    hiddenLayout->addStretch();
+    comparePageLayout->addWidget(m_hiddenRow);
+    m_contentPages->addWidget(m_comparePage);
+    m_valueSplit = new QSplitter(Qt::Vertical); // the sheet, when the content is edited
     m_valueSplit->setObjectName(QStringLiteral("stepInspectorValueSplit"));
     m_valueSplit->setChildrenCollapsible(false);
-    m_valueLayout->addWidget(m_valueSplit, 1);
+    m_contentPages->addWidget(m_valueSplit);
+    m_valueLayout->addWidget(m_contentPages, 1);
+    connect(m_compareStep, &SegmentedControl::activated, this, [this](int i) { chooseCompare(m_compareStep->itemData(i).toInt()); });
+    connect(m_compareLibrary, &SegmentedControl::activated, this, [this](int i) { chooseCompare(m_compareLibrary->itemData(i).toInt()); });
+    connect(m_diffOnly, &QPushButton::toggled, this, [this] { if (!m_filling) refresh(); });
+    connect(m_editToggle, &QPushButton::clicked, this, [this] { setEditing(!m_editing); });
     m_pages->addWidget(m_valuePage);
+    // The show moves under it: the comparison follows (twice a second, only when it is on view)
+    auto *live = new QTimer(this);
+    live->setInterval(500);
+    connect(live, &QTimer::timeout, this, [this] { if (isVisible() && m_valid && !m_multi && m_mode != Mode::Profile && !m_editing) refreshLive(); });
+    live->start();
 
     // ---- Nothing to show
     m_placeholder = new QLabel;
@@ -703,13 +902,15 @@ void StepInspector::build()
     m_placeholder->setAlignment(Qt::AlignCenter);
     m_placeholder->setWordWrap(true);
     m_placeholder->setMargin(24);
-    m_placeholder->setStyleSheet(QStringLiteral("color:#8a8a90;"));
+    m_placeholder->setStyleSheet(QStringLiteral("color:#8f8f8f;"));
     m_pages->addWidget(m_placeholder);
 
     // ---- Wiring
     connect(m_tabs, &QTabBar::currentChanged, this, [this] { refresh(); });
     connect(m_usedIn, &QPushButton::clicked, this, [this] {
-        if (m_valid) showContent(m_preset, m_id);
+        if (!m_valid) return;
+        emit contentRequested(m_preset, m_id); // the library, in the rail, on its row
+        showContent(m_preset, m_id);
     });
     connect(m_modes, &SegmentedControl::activated, this, [this](int mode) {
         if (!editable() || m_filling) return;
@@ -844,6 +1045,11 @@ void StepInspector::build()
 
 void StepInspector::showStep()
 {
+    if (m_mode != Mode::Step) { // from the library or a profile: the timing first
+        QSignalBlocker blocker(m_tabs);
+        m_tabs->setCurrentIndex(0);
+        m_editing = false;
+    }
     m_mode = Mode::Step;
     refresh();
 }
@@ -857,6 +1063,8 @@ void StepInspector::showProfile(quint64 id)
 
 void StepInspector::showContent(bool preset, quint64 id)
 {
+    if (m_holdStep) return; // the Edit view chose it in the library: the inspector stays on the step
+    if (m_mode != Mode::Content || m_preset != preset || m_id != id) m_editing = false; // another content: read only first
     m_mode = Mode::Content;
     m_preset = preset;
     m_id = id;
@@ -868,20 +1076,20 @@ void StepInspector::showContent(bool preset, quint64 id)
 void StepInspector::showValue()
 {
     if (m_mode != Mode::Content) return;
+    m_editing = true; // a value was chosen in the sheet: it is being edited
     m_tabs->setTabVisible(1, true);
     m_tabs->setCurrentIndex(1); // refreshes
 }
 
-void StepInspector::setValuePanels(QWidget *sheet, QWidget *detail)
+void StepInspector::setValuePanels(QWidget *sheet)
 {
     if (!m_valueSplit) return;
-    for (QWidget *panel : {sheet, detail})
+    for (QWidget *panel : {sheet})
         if (panel) {
             m_valueSplit->addWidget(panel);
             panel->show();
         }
     m_valueSplit->setStretchFactor(0, 4); // the sheet has the room; the editor takes what it needs, and the handle moves it
-    m_valueSplit->setStretchFactor(1, 1);
 }
 
 void StepInspector::load()
@@ -908,6 +1116,8 @@ void StepInspector::load()
         m_fade = cs.fade;
         m_resolved = m_engine->sequencer().resolvedFade(m_fade);
         m_number = cs.number;
+        m_prevSnapshot = cs.prevSnapshot;
+        m_prevPreset = cs.prevPreset;
     } else if (m_mode == Mode::Content) {
         m_fade = StepFade();
         m_resolved = StepFade();
@@ -955,6 +1165,10 @@ void StepInspector::refresh()
     m_filling = true;
     load();
     fillHeader();
+    if (m_valid && !m_multi && m_mode != Mode::Profile) {
+        computeCompare();
+        updateVs();
+    }
     if (!m_valid) {
         m_placeholder->setText(m_mode == Mode::Step ? QStringLiteral("The step selected in the list does not recall a snapshot or a preset.")
                                : m_mode == Mode::Profile ? QStringLiteral("This timing profile no longer exists.")
@@ -992,48 +1206,63 @@ void StepInspector::refresh()
 
 void StepInspector::fillHeader()
 {
-    // The Value tab is the library's content: a step, or a profile, shows its timing
-    m_tabs->setTabVisible(1, m_mode == Mode::Content && m_valid);
+    // The second tab is the content: the library's (Value) or a step's (Content); a profile has none
+    m_tabs->setTabVisible(1, (m_mode == Mode::Content || (m_mode == Mode::Step && !m_multi)) && m_valid);
+    m_tabs->setTabText(1, m_mode == Mode::Step ? QStringLiteral("Content") : QStringLiteral("Value"));
     if (!m_tabs->isTabVisible(1) && m_tabs->currentIndex() == 1) m_tabs->setCurrentIndex(0);
     const bool step = m_mode == Mode::Step && m_valid;
+    auto paintBand = [this](const QColor &c, const QString &kind, const QString &name, const QString &scope) {
+        const QString rgb = QStringLiteral("%1,%2,%3").arg(c.red()).arg(c.green()).arg(c.blue());
+        m_band->setStyleSheet(QStringLiteral("#stepBand { background: rgba(%1,42); border-left: 8px solid rgb(%1); border-bottom: 1px solid #2c2c2c; }").arg(rgb));
+        m_crumb->setText(kind);
+        m_crumb->setStyleSheet(QStringLiteral("font-family:'JetBrains Mono',Menlo,monospace; font-size:17px; font-weight:700; letter-spacing:1px; color:%1;").arg(c.lighter(135).name()));
+        m_nameLabel->setText(name);
+        m_scope->setText(scope);
+        m_scope->setStyleSheet(QStringLiteral("font-size:11.5px; color:%1;").arg(c.lighter(135).name()));
+    };
+    m_bandPlay->hide();
+    m_recalls->hide();
+    m_vsBar->hide();
     if (!m_valid) {
-        m_crumb->setText(QStringLiteral("TIMING"));
-        m_chipLabel->hide();
-        m_nameLabel->setText(QString());
+        paintBand(QColor(0x8f, 0x8f, 0x8f), QStringLiteral("TIMING"), QString(), QStringLiteral("Select a step, or a snapshot or a preset in the library"));
         m_usedIn->hide();
         m_copyHere->hide();
-        m_editContent->hide();
         m_tabs->setEnabled(false);
         return;
     }
+    const auto current = m_engine->sequencer().sequence(m_engine->sequencer().current());
     if (m_mode == Mode::Profile) {
-        m_crumb->setText(QStringLiteral("TIMING PROFILE"));
-        m_chipLabel->setText(m_chip);
-        m_chipLabel->setStyleSheet(QStringLiteral("font-size:10px; font-weight:600; color:#ffc8b8; background:#3a2320; border-radius:4px; padding:1px 5px;"));
-        m_chipLabel->show();
-        m_nameLabel->setText(m_name);
+        paintBand(QColor(0xe8, 0xa0, 0x90), QStringLiteral("PROFILE %1").arg(m_chip), m_name, QStringLiteral("Timing profile, shared by the steps that use it"));
         m_usedIn->hide();
         m_copyHere->hide();
-        m_editContent->hide();
         m_tabs->setEnabled(false);
         return;
     }
     m_tabs->setEnabled(!m_multi);
-    const auto current = m_engine->sequencer().sequence(m_engine->sequencer().current());
-    m_crumb->setText(m_multi ? QStringLiteral("%1 STEPS · %2").arg(m_selected.size()).arg(current.name.toUpper())
-                     : step ? QStringLiteral("STEP %1 · %2").arg(m_number, current.name.toUpper())
-                          : (m_preset ? QStringLiteral("PRESET") : QStringLiteral("SNAPSHOT")) + QStringLiteral(" · IN THE LIBRARY"));
-    const QColor c = m_multi ? QColor(0x7b, 0xa2, 0xd8) : theme::cueColor(m_preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
-    m_chipLabel->setText(m_chip);
-    m_chipLabel->setStyleSheet(QStringLiteral("font-size:10px; font-weight:600; color:%1; background:rgba(%2,%3,%4,40); border-radius:4px; padding:1px 5px;")
-                                   .arg(c.lighter(150).name()).arg(c.red()).arg(c.green()).arg(c.blue()));
-    m_chipLabel->show();
-    m_nameLabel->setText(m_name);
-    const size_t uses = m_multi ? 0 : usagesOf(m_preset, m_id).size();
-    m_usedIn->setVisible(step && !m_multi && uses > 1);
-    m_copyHere->setVisible(step && !m_multi && uses > 1); // shared with others: a copy of its own is offered
-    m_editContent->setVisible(step && !m_multi);
-    m_usedIn->setText(QStringLiteral("Used in %1 steps").arg(uses));
+    if (m_multi) {
+        paintBand(QColor(0x7b, 0xa2, 0xd8), QStringLiteral("%1 STEPS").arg(m_selected.size()), current.name, QStringLiteral("Editing their timing together"));
+        m_usedIn->hide();
+        m_copyHere->hide();
+        return;
+    }
+    const QColor kind = theme::cueColor(m_preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
+    const size_t uses = usagesOf(m_preset, m_id).size();
+    if (step) {
+        paintBand(QColor(0x7b, 0xa2, 0xd8), QStringLiteral("STEP %1").arg(m_number), m_name, QStringLiteral("%1 — editing this step").arg(current.name));
+        m_recalls->show();
+        const QString tint = QStringLiteral("%1,%2,%3").arg(kind.red()).arg(kind.green()).arg(kind.blue());
+        m_usedIn->setStyleSheet(QStringLiteral("QPushButton { color:%1; background:rgba(%2,40); border:1px solid rgba(%2,130); border-radius:6px; padding:3px 9px; }"
+                                               "QPushButton:hover { background:rgba(%2,70); }").arg(kind.lighter(150).name(), tint));
+        m_usedIn->setText(QStringLiteral("%1  %2%3  ↗").arg(m_chip, m_name, uses > 1 ? QStringLiteral(" · used by %1 steps").arg(uses) : QString()));
+        m_usedIn->show();
+        m_copyHere->setVisible(uses > 1); // shared with others: a copy of its own is offered
+    } else {
+        paintBand(kind, (m_preset ? QStringLiteral("PRESET %1") : QStringLiteral("SNAPSHOT %1")).arg(m_chip), m_name,
+                  QStringLiteral("In the library — editing the %1 itself").arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")));
+        m_bandPlay->show();
+        m_usedIn->hide();
+        m_copyHere->hide();
+    }
 }
 
 std::vector<StepInspector::Usage> StepInspector::usagesOf(bool preset, quint64 id) const
@@ -1175,7 +1404,7 @@ void StepInspector::fillCard()
     };
     const bool secondsOwn = m_fade.seconds >= 0, secondsProfile = !secondsOwn && m_resolved.seconds >= 0;
     const bool curveOwn = m_fade.curve >= 0, curveProfile = !curveOwn && m_resolved.curve >= 0;
-    m_seconds->setStyleSheet(secondsOwn || secondsProfile ? QString() : QStringLiteral("QDoubleSpinBox { color:#8a8a90; font-style:italic; }"));
+    m_seconds->setStyleSheet(secondsOwn || secondsProfile ? QString() : QStringLiteral("QDoubleSpinBox { color:#8f8f8f; font-style:italic; }"));
     m_secondsDot->setText(secondsOwn || secondsProfile ? QStringLiteral("●") : QStringLiteral("○"));
     m_secondsDot->setStyleSheet(dot(secondsOwn, secondsProfile));
     m_curveDot->setText(curveOwn || curveProfile ? QStringLiteral("●") : QStringLiteral("○"));
@@ -1449,16 +1678,213 @@ void StepInspector::fillProfileLines()
     updateBulk();
 }
 
+// What the content is compared with: the show, the step before (a step's only), or another snapshot or preset. The rows are read
+// whatever tab is open, for the bar above the tabs
+void StepInspector::computeCompare()
+{
+    m_rows.clear();
+    m_compareUnavailable.clear();
+    QString thisName;
+    const Engine::Preset content = contentAsPreset(m_engine, m_preset, m_id, &thisName);
+    int mode = m_compareMode;
+    if (mode == 1 && m_mode != Mode::Step) mode = 0; // the library's content has no step before it
+    m_compareTitle = QStringLiteral("Live");
+    m_compareWhat = QStringLiteral("the live show");
+    if (mode == 1) {
+        const bool preset = m_prevPreset != 0;
+        const quint64 previous = preset ? m_prevPreset : m_prevSnapshot;
+        QString beforeName;
+        const Engine::Preset before = previous ? contentAsPreset(m_engine, preset, previous, &beforeName) : Engine::Preset();
+        if (!previous || before.id == 0) {
+            m_compareUnavailable = QStringLiteral("Nothing before this step to compare with.");
+        } else {
+            m_rows = contentRows(m_engine, content, before);
+            m_compareTitle = QStringLiteral("Before");
+            m_compareWhat = QStringLiteral("the step before (%1)").arg(beforeName);
+        }
+    } else if (mode == 2) {
+        QString otherName;
+        const Engine::Preset other = contentAsPreset(m_engine, m_otherPreset, m_otherId, &otherName);
+        if (other.id == 0) {
+            m_compareUnavailable = QStringLiteral("What it was compared with is gone.");
+        } else {
+            m_rows = contentRows(m_engine, content, other);
+            m_compareTitle = otherName;
+            m_compareWhat = otherName;
+        }
+    } else {
+        Engine::Preset stored, live;
+        contentAgainstLive(m_engine, content, &stored, &live);
+        m_rows = contentRows(m_engine, stored, live);
+    }
+    m_differing = 0;
+    std::set<quint64> owners;
+    for (const ContentRow &r : m_rows)
+        if (r.differs) {
+            ++m_differing;
+            owners.insert(r.layer);
+        }
+    m_differingOwners = int(owners.size());
+}
+
+// The bar under the tabs: how many values differ (orange), or none (green)
+void StepInspector::updateVs()
+{
+    const bool shown = m_valid && !m_multi && m_mode != Mode::Profile;
+    m_vsBar->setVisible(shown);
+    if (!shown) return;
+    const bool content = m_tabs->currentIndex() == 1;
+    m_vsSee->setVisible(!content && m_differing > 0);
+    m_vsUpdate->setVisible(content);
+    QString text;
+    if (!m_compareUnavailable.isEmpty()) {
+        text = m_compareUnavailable;
+    } else if (m_differing > 0) {
+        text = QStringLiteral("<span style=\"font-family:'JetBrains Mono',Menlo,monospace; font-size:13px; font-weight:700;\">%1</span>  value%2 differ%3 from %4 · %5 %6")
+                   .arg(m_differing).arg(m_differing > 1 ? QStringLiteral("s") : QString()).arg(m_differing > 1 ? QString() : QStringLiteral("s"))
+                   .arg(m_compareWhat).arg(m_differingOwners).arg(m_differingOwners > 1 ? QStringLiteral("layers") : QStringLiteral("layer"));
+    } else {
+        text = QStringLiteral("Identical to %1").arg(m_compareWhat);
+    }
+    const bool same = m_compareUnavailable.isEmpty() && m_differing == 0;
+    m_vsText->setText(text);
+    m_vsBar->setStyleSheet(same ? QStringLiteral("#stepVsBar { background:#14271b; border-bottom:1px solid #25402e; } #stepVsText { color:#9fdcae; }")
+                                : QStringLiteral("#stepVsBar { background:#2a1f12; border-bottom:1px solid #4a3418; } #stepVsText { color:#ffc58a; }"));
+    m_vsSee->setStyleSheet(QStringLiteral("QPushButton { color:#ffc58a; border:0; background:transparent; font-weight:600; padding:0 4px; }"));
+    m_vsUpdate->setStyleSheet(QStringLiteral("QPushButton { color:#ffc58a; background:#2a1f12; border:1px solid #6b4a1f; border-radius:6px; padding:3px 12px; }"
+                                             "QPushButton:hover { background:#33261a; } QPushButton::menu-indicator { subcontrol-position: right center; right: 5px; }"));
+    // Update: the content takes the show as it is now; shared, it says what else it changes
+    auto *menu = m_vsUpdate->menu() ? m_vsUpdate->menu() : new QMenu(m_vsUpdate);
+    if (!m_vsUpdate->menu()) m_vsUpdate->setMenu(menu);
+    menu->clear();
+    const size_t uses = usagesOf(m_preset, m_id).size();
+    const QString shared = m_mode == Mode::Step && uses > 1 ? QStringLiteral(" — also changes %1 other step%2").arg(uses - 1).arg(uses > 2 ? "s" : "") : QString();
+    menu->addAction(QStringLiteral("Update %1 with the live show%2").arg(m_chip, shared), this, [this] { emit updateRequested(m_preset, m_id); });
+}
+
+void StepInspector::chooseCompare(int mode)
+{
+    if (mode == 2) { // another snapshot or preset of the library
+        QMenu menu;
+        for (int i = 0; i < m_engine->snapshotCount(); ++i) {
+            const Engine::Snapshot sn = m_engine->snapshot(i);
+            if (m_preset || sn.id != m_id) menu.addAction(QStringLiteral("S%1  %2").arg(i + 1).arg(sn.name), [this, id = sn.id] { m_otherPreset = false; m_otherId = id; });
+        }
+        menu.addSeparator();
+        for (int i = 0; i < m_engine->presetCount(); ++i) {
+            const Engine::Preset pr = m_engine->preset(i);
+            if (!m_preset || pr.id != m_id) menu.addAction(QStringLiteral("P%1  %2").arg(i + 1).arg(pr.name), [this, id = pr.id] { m_otherPreset = true; m_otherId = id; });
+        }
+        const quint64 before = m_otherId;
+        m_otherId = 0;
+        menu.exec(QCursor::pos());
+        if (!m_otherId) m_otherId = before; // none chosen: it stays as it was
+        else m_compareMode = 2;
+    } else {
+        m_compareMode = mode;
+    }
+    refresh();
+}
+
+void StepInspector::setEditing(bool on)
+{
+    if (on == m_editing) return;
+    m_editing = on;
+    if (on && m_mode == Mode::Step && (!m_editShown || m_editPreset != m_preset || m_editId != m_id)) { // the sheet shows this step's content
+        m_editShown = true;
+        m_editPreset = m_preset;
+        m_editId = m_id;
+        m_holdStep = true;
+        emit contentEditRequested(m_preset, m_id);
+        m_holdStep = false;
+    }
+    refresh();
+}
+
+// The comparison follows the show: read again, and the table made again only if what it says changed
+void StepInspector::refreshLive()
+{
+    computeCompare();
+    QString signature;
+    for (const ContentRow &r : m_rows) signature += r.name + QLatin1Char('|') + r.a + QLatin1Char('|') + r.b + QLatin1Char(r.differs ? '!' : '.');
+    updateVs();
+    if (m_tabs->currentIndex() == 1 && signature != m_rowsSignature) fillContentTab();
+}
+
 void StepInspector::fillContentTab()
 {
-    std::set<QString> owners;
-    int values = 0;
-    for (const Engine::StepTimingRow &row : m_report.rows) {
-        owners.insert(row.owner);
-        values += int(row.paths.size());
+    const bool step = m_mode == Mode::Step;
+    const QColor kind = theme::cueColor(m_preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
+    const QString tint = QStringLiteral("%1,%2,%3").arg(kind.red()).arg(kind.green()).arg(kind.blue());
+    m_compareStep->setVisible(step);
+    m_compareLibrary->setVisible(!step);
+    const int mode = (m_compareMode == 1 && !step) ? 0 : m_compareMode;
+    for (SegmentedControl *c : {m_compareStep, m_compareLibrary}) {
+        const int at = c->findData(mode);
+        QSignalBlocker blocker(c);
+        if (at >= 0) c->setCurrentIndex(at);
     }
-    m_valueCaption->setText(QStringLiteral("%1 value(s) in %2 place(s) — edited here, the %3 itself changes")
-                                .arg(values).arg(int(owners.size())).arg(m_preset ? QStringLiteral("preset") : QStringLiteral("snapshot")));
+    const size_t uses = usagesOf(m_preset, m_id).size();
+    // The editing: its banner, the frame around the sheet, and what else it changes
+    m_editBanner->setVisible(m_editing);
+    m_compareRow->setVisible(!m_editing);
+    m_contentPages->setCurrentIndex(m_editing ? 1 : 0);
+    m_editToggle->setStyleSheet(QStringLiteral("QPushButton { color:%1; background:rgba(%2,45); border:1px solid rgba(%2,140); border-radius:6px; padding:3px 11px; }"
+                                               "QPushButton:hover { background:rgba(%2,80); }").arg(kind.lighter(150).name(), tint));
+    m_diffOnly->setStyleSheet(QStringLiteral("QPushButton { color:#a9a9a9; background:transparent; border:1px solid #363636; border-radius:5px; padding:2px 9px; }"
+                                             "QPushButton:checked { color:#ffc58a; background:#2a1f12; border-color:#6b4a1f; }"));
+    if (m_editing) {
+        m_editBanner->setStyleSheet(QStringLiteral("#stepEditBanner { background:rgba(%1,46); border-bottom:1px solid rgba(%1,140); }").arg(tint));
+        m_editTitle->setText(QStringLiteral("✎  EDITING %1 %2").arg(m_preset ? QStringLiteral("PRESET") : QStringLiteral("SNAPSHOT"), m_chip));
+        m_editTitle->setStyleSheet(QStringLiteral("font-family:'JetBrains Mono',Menlo,monospace; font-size:14px; font-weight:700; letter-spacing:1px; color:%1;").arg(kind.lighter(150).name()));
+        m_editNote->setText(step ? (uses > 1 ? QStringLiteral("Shared: also changes %1 other step%2. The values change in the show too.").arg(uses - 1).arg(uses > 2 ? "s" : "")
+                                              : QStringLiteral("Only this step recalls it."))
+                                 : (uses == 0 ? QStringLiteral("No step recalls it yet.")
+                                              : uses == 1 ? QStringLiteral("Used by 1 step: a change here applies to it.")
+                                                          : QStringLiteral("Used by %1 steps: a change here applies to all of them.").arg(uses)));
+        m_editNote->setStyleSheet(QStringLiteral("font-size:11.5px; color:%1;").arg(kind.lighter(150).name()));
+        m_editCopy->setVisible(step && uses > 1);
+        m_contentPages->setStyleSheet(QStringLiteral("QStackedWidget#stepContentPages { border:2px solid rgba(%1,150); }").arg(tint));
+        return;
+    }
+    m_contentPages->setStyleSheet(QString());
+    computeCompare();
+    QString signature;
+    for (const ContentRow &r : m_rows) signature += r.name + QLatin1Char('|') + r.a + QLatin1Char('|') + r.b + QLatin1Char(r.differs ? '!' : '.');
+    m_rowsSignature = signature;
+    m_compareTree->setHeaderLabels({QStringLiteral("Value"), step ? QStringLiteral("This step") : m_chip, m_compareTitle});
+    const bool only = m_diffOnly->isChecked();
+    // The values group by group, as the show's owners: a layer, the composition…
+    m_compareTree->clear();
+    std::map<QString, int> differing;
+    for (const ContentRow &r : m_rows)
+        if (r.differs) ++differing[r.name.section(QStringLiteral(" › "), 0, 0)];
+    QTreeWidgetItem *group = nullptr;
+    QString groupName;
+    int hidden = 0;
+    for (const ContentRow &r : m_rows) {
+        if (only && !r.differs) {
+            ++hidden;
+            continue;
+        }
+        const QString owner = r.name.contains(QStringLiteral(" › ")) ? r.name.section(QStringLiteral(" › "), 0, 0) : r.name;
+        const QString label = r.name.contains(QStringLiteral(" › ")) ? r.name.mid(owner.size() + 3) : r.name;
+        if (!group || owner != groupName) {
+            groupName = owner;
+            group = new QTreeWidgetItem(m_compareTree, {owner, QString(), differing[owner] ? QStringLiteral("%1 differ").arg(differing[owner]) : QString()});
+            group->setFlags(Qt::ItemIsEnabled);
+        }
+        auto *item = new QTreeWidgetItem(group, {label, r.a, r.b});
+        item->setData(0, kCompareDiff, r.differs);
+        item->setToolTip(0, r.path);
+        item->setFlags(Qt::ItemIsEnabled);
+    }
+    m_compareTree->expandAll();
+    const bool none = m_rows.empty() || (only && m_differing == 0);
+    m_hiddenRow->setVisible(only && hidden > 0);
+    m_hiddenText->setText(m_compareUnavailable.isEmpty() ? QStringLiteral("%1 identical value%2 hidden").arg(hidden).arg(hidden > 1 ? "s" : "") : m_compareUnavailable);
+    if (!m_compareUnavailable.isEmpty()) m_hiddenRow->show();
+    Q_UNUSED(none);
 }
 
 // ---------------------------------------------------------------------------

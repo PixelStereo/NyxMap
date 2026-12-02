@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -174,28 +175,23 @@ int LibraryRail::usesOf(const Engine *engine, Kind kind, quint64 id)
 LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(engine)
 {
     setObjectName(QStringLiteral("libraryRail"));
-    setMaximumWidth(kWidth);
+    setFixedWidth(kWidth); // not resizable: wide enough for a chip, a name, its uses and its distance from the show
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    setStyleSheet(QStringLiteral("#libraryRail { background: #18181d; border-right: 1px solid #2a2a31; }"));
+    setStyleSheet(QStringLiteral("#libraryRail { background: #1b1b1b; border-right: 1px solid #2c2c2c; }"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    auto *head = new QWidget;
-    auto *headLayout = new QVBoxLayout(head);
-    headLayout->setContentsMargins(10, 10, 10, 8);
-    headLayout->setSpacing(8);
-    auto *title = new QLabel(QStringLiteral("LIBRARY"));
-    title->setStyleSheet(QStringLiteral("color: #8a8a90; font-size: 10px; font-weight: 700; letter-spacing: 1px;"));
-    headLayout->addWidget(title);
-    // The three tabs, side by side, sharing the width: the library (snapshots and presets together), timelines, profiles
+    // The tabs, with their counts, the one chosen underlined in the colour of its kind: the library (snapshots and presets together,
+    // in their groups), the timelines, the timing profiles
     auto *tabs = new QWidget;
     tabs->setObjectName(QStringLiteral("libraryRailTabs"));
     tabs->setStyleSheet(QStringLiteral(
-        "#libraryRailTabs { background: #111115; border: 1px solid #2f2f36; border-radius: 7px; }"
-        "#libraryRailTabs QToolButton { border: 0; border-radius: 5px; padding: 4px 0; color: #a4a4ae; font-size: 11px; font-weight: 500; background: transparent; }"
-        "#libraryRailTabs QToolButton:checked { background: #2c2c34; color: #ececf0; }"));
+        "#libraryRailTabs { background: #161616; border-bottom: 1px solid #2c2c2c; }"
+        "#libraryRailTabs QToolButton { border: 0; border-bottom: 2px solid transparent; padding: 8px 4px 6px 4px; color: #a9a9a9; font-size: 12px; font-weight: 500; background: transparent; }"
+        "#libraryRailTabs QToolButton:hover { color: #ececec; }"
+        "#libraryRailTabs QToolButton:checked { color: #ececec; border-bottom-color: #6fb9c4; }"));
     auto *tabsLayout = new QHBoxLayout(tabs);
-    tabsLayout->setContentsMargins(2, 2, 2, 2);
+    tabsLayout->setContentsMargins(8, 0, 8, 0);
     tabsLayout->setSpacing(2);
     m_tabs = new QButtonGroup(this);
     m_tabs->setExclusive(true);
@@ -209,13 +205,29 @@ LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_e
         tabsLayout->addWidget(button);
     }
     m_tabs->button(0)->setChecked(true);
-    headLayout->addWidget(tabs);
+    layout->addWidget(tabs);
+
+    m_pages = new QStackedWidget;
+    m_pages->setObjectName(QStringLiteral("libraryRailPages"));
+    m_libraryHolder = new QWidget; // the library's list is the snapshot panel's: it takes this place
+    m_libraryHolder->setObjectName(QStringLiteral("libraryRailLibrary"));
+    auto *holderLayout = new QVBoxLayout(m_libraryHolder);
+    holderLayout->setContentsMargins(0, 0, 0, 0);
+    m_pages->addWidget(m_libraryHolder);
+    // The others: a plain list of rows, with a search and what to do
+    auto *flat = new QWidget;
+    auto *flatLayout = new QVBoxLayout(flat);
+    flatLayout->setContentsMargins(0, 0, 0, 0);
+    flatLayout->setSpacing(0);
+    auto *head = new QWidget;
+    auto *headLayout = new QHBoxLayout(head);
+    headLayout->setContentsMargins(8, 8, 8, 8);
     m_search = new QLineEdit;
     m_search->setObjectName(QStringLiteral("libraryRailSearch"));
     m_search->setPlaceholderText(QStringLiteral("Search…"));
     m_search->setClearButtonEnabled(true);
     headLayout->addWidget(m_search);
-    layout->addWidget(head);
+    flatLayout->addWidget(head);
     m_list = new RailList;
     m_list->setObjectName(QStringLiteral("libraryRailList"));
     m_list->setFrameShape(QFrame::NoFrame);
@@ -226,7 +238,7 @@ LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_e
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->setStyleSheet(QStringLiteral("QListWidget { background: transparent; } QListWidget::item { border: 0; }"));
-    layout->addWidget(m_list, 1);
+    flatLayout->addWidget(m_list, 1);
     auto *foot = new QWidget;
     auto *footLayout = new QVBoxLayout(foot);
     footLayout->setContentsMargins(10, 8, 10, 10);
@@ -236,9 +248,11 @@ LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_e
     footLayout->addWidget(m_add);
     m_hint = new QLabel;
     m_hint->setWordWrap(true);
-    m_hint->setStyleSheet(QStringLiteral("color: #8a8a90; font-size: 10.5px;"));
+    m_hint->setStyleSheet(QStringLiteral("color: #8f8f8f; font-size: 10.5px;"));
     footLayout->addWidget(m_hint);
-    layout->addWidget(foot);
+    flatLayout->addWidget(foot);
+    m_pages->addWidget(flat);
+    layout->addWidget(m_pages, 1);
 
     connect(m_tabs, &QButtonGroup::idClicked, this, [this] { refresh(); });
     connect(m_search, &QLineEdit::textChanged, this, [this] { refresh(); });
@@ -246,18 +260,8 @@ LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_e
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
         emit addStepRequested(item->data(kKindRole).toInt(), item->data(kIdRole).toULongLong());
     });
-    // Right-click: a snapshot or a preset takes the show as it is now
-    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_list, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        const QListWidgetItem *item = m_list->itemAt(pos);
-        if (!item) return;
-        QMenu menu;
-        fillMenu(&menu, Kind(item->data(kKindRole).toInt()), item->data(kIdRole).toULongLong());
-        if (!menu.isEmpty()) menu.exec(m_list->viewport()->mapToGlobal(pos));
-    });
     connect(m_add, &QPushButton::clicked, this, [this] {
-        if (kind() == Snapshots) emit newSnapshotRequested();
-        else if (kind() == Profiles) emit newProfileRequested();
+        if (kind() == Profiles) emit newProfileRequested();
     });
     connect(m_engine, &Engine::snapshotsChanged, this, &LibraryRail::refresh);
     connect(m_engine, &Engine::presetsChanged, this, &LibraryRail::refresh);
@@ -266,21 +270,23 @@ LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_e
     refresh();
 }
 
-LibraryRail::Kind LibraryRail::kind() const { return Kind(std::max(0, m_tabs->checkedId())); }
+void LibraryRail::setLibrary(QWidget *library)
+{
+    m_libraryHolder->layout()->addWidget(library);
+}
+
+// The library's tab is both of its kinds
+LibraryRail::Kind LibraryRail::kind() const
+{
+    const Kind k = Kind(std::max(0, m_tabs->checkedId()));
+    return k == Presets ? Snapshots : k;
+}
 
 void LibraryRail::setKind(Kind kind)
 {
+    if (kind == Presets) kind = Snapshots;
     if (auto *b = m_tabs->button(int(kind))) b->setChecked(true);
     refresh();
-}
-
-// The row's menu: only snapshots and presets can take the show as it is
-void LibraryRail::fillMenu(QMenu *menu, Kind itemKind, quint64 id)
-{
-    if (itemKind != Snapshots && itemKind != Presets) return;
-    const bool preset = itemKind == Presets;
-    menu->addAction(preset ? QStringLiteral("Update Preset with Current State") : QStringLiteral("Update Snapshot with Current State"),
-                    this, [this, preset, id] { emit updateRequested(preset, id); });
 }
 
 void LibraryRail::picked()
@@ -290,16 +296,21 @@ void LibraryRail::picked()
     if (!item) return;
     const quint64 id = item->data(kIdRole).toULongLong();
     switch (Kind(item->data(kKindRole).toInt())) {
-    case Snapshots: emit contentPicked(false, id); break;
-    case Presets: emit contentPicked(true, id); break;
     case Timelines: emit timelinePicked(id); break;
     case Profiles: emit profilePicked(id); break;
+    default: break;
     }
 }
 
 void LibraryRail::refresh()
 {
     const Kind shown = kind();
+    // The counts, on the tabs
+    m_tabs->button(int(Snapshots))->setText(QStringLiteral("Library  %1").arg(m_engine->snapshotCount() + m_engine->presetCount()));
+    m_tabs->button(int(Timelines))->setText(QStringLiteral("Timelines  %1").arg(m_engine->animationCount()));
+    m_tabs->button(int(Profiles))->setText(QStringLiteral("Profiles  %1").arg(int(m_engine->sequencer().profiles().size())));
+    m_pages->setCurrentIndex(shown == Snapshots ? 0 : 1);
+    if (shown == Snapshots) return; // its list is the snapshot panel's
     const QString needle = m_search->text().trimmed();
     const quint64 keep = m_list->currentItem() ? m_list->currentItem()->data(kIdRole).toULongLong() : 0;
     const int keepKind = m_list->currentItem() ? m_list->currentItem()->data(kKindRole).toInt() : -1;
@@ -315,74 +326,35 @@ void LibraryRail::refresh()
         item->setData(kKindRole, int(itemKind));
         item->setData(kUsesRole, usesOf(m_engine, itemKind, id));
         item->setData(kSwatchRole, swatchOf(itemKind, name));
-        if (itemKind == Snapshots) item->setData(kThumbRole, m_engine->snapshot(m_engine->indexOfSnapshot(id)).thumbnail);
         item->setToolTip(QStringLiteral("%1\nDrag onto a step · double-click: add a step").arg(name));
         item->setFlags(item->flags() | Qt::ItemIsDragEnabled);
         m_list->addItem(item);
         if (id == keep && int(itemKind) == keepKind) m_list->setCurrentItem(item);
     };
     auto seconds = [](double s) { return QStringLiteral("%1 s").arg(s, 0, 'g', 4); };
-    switch (shown) {
-    case Snapshots: { // the library: its snapshots and its presets, in the order of its tree
-        std::function<void(const std::vector<Engine::SnapshotNode> &)> walk = [&](const std::vector<Engine::SnapshotNode> &nodes) {
-            for (const Engine::SnapshotNode &n : nodes) {
-                if (n.snapshot) {
-                    const int i = m_engine->indexOfSnapshot(n.snapshot);
-                    const Engine::Snapshot sn = m_engine->snapshot(i);
-                    const int values = int(m_engine->stepTiming(sn, StepFade()).rows.size());
-                    add(Snapshots, QStringLiteral("S%1").arg(i + 1), sn.name, QStringLiteral("%1 · %2 values").arg(seconds(sn.fade)).arg(values), sn.id);
-                } else if (n.preset) {
-                    const int i = m_engine->indexOfPreset(n.preset);
-                    const Engine::Preset pr = m_engine->preset(i);
-                    add(Presets, QStringLiteral("P%1").arg(i + 1), pr.name, QStringLiteral("%1 · %2 values").arg(seconds(pr.fade)).arg(pr.values.size()), pr.id);
-                } else {
-                    walk(n.children);
-                }
-            }
-        };
-        walk(m_engine->libraryTree());
-        break;
-    }
-    case Presets: break; // (the library's tab shows them)
-    case Timelines:
+    if (shown == Timelines) {
         for (int i = 0; i < m_engine->animationCount(); ++i) {
             const Engine::Animation a = m_engine->animation(i);
             const double length = a.length();
             add(Timelines, QStringLiteral("T%1").arg(i + 1), a.name,
                 (std::isfinite(length) ? seconds(length) : QStringLiteral("∞")) + QStringLiteral(" · timeline"), a.id);
         }
-        break;
-    case Profiles: {
+    } else {
         int n = 0;
         for (const auto &profile : m_engine->sequencer().profiles()) {
             const StepFade &f = profile.fade;
             const QString mode = f.mode == StepFade::Mode::Scale ? QStringLiteral("Scale") : f.mode == StepFade::Mode::Uniform ? QStringLiteral("Uniform") : QStringLiteral("Follow");
             add(Profiles, QStringLiteral("PR%1").arg(++n), profile.name, mode + (f.seconds >= 0 ? QStringLiteral(" · ") + seconds(f.seconds) : QString()), profile.id);
         }
-        break;
-    }
     }
     m_filling = false;
-    switch (shown) {
-    case Snapshots:
-        m_add->setText(QStringLiteral("+  New snapshot step"));
-        m_add->setToolTip(QStringLiteral("Stores the show as it is now, and a step recalling it after the one selected"));
-        m_add->show();
-        m_hint->setText(QStringLiteral("Drag a snapshot (S) or a preset (P) onto a step, or double-click it to add a step."));
-        break;
-    case Presets:
-        m_add->hide();
-        m_hint->setText(QStringLiteral("Presets are stored in the Presets tab. Drag one onto a step, or double-click it to add a step."));
-        break;
-    case Timelines:
+    if (shown == Timelines) {
         m_add->hide();
         m_hint->setText(QStringLiteral("Timelines are made in the Timelines tab. Drag one onto a step, or double-click it to add a step."));
-        break;
-    case Profiles:
+    } else {
         m_add->setText(QStringLiteral("+  New timing profile"));
         m_add->setToolTip(QStringLiteral("A way to time a recall, kept under a name: the steps that use it say only what they change"));
         m_add->show();
         m_hint->setText(QStringLiteral("Drag a profile onto the steps that recall a snapshot or a preset, or double-click it to give it to the selected steps."));
-        break;
     }
 }
