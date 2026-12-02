@@ -173,7 +173,7 @@ int main(int argc, char **argv)
         engine.sequencer().setCurrent(engine.sequencer().add(twice));
         int fadeColumn = -1;
         for (int c = 0; c < steps->columnCount(); ++c)
-            if (steps->horizontalHeaderItem(c)->text() == "Fade") fadeColumn = c;
+            if (steps->horizontalHeaderItem(c)->text().startsWith("Fade")) fadeColumn = c;
         check(fadeColumn >= 0, "a Fade column");
         if (fadeColumn >= 0) {
             check(steps->item(0, fadeColumn)->data(Qt::EditRole).toDouble() == 2 &&

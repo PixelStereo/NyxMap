@@ -1130,10 +1130,12 @@ void Engine::recallSnapshotCopy(const Snapshot &m, int i)
     }
     if (!m.views.isEmpty()) emit viewsRecalled(m.views);
     recallTimelines(m.timelines);
-    if (m.layers.isEmpty() && m.composition.isEmpty() && m.interactions.isEmpty() && m.fixtures.isEmpty() &&
+    // A whole snapshot without layers switches every layer off (a partial one leaves them alone)
+    const bool hideAll = m.layers.isEmpty() && !m.partial;
+    if (!hideAll && m.layers.isEmpty() && m.composition.isEmpty() && m.interactions.isEmpty() && m.fixtures.isEmpty() &&
         interactions().empty())
         return;
-    if (!m.layers.isEmpty())
+    if (!m.layers.isEmpty() || !m.partial)
         applyLayers(m.layers, m.fade, !m.partial);
     applyComposition(m.composition, m.fade);
     auto interactionStates = m.interactions;

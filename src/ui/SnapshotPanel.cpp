@@ -1,5 +1,6 @@
 #include "Naming.h"
 #include "SnapshotPanel.h"
+#include "LibraryRail.h"
 #include "FittedTableHeader.h"
 #include "AdaptiveSplitter.h"
 #include "Commands.h"
@@ -55,7 +56,9 @@ enum {
     PresetRole = Qt::UserRole + 8,
     ConcordanceRole = Qt::UserRole + 9,
     ContentRole = Qt::UserRole + 10,
-    ActiveRole = Qt::UserRole + 11
+    ActiveRole = Qt::UserRole + 11,
+    MetaRole = Qt::UserRole + 12, // the second line of a row: its fade and how many values
+    UsesRole = Qt::UserRole + 13  // the steps that use it
 };
 // Columns of the tree of what a snapshot holds
 enum Column { ColName, ColValue, ColTime, ColDelay };
@@ -256,13 +259,76 @@ void editFadeCell(QTreeWidget *table, QTreeWidgetItem *row, double fade, const s
     });
 }
 
-class SnapshotRowDelegate : public QStyledItemDelegate
+// A row of the library's lists, on two lines: the name, and under it its time and how many values; at the right, where it is used
+// (×N: the steps that use it, more than one in teal). The picture stored with a snapshot stays at its left.
+class LibraryRowDelegate : public QStyledItemDelegate
 {
 public:
-    SnapshotRowDelegate(Engine *e, QObject *parent) : QStyledItemDelegate(parent), m_engine(e) {}
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &index) const override
+    {
+        QSize s = QStyledItemDelegate::sizeHint(opt, index);
+        s.setHeight(std::max(s.height(), 42));
+        return s;
+    }
+
+protected:
+    void paintRow(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const
+    {
+        const QModelIndex first = index.siblingAtColumn(0);
+        if (index.column() != 1 || !(first.data(SnapshotRole).toULongLong() || first.data(PresetRole).toULongLong())) {
+            QStyledItemDelegate::paint(p, opt, index);
+            return;
+        }
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, index);
+        const QString name = o.text;
+        o.text.clear();
+        (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &o, p, opt.widget);
+        p->save();
+        p->setClipRect(opt.rect, Qt::IntersectClip);
+        p->setRenderHint(QPainter::Antialiasing);
+        const bool selected = opt.state & QStyle::State_Selected;
+        const int uses = index.data(UsesRole).toInt();
+        const QString badge = QStringLiteral("×%1").arg(uses);
+        QFont small = opt.font;
+        small.setPixelSize(10);
+        const int bw = QFontMetrics(small).horizontalAdvance(badge) + 14;
+        const QRectF br(opt.rect.right() - bw - 6, opt.rect.top() + 6, bw, 18);
+        const bool multi = uses > 1;
+        p->setFont(small);
+        p->setPen(QPen(multi ? QColor(44, 88, 96) : QColor(80, 80, 88), 1));
+        p->setBrush(Qt::NoBrush);
+        p->drawRoundedRect(br.adjusted(.5, .5, -.5, -.5), 9, 9);
+        p->setPen(multi ? QColor(159, 214, 222) : (uses ? QColor(164, 164, 174) : QColor(120, 120, 128)));
+        p->drawText(br, Qt::AlignCenter, badge);
+        const int left = opt.rect.left() + (index.data(Qt::DecorationRole).isValid() ? opt.decorationSize.width() + 14 : 8);
+        const int width = int(br.left()) - left - 6;
+        QFont title = opt.font;
+        title.setPixelSize(13);
+        title.setBold(index.data(Qt::FontRole).isValid() && index.data(Qt::FontRole).value<QFont>().bold());
+        p->setFont(title);
+        const QVariant fg = index.data(Qt::ForegroundRole);
+        p->setPen(fg.isValid() ? fg.value<QBrush>().color() : opt.palette.color(selected ? QPalette::HighlightedText : QPalette::Text));
+        p->drawText(QRect(left, opt.rect.top() + 5, width, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(title).elidedText(name, Qt::ElideRight, width));
+        QFont meta = opt.font;
+        meta.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("Menlo"), QStringLiteral("monospace")});
+        meta.setPixelSize(10);
+        p->setFont(meta);
+        p->setPen(selected ? opt.palette.color(QPalette::HighlightedText).darker(115) : QColor(138, 138, 144));
+        p->drawText(QRect(left, opt.rect.top() + 23, width + 40, 14), Qt::AlignLeft | Qt::AlignVCenter,
+                    QFontMetrics(meta).elidedText(index.data(MetaRole).toString(), Qt::ElideRight, width + 40));
+        p->restore();
+    }
+};
+
+class SnapshotRowDelegate : public LibraryRowDelegate
+{
+public:
+    SnapshotRowDelegate(Engine *e, QObject *parent) : LibraryRowDelegate(parent), m_engine(e) {}
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
     {
-        QStyledItemDelegate::paint(p, opt, index);
+        paintRow(p, opt, index);
         paintPlay(p, opt, index, SnapshotRole, index.siblingAtColumn(0).data(ActiveRole).toBool());
         const Engine::RecallProgress r = m_engine->recallProgress();
         if (!r.snapshot || index.siblingAtColumn(0).data(SnapshotRole).toULongLong() != r.snapshot) return;
@@ -284,13 +350,13 @@ private:
     Engine *m_engine;
 };
 
-class PresetRowDelegate : public QStyledItemDelegate
+class PresetRowDelegate : public LibraryRowDelegate
 {
 public:
-    PresetRowDelegate(Engine *e, QObject *parent) : QStyledItemDelegate(parent), m_engine(e) {}
+    PresetRowDelegate(Engine *e, QObject *parent) : LibraryRowDelegate(parent), m_engine(e) {}
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &index) const override
     {
-        QStyledItemDelegate::paint(p, opt, index);
+        paintRow(p, opt, index);
         const Engine::RecallProgress r = m_engine->recallProgress();
         const quint64 id = index.siblingAtColumn(0).data(PresetRole).toULongLong();
         const bool mine = id && r.preset == id;
@@ -440,7 +506,11 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     pbar->addWidget(m_presetNew);
     pbar->addWidget(m_presetGo);
     pv->addLayout(pbar);
-    m_presets = new LibraryList(PresetRole, GroupRole, kPresetNodeMime);
+    m_presets = new LibraryList(PresetRole, GroupRole, kPresetNodeMime, {QString::fromLatin1(kPresetMime)});
+    m_presets->carry = [](QMimeData *m, QTreeWidgetItem *it) { // onto a step of a sequence
+        m->setData(kPresetMime, QByteArray::number(it->data(0, PresetRole).toULongLong()));
+        m->setText(it->text(1));
+    };
     m_presetGroups = std::make_shared<LibraryGroups>(m_presets, QStringLiteral("Presets"), LibraryGroups::Access{
         [this] { return m_engine->presetTree(); },
         [this](const LibraryGroups::Tree &before, const LibraryGroups::Tree &after, const QString &text) {
@@ -775,6 +845,8 @@ void SnapshotPanel::refresh()
                     if (!m.thumbnail.isNull()) it->setIcon(1, QIcon(thumbnail(m.thumbnail))); // the picture taken when it was stored
                     it->setText(2, QStringLiteral("%1 s").arg(m.fade, 0, 'f', 1));
                     it->setData(0, SnapshotRole, m.id);
+                    it->setData(1, MetaRole, QStringLiteral("%1 s · %2 values").arg(m.fade, 0, 'g', 4).arg(m_engine->stepTiming(m, StepFade()).rows.size()));
+                    it->setData(1, UsesRole, LibraryRail::usesOf(m_engine, LibraryRail::Snapshots, m.id));
                     it->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter);
                     it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
                     it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
@@ -2102,6 +2174,8 @@ void SnapshotPanel::connectPresets()
 {
     PresetEditor *pe = PresetEditor::instance();
     connect(m_engine, &Engine::presetsChanged, this, &SnapshotPanel::refreshPresets);
+    // The steps that use them (×N on a row) change with the sequences
+    connect(&m_engine->sequencer(), &Sequencer::changed, this, &SnapshotPanel::refreshUses);
     connect(m_presetNew, &QPushButton::clicked, this, [this] {
         quint64 id = 0;
         cmd::editPresets(m_undo, m_engine, QStringLiteral("New Preset"), [&](std::vector<Engine::Preset> &all) {
@@ -2300,7 +2374,7 @@ void SnapshotPanel::connectPresets()
         menu.addAction(QStringLiteral("Copy elements"), this, [this] { copyContents(true); });
         menu.addAction(QStringLiteral("Cut elements"), this, [this] { copyContents(true, true); });
         menu.addAction(QStringLiteral("Paste elements"), this, [this] { pasteContents(true); })
-            ->setEnabled(QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-stored-content"));
+            ->setEnabled(QApplication::clipboard()->mimeData() && QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-stored-content"));
         menu.addSeparator();
         if (!it) {
             menu.exec(m_presetValues->viewport()->mapToGlobal(pos));
@@ -2339,6 +2413,19 @@ void SnapshotPanel::selectPreset(quint64 id)
         }
 }
 
+// The ×N of the rows, read again in place (the rows, their selection and a rename under way stay as they are)
+void SnapshotPanel::refreshUses()
+{
+    auto walk = [this](QTreeWidget *list, int role, LibraryRail::Kind kind) {
+        for (QTreeWidgetItemIterator it(list); *it; ++it)
+            if (const quint64 id = (*it)->data(0, role).toULongLong())
+                (*it)->setData(1, UsesRole, LibraryRail::usesOf(m_engine, kind, id));
+        list->viewport()->update();
+    };
+    if (m_list) walk(m_list, SnapshotRole, LibraryRail::Snapshots);
+    if (m_presets) walk(m_presets, PresetRole, LibraryRail::Presets);
+}
+
 void SnapshotPanel::refreshPresets()
 {
     const QString keep = m_presets->nodeKey(m_presets->currentItem());
@@ -2360,6 +2447,8 @@ void SnapshotPanel::refreshPresets()
                     it->setText(1, p.name);
                     it->setText(2, QStringLiteral("%1 s").arg(p.fade, 0, 'f', 1));
                     it->setData(0, PresetRole, p.id);
+                    it->setData(1, MetaRole, QStringLiteral("%1 s · %2 values").arg(p.fade, 0, 'g', 4).arg(p.values.size()));
+                    it->setData(1, UsesRole, LibraryRail::usesOf(m_engine, LibraryRail::Presets, p.id));
                     it->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter);
                     it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
                     it->setToolTip(1, QStringLiteral("%1 value(s)").arg(p.values.size()));
@@ -2927,7 +3016,7 @@ void SnapshotPanel::setupContentEditing()
         menu.addAction(QStringLiteral("Cut elements"), this, [this] { copyContents(false, true); })
             ->setEnabled(!snapshotSelection().empty());
         menu.addAction(QStringLiteral("Paste elements"), this, [this] { pasteContents(false); })
-            ->setEnabled(QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-stored-content"));
+            ->setEnabled(QApplication::clipboard()->mimeData() && QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-stored-content"));
         menu.addSeparator();
         bool live = false;
         for (QTreeWidgetItem *it : m_layers->selectedItems())

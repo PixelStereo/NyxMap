@@ -721,6 +721,8 @@ int main(int argc, char **argv)
             const QPoint inspectorOrigin = pages->mapTo(&window, QPoint());
             for (int tab : {1, 2, 3, 1, 3, 2, 0}) {
                 tabs->setCurrentIndex(tab); app.processEvents();
+                if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) // each tab, for a look
+                    window.grab().save(QString::fromLocal8Bit(shots) + QStringLiteral("/tab%1.png").arg(tab));
                 if (tab == 0) {
                     check(bottomPages->currentIndex() == 0 && sequences->isVisible(), "the sequence editor fills the workspace");
                     continue;

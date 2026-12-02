@@ -4,6 +4,7 @@
 #include "SequencePanel.h"
 #include "SnapshotPanel.h"
 #include <QApplication>
+#include <QCursor>
 #include <QTemporaryDir>
 #include <QMouseEvent>
 #include <QCheckBox>
@@ -303,6 +304,11 @@ int main(int argc, char **argv)
         check(steps->rowCount() == 2 && steps->item(1, 0)->text() == "2", "folded: only the group");
         const int undoAtFold = undo.index();
         check(Sequencer::stepToJson(engine.sequencer().sequence(qi).steps[0]).value("closed").toBool(), "folded is saved");
+        // A double-click on the first line of the cell (the second one is the description)
+        {
+            const QRect cell = steps->visualItemRect(steps->item(0, 1));
+            QCursor::setPos(steps->viewport()->mapToGlobal(QPoint(cell.center().x(), cell.top() + 3)));
+        }
         emit steps->cellDoubleClicked(0, 1);
         check(steps->rowCount() == 4 && undo.index() == undoAtFold, "a double-click opens it, not an undo step");
         // A step of the group edited in its row

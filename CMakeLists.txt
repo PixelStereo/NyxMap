@@ -397,6 +397,7 @@ set(UI_SOURCES
   src/ui/SettingsPanel.cpp
   src/ui/SnapshotPanel.cpp
   src/ui/SequencePanel.cpp
+  src/ui/LibraryRail.cpp
   src/ui/StepInspector.cpp
   src/ui/TimelineActivity.cpp
   src/ui/ShowMenus.cpp
@@ -724,6 +725,7 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests timeline_activity test/timeline_activity.cpp)
   nyxmap_test_main(nyxmap_ui_tests sequence_ui test/sequence_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests step_inspector_ui test/step_inspector_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests show_look_ui test/show_look_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests media_bin_ui test/media_bin_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests inspector_search_ui test/inspector_search_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests number_widgets test/number_widgets.cpp)

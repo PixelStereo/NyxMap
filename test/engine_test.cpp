@@ -2186,6 +2186,20 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(std::abs(e.layer(V + 0)->opacity - 0.8f) < 1e-6 && e.layer(V + 0)->color.temp == 0.0f);
         CHECK(QLineF(e.layer(V + 0)->mapping.corner(0), QPointF(0.3, 0.3)).length() > 1e-6); // the corner came back
         CHECK(e.layer(V + 0)->effects.empty() && !e.layer(V + 1)->enabled);
+        // A snapshot without layers switches every layer off (a partial one leaves them alone)
+        {
+            Engine::Snapshot none;
+            none.name = "Empty";
+            none.fade = 0;
+            const int ni = e.addSnapshot(none);
+            e.layer(V + 0)->enabled = true;
+            e.layer(V + 1)->enabled = true;
+            e.recallSnapshot(ni);
+            CHECK(!e.layer(V + 0)->enabled && !e.layer(V + 1)->enabled);
+            e.removeSnapshot(ni);
+            e.layer(V + 0)->enabled = true;
+            e.layer(V + 1)->enabled = false;
+        }
         // With a fade: halfway between, then the target; a layer becoming visible fades in from 0
         Engine::Snapshot m2 = m;
         m2.name = "Look 2";

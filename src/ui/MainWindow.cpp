@@ -32,6 +32,7 @@
 #include "LogPanel.h"
 #include "SnapshotPanel.h"
 #include "StepInspector.h"
+#include "LibraryRail.h"
 #include "SequencePanel.h"
 #include "SequenceFeedback.h"
 #include "TimelinePanel.h"
@@ -556,6 +557,22 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_timelineWindow->setWindowFlags(Qt::Widget);
     auto *workspace = new QWidget;
     workspace->setObjectName(QStringLiteral("showWorkspace"));
+    // The bottom workspace's finish: thin splitter handles, quiet column headers, field-like search boxes, a calm list ground
+    workspace->setStyleSheet(QStringLiteral(
+        "#showWorkspace QSplitter::handle { background: #2a2a31; }"
+        "#showWorkspace QSplitter::handle:horizontal { width: 1px; }"
+        "#showWorkspace QSplitter::handle:vertical { height: 1px; }"
+        "#showWorkspace QHeaderView::section { background: #141418; color: #8a8a90; border: 0; border-bottom: 1px solid #2a2a31;"
+        " padding: 5px 8px; font-size: 10.5px; font-weight: 600; }"
+        "#showWorkspace QLineEdit { background: #131317; border: 1px solid #34343b; border-radius: 6px; padding: 4px 8px; }"
+        "#showWorkspace QLineEdit:focus { border-color: #3d5c63; }"
+        "#showWorkspace QTreeView, #showWorkspace QTableView { background: #16161b; alternate-background-color: #1a1a1f; border: 0; }"
+        "#showWorkspace QTableView { gridline-color: #212127; }"
+        "#showWorkspace QTreeView, #showWorkspace QTableView { selection-background-color: #1b2c31; selection-color: #ececf0; }"
+        "#showWorkspace QTreeView::item { min-height: 26px; }"
+        "#showLibraryColumn QPushButton { border: 1px solid #34343b; border-radius: 6px; background: #1f1f25; padding: 4px 9px; }"
+        "#showLibraryColumn QPushButton:hover { background: #26262d; border-color: #4a4a52; }"
+        "#showLibraryColumn QPushButton:disabled { color: #6a6a72; background: #1a1a1f; }"));
     auto *workspaceLayout = new QVBoxLayout(workspace);
     workspaceLayout->setContentsMargins(0, 0, 0, 0);
     workspaceLayout->setSpacing(0);
@@ -612,6 +629,8 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});
     connect(m_snapshots, &SnapshotPanel::contentSelected, inspector, &StepInspector::showContent);
+    connect(m_seqWindow->rail(), &LibraryRail::contentPicked, inspector, &StepInspector::showContent);
+    connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kSnapshotsTab, kPresetsTab, kTimelinesTab };
     connect(m_workspaceTabs, &QTabBar::currentChanged, this, [this, bottomPages, workspacePages, libraryPages](int tab) {
