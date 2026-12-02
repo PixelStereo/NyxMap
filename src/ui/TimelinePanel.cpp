@@ -165,7 +165,7 @@ TimelineList::TimelineList()
 class TimelineTrackRow : public TrackRow
 {
 public:
-    TimelineTrackRow(TimelineEditor *editor, int index) : TrackRow(editor, index), m_tl(editor) {}
+    TimelineTrackRow(TimelineEditor *editor, int index) : TrackRow(editor, index) {}
     void fill() override;
 
 protected:
@@ -178,7 +178,6 @@ private:
     void selectColor(const QString &path);
     void selectPoint(const QString &path);
     void selectEvent(const QString &path);
-    TimelineEditor *m_tl;
     QPushButton *m_param = nullptr; // its menu: the categories, each one a sub-menu of its numbers
 };
 
@@ -214,7 +213,7 @@ void TimelineTrackRow::fillParams()
             t.amplitude = (p.hi - p.lo) / 2;
             double value = t.center;
             m_e->animParamValue(0, t.param, &value);
-            t.keys = {AnimKey{0, value, 3}};
+            t.keys = {AnimKey{0, value, 3, {}}};
             fill();
             changed();
         }, current.destination.toULongLong(), current.address);
@@ -288,7 +287,7 @@ void TimelineTrackRow::selectParam(const QString &path)
     track().event = false;
     track().axes.clear();
     track().param = path;
-    track().keys = {AnimKey{0, currentValue(), 3}};
+    track().keys = {AnimKey{0, currentValue(), 3, {}}};
     m_e->waveAround(track().layer, path, &track().center, &track().amplitude);
     fill();
     changed();
@@ -302,7 +301,7 @@ void TimelineTrackRow::selectColor(const QString &path)
     t.event = false;
     t.axes.clear();
     t.oscillator = false;
-    AnimKey key{0, 0, 0};
+    AnimKey key{0, 0, 0, {}}
     m_e->animColorValue(t.layer, path, &key.rgb);
     t.keys = {key};
     fill();
@@ -333,7 +332,7 @@ void TimelineTrackRow::selectEvent(const QString &path)
     t.axes.clear();
     // What a flag sets at first: a switch on, the first choice, nothing else (a number: 0, as the lane adds one)
     const double first = after.type == ParamInfo::Type::Bool ? 1 : 0;
-    if (!wasEvent) t.keys = {AnimKey{0, first, 0}}; // one flag at the start
+    if (!wasEvent) t.keys = {AnimKey{0, first, 0, {}}}; // one flag at the start
     else if (!hadTarget || before.type != after.type || before.choices != after.choices) {
         // Another kind of value: the flags keep their times, not values that would mean something else here
         for (size_t k = 0; k < t.keys.size(); ++k)
@@ -394,7 +393,7 @@ TimelineEditor::TimelineEditor(Engine *engine, QUndoStack *undo, QWidget *parent
         t.param = QStringLiteral("opacity");
         double v = 1;
         m_engine->animParamValue(t.layer, t.param, &v);
-        t.keys = {AnimKey{0, v, 3}};
+        t.keys = {AnimKey{0, v, 3, {}}};
         m_edit.tracks.push_back(t);
         commit(QStringLiteral("Add Track"));
         rebuildRows();
