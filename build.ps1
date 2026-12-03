@@ -3,6 +3,7 @@
 #
 #   --no-install            do not install anything (the requirements are there)
 #   --no-run                build only
+#   --benchmark-pbr         build NyxMap and the PBR benchmark in build-pbr
 #   --no-ndi                without NDI (included by default: you accept the NDI SDK License Agreement, https://ndi.video/sdk/)
 #   --no-touchengine        without TouchEngine (included by default: you have accepted its SDK and TouchDesigner terms)
 #   --clean                 start from an empty build folder
@@ -15,11 +16,12 @@ $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $Install = $true; $Run = $true; $Clean = $false; $Ndi = "ON"
-$Tox = "ON"; $Type = "Release"
+$Tox = "ON"; $Type = "Release"; $BuildName = "build"; $Bench = $false
 foreach ($a in $args) {
     switch ($a) {
         "--no-install" { $Install = $false }
         "--no-run" { $Run = $false }
+        "--benchmark-pbr" { $BuildName = "build-pbr"; $Bench = $true; $Run = $false }
         "--clean" { $Clean = $true }
         "--debug" { $Type = "Debug" }
         "--accept-ndi-license" { $Ndi = "ON" }
@@ -43,6 +45,12 @@ function RefreshPath {
     }
 }
 
+function HaveDotNet8Sdk {
+    if (-not (Have dotnet)) { return $false }
+    $sdks = @(dotnet --list-sdks)
+    return ($LASTEXITCODE -eq 0 -and [bool]($sdks -match '^8\.[0-9]+\.[0-9]+\s'))
+}
+
 # --- Requirements
 if ($Install) {
     $packages = @(
@@ -53,7 +61,10 @@ if ($Install) {
         @{ Id = "LLVM.LLVM"; Cmd = "clang++" },
         @{ Id = "Microsoft.DotNet.SDK.8"; Cmd = "dotnet" }
     )
-    $missing = @($packages | Where-Object { -not (Have $_.Cmd) -and -not ($_.Cmd -eq "py" -and (Have python)) })
+    $missing = @($packages | Where-Object {
+        if ($_.Cmd -eq "dotnet") { -not (HaveDotNet8Sdk) }
+        else { -not (Have $_.Cmd) -and -not ($_.Cmd -eq "py" -and (Have python)) }
+    })
     if ($missing) {
         if (-not (Have winget)) {
             Fail "winget is needed to install $($missing.Id -join ', ') (App Installer, from the Microsoft Store); or install them yourself and use --no-install"
@@ -67,6 +78,7 @@ if ($Install) {
     }
 }
 RefreshPath
+if (-not (HaveDotNet8Sdk)) { Fail "The .NET 8 SDK is needed to build OMT. Install Microsoft.DotNet.SDK.8 and rerun the build." }
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 function FindVs {
     if (-not (Test-Path $vswhere)) { return $null }
@@ -95,6 +107,8 @@ Step "Visual Studio: $vs"
 Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
 Set-Location $PSScriptRoot
+# CMake and Ninja must agree with the prefix cl emits for /showIncludes.
+$env:VSLANG = "1033"
 
 # --- The versions the CI builds with
 $workflow = Get-Content .github\workflows\build.yml -Raw
@@ -149,20 +163,41 @@ if (Test-Path .git) {
 }
 
 # --- Build
-if ($Clean -and (Test-Path build)) { Remove-Item -Recurse -Force build }
-$cmakeArgs = @("-S", ".", "-B", "build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=$Type", "-DCMAKE_PREFIX_PATH=$qtDir",
+$buildDir = Join-Path $PSScriptRoot $BuildName
+$rules = Join-Path $buildDir "CMakeFiles\rules.ninja"
+if (Test-Path -LiteralPath $rules) {
+    Invoke-Python scripts/fix_msvc_ninja_deps.py --check $rules
+    if ($LASTEXITCODE -eq 2) {
+        $backupName = "build-msvc-deps-backup-" + [Guid]::NewGuid().ToString("N")
+        Step "Moving the build with invalid MSVC dependencies to $backupName"
+        Rename-Item -LiteralPath $buildDir -NewName $backupName
+    } else {
+        Native "Check Ninja MSVC dependencies"
+    }
+}
+if ($Clean -and (Test-Path -LiteralPath $buildDir)) {
+    $resolved = (Resolve-Path -LiteralPath $buildDir).Path
+    if ($resolved -ne $buildDir -or ((Get-Item -LiteralPath $buildDir).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Fail "Cannot clean an unexpected build path: $resolved"
+    }
+    Remove-Item -LiteralPath $buildDir -Recurse -Force
+}
+$cmakeArgs = @("-S", ".", "-B", $buildDir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=$Type", "-DCMAKE_PREFIX_PATH=$qtDir",
                "-DNYXMAP_ACCEPT_TOUCHENGINE_LICENSE=$Tox", "-DFFMPEG_ROOT=$ffDir", "-DNYXMAP_BUNDLE_RUNTIMES=ON", "-DNYXMAP_ACCEPT_NDI_SDK_LICENSE=$Ndi")
 Step "Configuring (cmake $($cmakeArgs -join ' '))"
 cmake @cmakeArgs; Native "CMake configure"
+Invoke-Python scripts/fix_msvc_ninja_deps.py $rules; Native "Configure Ninja MSVC dependencies"
 Step "Building"
-cmake --build build; Native "Build"
+$buildArgs = @("--build", $buildDir)
+if ($Bench) { $buildArgs += @("--target", "NyxMap", "nyxmap_scene_view_bench") }
+cmake @buildArgs; Native "Build"
 # Deploy Qt's FFmpeg 7 DLLs alongside NyxMap's FFmpeg 8 DLLs copied by the build.
-$appName = (Get-Content build/application.json -Raw | ConvertFrom-Json).name
-$deployArgs = @(if ($Type -eq "Debug") { "--debug" } else { "--release" }) + @("--no-compiler-runtime", "-multimedia", "build\${appName}.exe")
+$appName = (Get-Content -LiteralPath (Join-Path $buildDir "application.json") -Raw | ConvertFrom-Json).name
+$exe = Join-Path $buildDir "${appName}.exe"
+$deployArgs = @(if ($Type -eq "Debug") { "--debug" } else { "--release" }) + @("--no-compiler-runtime", "-multimedia", $exe)
 & "$qtDir\bin\windeployqt.exe" @deployArgs | Out-Null; Native "windeployqt"
 
 # --- Open
-$exe = Join-Path $PSScriptRoot "build\${appName}.exe"
-if (-not (Test-Path $exe)) { Fail "build\${appName}.exe was not built" }
+if (-not (Test-Path $exe)) { Fail "$exe was not built" }
 Write-Host "`nNyxMap is built: $exe" -ForegroundColor Green
-if ($Run) { Start-Process $exe -WorkingDirectory (Join-Path $PSScriptRoot "build") }
+if ($Run) { Start-Process $exe -WorkingDirectory $buildDir }

@@ -159,6 +159,27 @@ int runScene3dTests(Engine &engine)
                         shape.meshCount() == 1 && shape.triangleCount() >= 2;
         if (!ok) std::printf("FAIL scene3d: built-in primitive %s\n", qPrintable(name)), ++failures;
     }
+    // Distinct layers using the same primitive can submit one instanced draw.
+    if (auto device = rhidevice::create()) {
+        Model3D a, b;
+        const QString sphere = Model3D::primitivePath(QStringLiteral("Sphere"));
+        if (a.load(sphere, &error) && b.load(sphere, &error)) {
+            QRhiCommandBuffer *cb = nullptr;
+            if (device->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess) {
+                auto *uploads = device->nextResourceUpdateBatch();
+                const auto first = a.rhiDraws(device.get(), uploads, nullptr, false, false);
+                const auto second = b.rhiDraws(device.get(), uploads, nullptr, false, false);
+                check(first.size() == 1 && second.size() == 1 && first[0].vertices == second[0].vertices &&
+                          first[0].indices == second[0].indices, "equal primitives share GPU geometry");
+                b.setDetail(2);
+                const auto detailed = b.rhiDraws(device.get(), uploads, nullptr, false, false);
+                check(first.size() == 1 && detailed.size() == 1 && first[0].vertices != detailed[0].vertices,
+                      "changing a primitive's detail keeps the other instance's geometry");
+                cb->resourceUpdate(uploads);
+                device->endOffscreenFrame();
+            } else check(false, "begin frame for primitive geometry sharing");
+        } else check(false, "load primitives for GPU geometry sharing");
+    }
     // As few triangles as the shape needs: a mesh that costs nothing unless it is asked to
     {
         const auto triangles = [&](const QString &name) {

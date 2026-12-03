@@ -1100,6 +1100,7 @@ QJsonObject Engine::frameTimingJson() const
     o["render_lock_wait_lifetime"] = realtime(m_renderLockWait.snapshot());
     o["render_lock_hold_lifetime"] = realtime(m_renderLockHold.snapshot());
     o["render_gpu_wait_lifetime"] = realtime(m_renderGpuWait.snapshot());
+    o["render_gpu_time_lifetime"] = realtime(m_renderGpuTime.snapshot());
     o["interaction_events_dropped_lifetime"] = double(m_interactionRunner.droppedEvents());
     // The pace the render keeps: the frame rate asked, else the output window's screen, else the main screen's
     const double rate = effectiveRender().frameRate;

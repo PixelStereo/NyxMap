@@ -18,9 +18,15 @@ int main(int argc, char **argv)
     const double seconds = argc > 2 ? QString(argv[2]).toDouble() : 5;
     QSize size(1200, 800);
     if (argc > 3) size = QSize(QString(argv[3]).section('x', 0, 0).toInt(), QString(argv[3]).section('x', 1, 1).toInt());
+    const QByteArray profile = qgetenv("BENCH_PBR_PROFILE");
+    if (!profile.isEmpty()) {
+        qputenv("NYXMAP_PROFILE_GPU", "1");
+        std::fputs("PBR: initializing engine\n", stderr);
+    }
     Engine e;
     QString err;
     if (!e.initialize(&err)) { std::printf("no renderer: %s\n", qPrintable(err)); return 1; }
+    if (!profile.isEmpty()) std::fputs("PBR: loading project\n", stderr);
     QString warn;
     if (!e.loadProject(QString::fromLocal8Bit(argv[1]), nullptr, &warn)) { std::printf("cannot load\n"); return 1; }
     quint64 scene = 0;
@@ -29,6 +35,42 @@ int main(int argc, char **argv)
         if (e.layer(i)->scene3d) scene = e.layer(i)->id;
     }
     std::printf("renderer %s, scene layer %llu, view %dx%d\n", qPrintable(e.gpuRenderer()), (unsigned long long)scene, size.width(), size.height());
+    if (!profile.isEmpty()) {
+        if (seconds <= 0 || !scene || (profile != "engine" && profile != "preview")) {
+            std::fputs("BENCH_PBR_PROFILE must be engine or preview and needs a 3D scene and positive duration\n", stderr);
+            return 2;
+        }
+        auto settings = e.renderSettings();
+        settings.frameRate = Engine::RenderSettings::UncappedFrameRate;
+        e.setRenderSettings(settings);
+        if (profile == "preview") {
+            e.setPreviewSource(0, scene);
+            e.setPreviewScene(0, true, SceneSettings(), size, Scene3D::ViewLook::Simple);
+        }
+        std::fputs("PBR: starting render thread and timeline\n", stderr);
+        e.start();
+        e.sequencer().playStartup();
+        const auto pump = [&](qint64 durationMs) {
+            QElapsedTimer elapsed;
+            elapsed.start();
+            while (elapsed.elapsed() < durationMs) {
+                QCoreApplication::processEvents();
+                if (profile == "preview") e.previewImage(0);
+                QThread::msleep(1);
+            }
+            return elapsed.elapsed();
+        };
+        pump(2000);
+        e.resetFrameTiming();
+        const auto elapsed = pump(qRound64(seconds * 1000));
+        const auto timing = e.frameTimingJson();
+        const double fps = timing.value("frames").toDouble() * 1000.0 / double(elapsed);
+        std::printf("PBR %s: %.1f fps over %.2f s, instancing %s\n", profile.constData(), fps, elapsed / 1000.0,
+                    qEnvironmentVariableIsSet("NYXMAP_DISABLE_3D_INSTANCING") ? "disabled" : "enabled");
+        std::puts(QJsonDocument(timing).toJson(QJsonDocument::Compact).constData());
+        e.shutdown();
+        return fps > 0 ? 0 : 1;
+    }
     if (!qEnvironmentVariableIsSet("BENCH_MOVING_ONLY")) {   // manual mode, as the GL measurement: frames in a row, then one picture
         for (int k = 0; k < 30; ++k) e.renderFrame();
         e.grabOutput();

@@ -74,6 +74,7 @@ struct RhiRenderer::Impl {
     Engine &e;
     std::unique_ptr<QRhi> rhi;
     QRhiCommandBuffer *cb = nullptr;
+    bool profileGpu = false;
     std::unique_ptr<QRhiBuffer> flip, gridIndices, quadIndices, fullMesh;
     int gridIndexCount = 0;
     std::vector<std::unique_ptr<QRhiBuffer>> ubufs; // 256 bytes each, a new one per draw within a frame
@@ -1555,7 +1556,9 @@ QRhi *RhiRenderer::rhi() const { return d->rhi.get(); }
 bool RhiRenderer::init(QString *err)
 {
     QString backend;
-    d->rhi = rhidevice::create({}, &backend);
+    d->profileGpu = qEnvironmentVariableIsSet("NYXMAP_PROFILE_GPU");
+    const QRhi::Flags flags = d->profileGpu ? QRhi::Flags(QRhi::EnableDebugMarkers | QRhi::EnableTimestamps) : QRhi::Flags{};
+    d->rhi = rhidevice::create(flags, &backend);
     if (!d->rhi) {
         if (err) *err = QStringLiteral("No QRhi backend (Metal, Direct3D 11, Vulkan) on this machine");
         return false;
@@ -1725,6 +1728,7 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
             ++it;
     }
     d->previewPictures.clear();
+    d->cb->debugMarkBegin(QByteArrayLiteral("3D editor previews"));
     for (SceneViewRequest &q : d->sceneViews) {
         auto &scene = d->scenes[q.slot];
         if (!scene.renderer) scene.renderer = std::make_unique<RhiScene>(d->rhi.get());
@@ -1759,6 +1763,7 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
         d->cb->resourceUpdate(u);
         reads.push_back(std::move(read));
     }
+    d->cb->debugMarkEnd();
     d->sceneViews.clear();
     if (d->pending) d->cb->resourceUpdate(d->take());
     d->frameOpen = true;
@@ -1772,6 +1777,10 @@ void RhiRenderer::finishRender()
     const uint64_t gpuWaitStart = RealtimeTiming::nowNs();
     const bool success = d->rhi->endOffscreenFrame() == QRhi::FrameOpSuccess; // waits for the GPU outside the engine lock
     d->e.m_renderGpuWait.record(RealtimeTiming::nowNs() - gpuWaitStart);
+    if (success && d->profileGpu && d->rhi->isFeatureSupported(QRhi::Timestamps)) {
+        const double seconds = d->cb->lastCompletedGpuTime();
+        if (seconds > 0) d->e.m_renderGpuTime.record(uint64_t(seconds * 1e9));
+    }
     d->e.m_publishing.finishShares(success, d->e.m_frameCount.load(std::memory_order_relaxed));
     d->fixtureColors.clear();
     constexpr size_t pixelBytes = 4 * sizeof(float);
