@@ -214,7 +214,7 @@ public:
 
     QSize minimumSizeHint() const override
     {
-        return {0, tabBar()->minimumSizeHint().height() + m_layerHeader->minimumSizeHint().height() + 24};
+        return {0, tabBar()->minimumSizeHint().height() + m_layerHeader->minimumSizeHint().height()};
     }
 
 private:
