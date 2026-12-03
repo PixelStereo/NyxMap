@@ -1,12 +1,14 @@
 // Playback benchmark: several videos at once, as the show plays them.
 //
-//   nyxmap_bench [--seconds S] [--fps F] [--comp WxH] [--decode] [--copy] [--software] file...
+//   nyxmap_bench [--seconds S] [--fps F] [--comp WxH] [--isf filter.fs] [--decode] [--copy] [--software] file...
 //
 // Default: every file in a layer of one composition (a grid), played by the render thread for S seconds;
 // for each layer, the frames it showed per second against the file's own rate, and the rate of the render.
 // --decode: the decoders alone (no GPU), each file's frames fetched as fast as they come.
 // --copy: hardware frames copied to upload buffers, as before zero copy (macOS), to compare.
 // --software: no hardware decoding.
+// --isf: add an effect to every video layer; repeat the option to build a chain.
+// --capture: save the final composition to an image after collecting timings.
 #include "Engine.h"
 #include "BenchmarkRates.h"
 
@@ -71,7 +73,8 @@ int main(int argc, char **argv)
     double seconds = 10, fps = 60;
     QSize comp(3840, 2160);
     bool decode = false, copy = false, software = false;
-    QStringList files;
+    QStringList files, effects;
+    QString capture;
     bool mipmaps = false;
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
@@ -81,14 +84,21 @@ int main(int argc, char **argv)
         else if (a == "--comp" && i + 1 < args.size()) {
             const QStringList wh = args[++i].split('x');
             if (wh.size() == 2) comp = QSize(wh[0].toInt(), wh[1].toInt());
-        } else if (a == "--decode") decode = true;
+        } else if (a == "--isf") {
+            if (i + 1 >= args.size()) {
+                std::fputs("--isf requires an effect file\n", stderr);
+                return 1;
+            }
+            effects << args[++i];
+        } else if (a == "--capture" && i + 1 < args.size()) capture = args[++i];
+        else if (a == "--decode") decode = true;
         else if (a == "--copy") copy = true;
         else if (a == "--software") software = true;
         else if (a == "--mipmaps") mipmaps = true; // the layers drawn smaller, with mipmaps (off by default)
         else files << a;
     }
     if (files.isEmpty()) {
-        std::printf("usage: nyxmap_bench [--seconds S] [--fps F] [--comp WxH] [--decode] [--copy] [--software] [--mipmaps] file...\n");
+        std::printf("usage: nyxmap_bench [--seconds S] [--fps F] [--comp WxH] [--isf filter.fs] [--decode] [--copy] [--software] [--mipmaps] file...\n");
         return 1;
     }
     if (!std::isfinite(seconds) || seconds <= 0 || !std::isfinite(fps) || fps <= 0 ||
@@ -97,7 +107,13 @@ int main(int argc, char **argv)
         return 1;
     }
     if (software) VideoDecoder::setHardwareDecoding(false);
-    if (decode) return decodeOnly(files, seconds);
+    if (decode) {
+        if (!effects.isEmpty()) {
+            std::fputs("--isf requires the render benchmark\n", stderr);
+            return 1;
+        }
+        return decodeOnly(files, seconds);
+    }
 
     Engine e;
     QString err;
@@ -105,15 +121,27 @@ int main(int argc, char **argv)
         std::printf("Engine: %s\n", qPrintable(err));
         return 1;
     }
-    if (copy) VideoDecoder::setZeroCopy(false); // after the engine set it
-    std::printf("Hardware decoding: %s, zero copy: %s\n", VideoDecoder::hardwareDecoding() ? "on" : "off",
-                VideoDecoder::zeroCopy() ? "on" : "off");
     e.setCompositionSize(comp);
     Engine::RenderSettings rs;
     rs.frameRate = fps;
     rs.samples = 0;
     rs.mipmaps = mipmaps ? 1 : 0;
     e.setRenderSettings(rs);
+    if (!e.start()) {
+        std::puts("No render thread on this platform");
+        return 1;
+    }
+    // The renderer owns the shared hardware video device, so create it before the decoders.
+    QElapsedTimer startup;
+    startup.start();
+    while (!e.frameCount() && startup.elapsed() < 5000) QThread::msleep(5);
+    if (!e.frameCount() || e.gpuRenderer().isEmpty()) {
+        std::fputs("The graphics device did not start\n", stderr);
+        return 1;
+    }
+    if (copy) VideoDecoder::setZeroCopy(false); // after the engine set it
+    std::printf("Hardware decoding: %s, zero copy: %s\n", VideoDecoder::hardwareDecoding() ? "on" : "off",
+                VideoDecoder::zeroCopy() ? "on" : "off");
     const int n = int(files.size()), cols = int(std::ceil(std::sqrt(double(n)))), rows = (n + cols - 1) / cols;
     std::vector<quint64> ids;
     for (int k = 0; k < n; ++k) {
@@ -121,6 +149,12 @@ int main(int argc, char **argv)
         if (!e.setLayerVideo(i, files[k], &err)) {
             std::printf("%s: %s\n", qPrintable(files[k]), qPrintable(err));
             return 1;
+        }
+        for (const QString &effect : effects) {
+            if (e.addEffect(i, effect, &err) < 0) {
+                std::fprintf(stderr, "%s: %s\n", qPrintable(effect), qPrintable(err));
+                return 1;
+            }
         }
         Engine::Lock lk(&e.mutex());
         Layer *l = e.layer(i);
@@ -131,13 +165,15 @@ int main(int argc, char **argv)
         l->mapping.setCorner(3, QPointF(x, y + h));
         ids.push_back(l->id);
     }
-    if (!e.start()) {
-        std::printf("No render thread on this platform\n");
-        return 1;
-    }
-    QThread::msleep(1500); // decoders filled, buffers handed over
+    QThread::msleep(effects.isEmpty() ? 1500 : 3000); // allow decoder queues and effect pipelines to warm up
     std::vector<quint64> start(static_cast<size_t>(n), 0);
     for (int k = 0; k < n; ++k) start[size_t(k)] = e.videoFramesShown(e.indexOfId(ids[size_t(k)]));
+    std::vector<VideoDecoder::Metrics> before(static_cast<size_t>(n));
+    {
+        Engine::Lock lk(&e.mutex());
+        for (int k = 0; k < n; ++k)
+            before[size_t(k)] = e.layer(e.indexOfId(ids[size_t(k)]))->video->metrics();
+    }
     const quint64 frames0 = e.frameCount();
     e.resetFrameTiming(); // the warm-up is not counted
     QElapsedTimer tm;
@@ -154,6 +190,7 @@ int main(int argc, char **argv)
     }
     const double s = tm.elapsed() / 1000.0;
     const double renderFps = (e.frameCount() - frames0) / s;
+    std::printf("Renderer: %s; ISF effects per layer: %d\n", qPrintable(e.gpuRenderer()), int(effects.size()));
     std::printf("Playing together: %d layers, composition %dx%d, %.1f s, render asked %.0f fps, got %.1f fps\n", n,
                 comp.width(), comp.height(), s, fps, renderFps);
     if (!waits.empty()) {
@@ -178,26 +215,31 @@ int main(int argc, char **argv)
         const int i = e.indexOfId(ids[size_t(k)]);
         const quint64 shown = e.videoFramesShown(i) - start[size_t(k)];
         QString codec, format;
+        bool hardware = false, nativeSurface = false;
+        QString effectError;
         double fileFps = 0;
         {
             Engine::Lock lk(&e.mutex());
             const Layer *l = e.layer(i);
             codec = l->video->codecName();
+            hardware = l->video->hardwareActive();
+            nativeSurface = l->frame.layout && l->frame.layout->surface;
+            for (const auto &effect : l->effects)
+                if (!effect->error().isEmpty()) effectError = effect->error();
             fileFps = l->video->fps();
             format = l->frame.layout ? l->frame.layout->description : QString();
         }
         const double rate = shown / s;
         const auto rates = benchmarkRates(fps, renderFps, fileFps, rate);
         const bool good = rates.layerPassed;
-        allGood = allGood && rates.passed();
+        allGood = allGood && rates.passed() && effectError.isEmpty();
+        if (!effectError.isEmpty()) std::fprintf(stderr, "ISF failed: %s\n", qPrintable(effectError));
         VideoDecoder::Metrics m;
-        uint64_t uploads = 0, fast = 0;
         {
             Engine::Lock lk(&e.mutex());
             const Layer *l = e.layer(i);
             if (l && l->video) m = l->video->metrics();
         }
-        uploads = e.videoFramesShown(i); // the pictures the renderer took (taken outside the lock: the render thread answers)
         std::printf("  %-34s %-26s %6.1f frames/s; target %.2f (source %.2f)  %s  [%s]\n", qPrintable(QFileInfo(files[k]).fileName()),
                     qPrintable(codec), rate, rates.layerTarget, fileFps, good ? "ok" : "DROPS", qPrintable(format));
         std::printf("      decode p95/p99/max %.2f/%.2f/%.2f ms, over a frame %llu; late %llu; skipped %llu; fetch misses %llu; queue high %llu\n",
@@ -207,11 +249,19 @@ int main(int argc, char **argv)
                     static_cast<unsigned long long>(m.skippedFrames),
                     static_cast<unsigned long long>(m.fetchMisses),
                     static_cast<unsigned long long>(m.queueHighWatermark));
-        std::printf("      decoded %llu; budget holds %llu; decode total %.1f ms; slow uploads %llu of %llu\n",
+        const auto &initial = before[size_t(k)];
+        std::printf("      %s decoding, %s delivery; during sample: %llu late, %llu skipped, %llu fetch misses\n",
+                    hardware ? "hardware" : "software", nativeSurface ? "native GPU surface" : "CPU upload",
+                    static_cast<unsigned long long>(m.lateFrames - initial.lateFrames),
+                    static_cast<unsigned long long>(m.skippedFrames - initial.skippedFrames),
+                    static_cast<unsigned long long>(m.fetchMisses - initial.fetchMisses));
+        std::printf("      decoded %llu; budget holds %llu; decode total %.1f ms\n",
                     static_cast<unsigned long long>(m.decodedFrames),
-                    static_cast<unsigned long long>(m.budgetHolds), m.decodeTimeTotalMs,
-                    static_cast<unsigned long long>(uploads - std::min(uploads, fast)),
-                    static_cast<unsigned long long>(uploads));
+                    static_cast<unsigned long long>(m.budgetHolds), m.decodeTimeTotalMs);
+    }
+    if (!capture.isEmpty() && !e.grabOutput().save(capture)) {
+        std::fprintf(stderr, "Failed to write %s\n", qPrintable(capture));
+        allGood = false;
     }
     e.stop();
     std::printf(allGood ? "Render and every layer met their requested rates.\n" : "Render or layer delivery missed its requested rate.\n");

@@ -15,6 +15,11 @@
 #include "RhiResources.h"
 #include "RhiScene.h"
 #include "RhiVideoTexture.h"
+#include "RhiVideoSurface.h"
+
+extern "C" {
+#include <libavutil/buffer.h>
+}
 #include "SourceColor.h"
 #include "TestCard.h"
 #include "TextWriting.h"
@@ -75,6 +80,7 @@ struct RhiRenderer::Impl {
     std::unique_ptr<QRhi> rhi;
     QRhiCommandBuffer *cb = nullptr;
     bool profileGpu = false;
+    bool ownsSharedVideoDevice = false;
     std::unique_ptr<QRhiBuffer> flip, gridIndices, quadIndices, fullMesh;
     int gridIndexCount = 0;
     std::vector<std::unique_ptr<QRhiBuffer>> ubufs; // 256 bytes each, a new one per draw within a frame
@@ -1528,6 +1534,7 @@ RhiRenderer::RhiRenderer(Engine &engine) : d(std::make_unique<Impl>(engine)) {}
 RhiRenderer::~RhiRenderer()
 {
     if (!d->rhi) return;
+    if (d->ownsSharedVideoDevice) VideoDecoder::setSharedHardwareDevice(nullptr);
     if (d->pending) d->pending->release();
     if (!d->rhi->isDeviceLost()) d->rhi->finish();
     d->outputs.clear(); // swapchains before the QRhi
@@ -1575,8 +1582,21 @@ bool RhiRenderer::init(QString *err)
         d->e.m_gpuDxt = rhi->isTextureFormatSupported(QRhiTexture::BC1) && rhi->isTextureFormatSupported(QRhiTexture::BC3);
         d->e.m_gpuBptc = rhi->isTextureFormatSupported(QRhiTexture::BC7) && rhi->isTextureFormatSupported(QRhiTexture::BC6H);
         VideoDecoder::setGpuFormats(d->e.m_gpuDxt, d->e.m_gpuBptc);
-        // Hardware-decoded frames sampled where they were decoded (macOS: VideoToolbox's surfaces as Metal textures)
-        VideoDecoder::setZeroCopy(rhi->backend() == QRhi::Metal);
+        // Metal imports VideoToolbox surfaces. The opt-in D3D11 path keeps frames on the renderer's device.
+        bool gpuSurfaces = rhi->backend() == QRhi::Metal;
+#ifdef Q_OS_WIN
+        if (qEnvironmentVariableIntValue("NYXMAP_D3D11_VIDEO_SURFACES") != 0 &&
+            VideoDecoder::hardwareDecoding() && !rhidevice::isVirtualDevice(rhi)) {
+            AVBufferRef *device = RhiVideoSurface::decoderDevice(rhi);
+            if (device) {
+                VideoDecoder::setSharedHardwareDevice(device);
+                d->ownsSharedVideoDevice = true;
+                av_buffer_unref(&device);
+                gpuSurfaces = true;
+            }
+        }
+#endif
+        VideoDecoder::setZeroCopy(gpuSurfaces);
         qInfo().noquote() << "Compressed textures: DXT" << (d->e.m_gpuDxt ? "yes" : "no") << "- BPTC"
                           << (d->e.m_gpuBptc ? "yes" : "no (Hap R and Hap HDR decoded on the CPU)");
     }

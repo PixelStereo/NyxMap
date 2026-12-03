@@ -18,7 +18,6 @@ extern "C" {
 }
 
 #include <algorithm>
-#include <mutex>
 
 struct RhiVideoSurface::Impl {
     QRhi *rhi = nullptr;
@@ -55,26 +54,21 @@ bool RhiVideoSurface::available(QRhi *rhi)
            && static_cast<const QRhiD3D11NativeHandles *>(rhi->nativeHandles())->dev;
 }
 
-// One device context per QRhi, kept for the process's life (decoders may outlive a layer)
+// The shared FFmpeg context owns references to the device and immediate context.
 AVBufferRef *RhiVideoSurface::decoderDevice(QRhi *rhi)
 {
     if (!available(rhi)) return nullptr;
-    static std::mutex mutex;
-    static QRhi *made = nullptr;
-    static AVBufferRef *ref = nullptr;
-    std::lock_guard<std::mutex> lk(mutex);
-    if (made == rhi && ref) return av_buffer_ref(ref);
-    av_buffer_unref(&ref);
-    made = nullptr;
     auto *handles = static_cast<const QRhiD3D11NativeHandles *>(rhi->nativeHandles());
     auto *device = static_cast<ID3D11Device *>(handles->dev);
     auto *context = static_cast<ID3D11DeviceContext *>(handles->context);
     // The decoders' threads and the render thread share the immediate context: Direct3D serializes them
     ID3D10Multithread *mt = nullptr;
-    if (SUCCEEDED(device->QueryInterface(__uuidof(ID3D10Multithread), reinterpret_cast<void **>(&mt))) && mt) {
-        mt->SetMultithreadProtected(TRUE);
-        mt->Release();
-    }
+    if (FAILED(device->QueryInterface(__uuidof(ID3D10Multithread), reinterpret_cast<void **>(&mt))) || !mt)
+        return nullptr;
+    mt->SetMultithreadProtected(TRUE);
+    const bool protectedContext = mt->GetMultithreadProtected();
+    mt->Release();
+    if (!protectedContext) return nullptr;
     AVBufferRef *dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
     if (!dev) return nullptr;
     auto *hw = reinterpret_cast<AVD3D11VADeviceContext *>(reinterpret_cast<AVHWDeviceContext *>(dev->data)->hwctx);
@@ -86,9 +80,7 @@ AVBufferRef *RhiVideoSurface::decoderDevice(QRhi *rhi)
         av_buffer_unref(&dev);
         return nullptr;
     }
-    ref = dev;
-    made = rhi;
-    return av_buffer_ref(ref);
+    return dev;
 }
 
 bool RhiVideoSurface::take(QRhiCommandBuffer *cb, const VideoFrame &frame)
