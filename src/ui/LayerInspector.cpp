@@ -992,7 +992,7 @@ void LayerInspector::rebuild()
     lock->setProperty("allowLocked", true);
     lock->setEnabled(!s.lockedByGroup);
     // Solo: only the soloed layers are drawn (a setup aid: not undone, not saved)
-    auto *solo = new QToolButton;
+    auto *solo = new QToolButton(m_head);
     solo->setText(QStringLiteral("S"));
     solo->setCheckable(true);
     solo->setChecked(s.solo);
@@ -3838,8 +3838,8 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         res->addWidget(h);
         res->addWidget(fit);
         res->addWidget(reload);
-        reload->setVisible(builtInIsfSource(s.sourcePath).isEmpty()); // a shader of the application has no file
         v->addLayout(res);
+        reload->setVisible(builtInIsfSource(s.sourcePath).isEmpty()); // a shader of the application has no file
         auto apply = [this, w, h] { m_engine->setGeneratorSize(m_layer, w->value(), h->value()); };
         connect(w, qOverload<int>(&QSpinBox::valueChanged), this, apply);
         connect(h, qOverload<int>(&QSpinBox::valueChanged), this, apply);
@@ -3953,7 +3953,7 @@ QWidget *LayerInspector::buildRoi(const LayerValues &s)
     mode->setToolTip(QStringLiteral("Rectangle crops by four sides. Triangle cuts out three source points. Quad straightens four source corners."));
     head->addWidget(mode);
     m_roiMode = mode;
-    auto *keep = new QCheckBox(QStringLiteral("Keep proportions"));
+    auto *keep = new QCheckBox(QStringLiteral("Keep proportions"), box);
     keep->setObjectName(QStringLiteral("roiKeepProportions"));
     keep->setToolTip(QStringLiteral("Rectangle: resizing a side scales the other axis too, so the cropped picture keeps its shape"));
     keep->setChecked(QSettings().value(QStringLiteral("roi/keepProportions"), false).toBool());
@@ -3973,7 +3973,7 @@ QWidget *LayerInspector::buildRoi(const LayerValues &s)
     });
     v->addWidget(m_roi);
     m_animate->attach({title, m_roi.data()}, {"roi/left", "roi/top", "roi/right", "roi/bottom"});
-    auto *ranges = new QWidget;
+    auto *ranges = new QWidget(box);
     m_roiRanges = ranges;
     ranges->setVisible(s.roiMode == 0);
     connect(mode, qOverload<int>(&QComboBox::activated), this, [this, mode](int index) {

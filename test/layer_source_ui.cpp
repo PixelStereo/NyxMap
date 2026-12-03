@@ -4,6 +4,8 @@
 #include "LayerInspector.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTabWidget>
 #include <QUndoStack>
 #include <cstdio>
@@ -20,6 +22,46 @@ int runLayerSourceUiTests(Engine &engine)
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         }
     };
+    {
+        class WindowWatch final : public QObject {
+        public:
+            bool eventFilter(QObject *object, QEvent *event) override
+            {
+                if (event->type() == QEvent::Show) {
+                    const auto *widget = qobject_cast<QWidget *>(object);
+                    if (widget && widget->isWindow())
+                        windows << QString::fromLatin1(widget->metaObject()->className()) + QLatin1Char(' ') + widget->objectName();
+                }
+                return false;
+            }
+            QStringList windows;
+        };
+
+        QTemporaryDir directory;
+        QFile shader(directory.filePath(QStringLiteral("Generator.fs")));
+        const bool written = directory.isValid() && shader.open(QIODevice::WriteOnly) &&
+                             shader.write("/*{\"ISFVSN\":\"2\"}*/\nvoid main() { gl_FragColor = vec4(1.0); }\n") > 0;
+        shader.close();
+        check(written, "write an ISF generator");
+        const int layer = engine.addLayer(QStringLiteral("New layer"));
+        QUndoStack undo;
+        LayerInspector inspector(&engine, &undo);
+        WindowWatch watch;
+        qApp->installEventFilter(&watch);
+        inspector.setLayer(layer);
+        pump();
+        check(watch.windows.isEmpty(), "selecting a new layer does not show a top-level widget");
+        watch.windows.clear();
+        QString error;
+        if (written) {
+            check(engine.setLayerIsf(layer, shader.fileName(), &error), "load the ISF generator");
+            inspector.rebuild();
+            pump();
+            check(watch.windows.isEmpty(), "rebuilding the inspector for an ISF generator does not show a top-level widget");
+        }
+        qApp->removeEventFilter(&watch);
+        engine.removeLayer(layer);
+    }
     engine.setFadesManual(true);
     const quint64 a = engine.layerId(engine.addLayer("Picture"));
     engine.setLayerText(engine.indexOfId(a));
