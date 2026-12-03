@@ -109,6 +109,16 @@ Engine::Engine(QObject *parent)
 
     const auto oscName = QStringLiteral("NyxMap (%1)").arg(QHostInfo::localHostName().section('.', 0, 0));
     m_devices = std::make_unique<pxs::devices::Devices>(oscName, 0, this);
+    m_devices->setDmxSender(&m_dmx);
+    m_devices->setApplicationMidi(QStringLiteral("NyxMap"));
+    connect(m_devices.get(), &pxs::devices::Devices::received, this, [this](quint64 device, const QString &path, double value) {
+        InteractionEvent event;
+        event.source = InteractionSource::Device;
+        event.holder = device;
+        event.address = path;
+        event.value = value;
+        feedInteraction(event);
+    });
     connect(m_devices.get(), &pxs::devices::Devices::changed, this, &Engine::updateDeviceConfiguration);
     connect(m_devices.get(), &pxs::devices::Devices::changed, this, [this] { timecodeDevicesChanged(); });
     // The DMX outputs are the devices' (saved with them): the render thread follows a copy, taken under the lock
@@ -150,6 +160,7 @@ Engine::~Engine()
 {
     m_sequencer->shutdownClock(); // the cue clock recalls snapshots on its own thread: stopped before anything goes
     m_midiInputs.reset(); // their callbacks feed the interactions: stopped first
+    m_devices->setDmxSender(nullptr);
     shutdown();
 }
 

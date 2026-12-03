@@ -1547,14 +1547,7 @@ void Engine::stopShowPlayback()
     for (auto &[id, transition] : m_transitions) endTransition(layer(indexOfId(id)), std::move(transition));
     m_transitions.clear();
     // Cancel filter tails and input events already queued before Escape.
-    for (auto &[id, run] : m_interactionRun) {
-        run.proc.reset();
-        for (auto &channel : run.channels) channel.reset();
-    }
-    {
-        std::lock_guard<std::mutex> events(m_interactionEventsMutex);
-        m_interactionEvents.clear();
-    }
+    resetInteractionRuntime();
     // Halt an independent audio blackout/ramp at the current gain, too.
     m_audio->fadeTo(m_audio->fadeLevel(), 0);
 }

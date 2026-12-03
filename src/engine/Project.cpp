@@ -73,16 +73,6 @@ void Engine::newProject()
     oscDevice.name = "OSC";
     oscDevice.patches.push_back(pxs::devices::Patch{m_devices->addEndpoint(oscPort), Direction::Out, 1, 1, 1});
     m_devices->add(oscDevice);
-    pxs::devices::Endpoint midiPort;
-    midiPort.kind = Kind::Midi;
-    midiPort.name = "NyxMap";
-    const quint64 midi = m_devices->addEndpoint(midiPort);
-    pxs::devices::Device midiDevice;
-    midiDevice.kind = Kind::Midi;
-    midiDevice.name = "NyxMap";
-    midiDevice.patches.push_back(pxs::devices::Patch{midi, Direction::In, 1, 1, 1});
-    midiDevice.patches.push_back(pxs::devices::Patch{midi, Direction::Out, 1, 1, 1});
-    m_devices->add(midiDevice);
     // A new project has an Art-Net and an sACN output, in the Ports; the devices keep them
     DmxOutput artNet = DmxOutput::defaults(pxs::dmx::Protocol::ArtNet);
     artNet.id = 1;
@@ -161,13 +151,11 @@ void Engine::clearProject()
         m_tcViewports.clear();
         m_atc.clear();
         m_interactionGraph = {};
-        ++m_graphRevision;
-        m_graphProcessor.configure({});
-        m_graphTargets.clear();
-        m_graphLastOutputs.clear();
+        m_interactionGraphDirty = true;
         m_interactions.clear();
         m_interactionGroups.clear();
-        m_interactionRun.clear();
+        m_interactionDefinitionsDirty = true;
+        resetInteractionRuntime();
         m_interactionFades.clear();
         m_actionFades.clear();
         m_interactionParamsDirty = true;
@@ -712,6 +700,7 @@ static void collectDeviceReferences(const QJsonValue &value, std::set<quint64> &
 {
     if (value.isObject()) {
         const QJsonObject object = value.toObject();
+        if (const auto id = object.value("source_device").toString().toULongLong()) ids.insert(id);
         for (const auto &child : object) collectDeviceReferences(child, ids);
     } else if (value.isArray()) {
         const QJsonArray array = value.toArray();
@@ -804,7 +793,7 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         for (const auto &[timecode, routes] : m_tcViewports) viewports[QString::number(timecode)] = QJsonArray::fromStringList(routes);
         root["timecode_viewports"] = viewports;
         QJsonArray interactions;
-        for (const Interaction &it : m_interactions) interactions.append(it.toJson());
+        for (const Interaction &it : this->interactions()) interactions.append(it.toJson());
         root["interactions"] = interactions;
         if (!m_interactionGroups.empty()) {
             QJsonArray groups;

@@ -1695,7 +1695,8 @@ void StepInspector::computeCompare()
         const quint64 previous = preset ? m_prevPreset : m_prevSnapshot;
         QString beforeName;
         const Engine::Preset before = previous ? contentAsPreset(m_engine, preset, previous, &beforeName) : Engine::Preset();
-        if (!previous || before.id == 0) {
+        const bool exists = previous && (preset ? m_engine->indexOfPreset(previous) : m_engine->indexOfSnapshot(previous)) >= 0;
+        if (!exists) { // (a snapshot's content as a preset has no id: ask the library)
             m_compareUnavailable = QStringLiteral("Nothing before this step to compare with.");
         } else {
             m_rows = contentRows(m_engine, content, before);
@@ -1705,7 +1706,8 @@ void StepInspector::computeCompare()
     } else if (mode == 2) {
         QString otherName;
         const Engine::Preset other = contentAsPreset(m_engine, m_otherPreset, m_otherId, &otherName);
-        if (other.id == 0) {
+        const bool exists = m_otherId && (m_otherPreset ? m_engine->indexOfPreset(m_otherId) : m_engine->indexOfSnapshot(m_otherId)) >= 0;
+        if (!exists) { // (a snapshot's content as a preset has no id: ask the library)
             m_compareUnavailable = QStringLiteral("What it was compared with is gone.");
         } else {
             m_rows = contentRows(m_engine, content, other);

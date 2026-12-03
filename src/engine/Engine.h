@@ -35,6 +35,7 @@
 #include "TimecodeClock.h"
 #include "Interactions.h"
 #include "InteractionGraph.h"
+#include <pxs/InteractionRunner.h>
 #include "AnimPlayer.h"
 
 #include <QColor>
@@ -70,7 +71,7 @@ class Inputs;
 }
 
 
-class Engine : public QObject, public TimelineHost // the timeline editor (pxs-qt) asks it what a track can drive
+class Engine : public QObject, public TimelineHost, private InteractionHost // the timeline editor (pxs-qt) asks it what a track can drive
 {
     Q_OBJECT
 public:
@@ -1372,49 +1373,36 @@ private:
     std::atomic<quint64> m_frameCount{0};
     bool m_initialized = false;
 
-    // Interactions
+    // The editable definitions back the show's animatable interaction parameters. The runner
+    // receives their changes between frames, including edits made by a running action.
     InteractionGraph m_interactionGraph;
-    quint64 m_graphRevision = 0;
-    InteractionGraphProcessor m_graphProcessor;
-    std::map<quint64, InteractionTargetState> m_graphTargets;
-    std::map<quint64, double> m_graphLastOutputs;
-    void stepInteractionGraph(double dt, const std::vector<InteractionEvent> &events);
-    std::vector<Interaction> m_interactions; // under m_mutex
+    std::vector<Interaction> m_interactions;
     quint64 m_nextInteractionId = 1;
     std::vector<InteractionGroup> m_interactionGroups;
     quint64 m_nextInteractionGroupId = 1;
-    struct InteractionRun {
-        InteractionProcessor proc;
-        SharedFilterChain shared;
-        InteractionTargetState target;
-        std::optional<double> lastOut;
-        double lastInternal = std::numeric_limits<double>::quiet_NaN();
-        std::array<double, 4> lastColor{{0, 0, 0, 1}}; // an Internal color source: what it was last read as
-        bool lastColorValid = false;
-        QString colorPathsFor;                 // the source address the four channel addresses below are made for
-        std::array<QString, 4> colorPaths;
-        bool choiceSet = false;
-        int lastChoice = -1;
-        bool lastBool = false;
-        std::array<double, 4> color{{0, 0, 0, 1}};
-        int colorComponents = 0; // last OSC message: RGB(A), or 0 for scalar
-        std::array<InteractionProcessor, 4> channels;  // a whole color: each channel's chain (Interactions.h)
-        std::array<std::optional<double>, 4> channelOut; // their last results
-        InteractionColorTargetState colorTarget;          // its pick-up
-        InteractionProcessor xyY;
-        InteractionTargetState xyYTarget;
-        std::optional<double> xyYLastOut;
-        double xyYLastInternal = std::numeric_limits<double>::quiet_NaN();
-        std::optional<bool> actionMet; // an Action: whether its conditions held at the last value (none: no value yet)
-    };
-    std::map<quint64, InteractionRun> m_interactionRun; // render thread (m_mutex held)
-    std::mutex m_interactionEventsMutex;
-    std::atomic<uint64_t> m_interactionEventsDropped{0};
-    std::vector<InteractionEvent> m_interactionEvents; // since the last frame
-    bool m_interactionLearn = false;
-    std::optional<InteractionSource> m_learnKind;
-    std::vector<InteractionEvent> m_learned; // distinct sources, the first one first
-    QElapsedTimer m_learnClock;              // since the first
+    InteractionRunner m_interactionRunner{*this};
+    std::atomic<bool> m_interactionDefinitionsDirty{false};
+    bool m_interactionGraphDirty = false;
+    bool m_steppingInteractions = false;
+    bool m_interactionResetPending = false;
+    bool m_interactionOutputsDirty = false;
+    std::array<std::optional<AudioAnalysis::Spectrum>, 2> m_interactionSpectrum;
+    std::map<quint64, std::vector<ParamInfo>> m_deviceInputParams;
+    void syncInteractionDefinitions();
+    void resetInteractionRuntime();
+    bool readNumber(quint64 holder, const QString &path, double *value) const override;
+    bool writeValue(quint64 holder, const QString &path, const QVariant &value) override;
+    bool holderWritable(quint64 holder) const override;
+    void written(quint64 holder, const QString &path) override;
+    bool writeOutput(const QString &path, double value, bool action) override;
+    bool rewritesEachFrame(const QString &path) const override;
+    void sendOsc(const InteractionConsequence &c, double sourceValue) override;
+    double audioBand(bool input, double low, double high) override;
+    double audioLevel(bool input) override;
+    double audioOnset(bool input) override;
+    OnsetFlux audioFlux(bool input) override;
+    bool adsr(const QString &key, std::array<double, 4> *values) const override;
+    void fired(quint64 interaction, bool met) override;
     std::unique_ptr<pxs::midi::Inputs> m_midiInputs;
     std::atomic<bool> m_midiUpdatePending{false};
     void stepInteractions(double dt); // lock held
@@ -1492,7 +1480,7 @@ private:
     std::atomic<quint64> m_deviceProjectGeneration{0};
     bool writeInteractionOutput(const QString &path, double value, bool action);
     void sendInteractionOsc(const InteractionConsequence &c, double value);
-    void runConsequence(const InteractionConsequence &c, double sourceValue); // lock held
+    bool runConsequence(const InteractionConsequence &c, double sourceValue) override;
     void feedControlAction(const QString &path, double value); // lock held
     void stepActionFades(double dt);
     void updateMidiInputs();          // main thread

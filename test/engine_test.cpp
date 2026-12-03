@@ -1,4 +1,5 @@
 // Headless engine tests: load/save, video, ISF (multi-pass, .vs, errors).
+#include <pxs/InteractionCore.h>
 #include "Commands.h"
 #include "EventLog.h"
 #include "FrameTiming.h"
@@ -6664,40 +6665,40 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         auto near = [](double a, double b, double eps = 1e-6) { return std::abs(a - b) < eps; };
         Interaction it = Interaction::made(InteractionSource::Midi);
         CHECK(it.takeover == Takeover::PickUp && Interaction::made(InteractionSource::Keyboard).takeover == Takeover::Jump);
-        InteractionProcessor pr;
-        CHECK(!pr.step(it, 0.016));
-        pr.input(it, 7.5);
-        CHECK(near(*pr.step(it, 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
+        pxs::core::interaction::Processor pr;
+        CHECK(!pr.step(pxs::interaction::toCore(it), 0.016));
+        pr.input(pxs::interaction::toCore(it), 7.5);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
         it.filters = {InteractionStage::remap(0.2, 0.8, 0, 1)};
-        pr.input(it, 0.5);
-        CHECK(near(*pr.step(it, 0.016), 0.5));
-        pr.input(it, 0.95);
-        CHECK(near(*pr.step(it, 0.016), 1.0)); // beyond the range: held at its end
+        pr.input(pxs::interaction::toCore(it), 0.5);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.5));
+        pr.input(pxs::interaction::toCore(it), 0.95);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 1.0)); // beyond the range: held at its end
         it.filters = {InteractionStage::remap(0, 1, 100, 300)};
-        pr.input(it, 0.25);
-        CHECK(near(*pr.step(it, 0.016), 150)); // into the target's units
+        pr.input(pxs::interaction::toCore(it), 0.25);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 150)); // into the target's units
         it.filters = {InteractionStage::remap(0, 1, 1, 0)};
-        pr.input(it, 0.25);
-        CHECK(near(*pr.step(it, 0.016), 0.75)); // either way round
+        pr.input(pxs::interaction::toCore(it), 0.25);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.75)); // either way round
         it.filters.clear();
         it.master = 0.5;
-        pr.input(it, 0.8);
-        CHECK(near(*pr.step(it, 0.016), 0.4));
+        pr.input(pxs::interaction::toCore(it), 0.8);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.4));
         it.master = 1;
         InteractionStage inverted = InteractionStage::made(InteractionFilter::Curve); // an inverted curve
         inverted.curve.keys[0].v = 1;
         inverted.curve.keys[1].v = 0;
         it.filters = {inverted};
-        pr.input(it, 0.25);
-        CHECK(near(*pr.step(it, 0.016), 0.75));
+        pr.input(pxs::interaction::toCore(it), 0.25);
+        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.75));
         it.filters.clear();
         // Toggle: up past its threshold flips
         it.filters = {InteractionStage::made(InteractionFilter::Toggle)};
-        InteractionProcessor tg;
+        pxs::core::interaction::Processor tg;
         std::vector<double> outs;
         for (double x : {1.0, 0.0, 1.0, 0.0, 0.3, 1.0}) {
-            tg.input(it, x);
-            outs.push_back(*tg.step(it, 0.016));
+            tg.input(pxs::interaction::toCore(it), x);
+            outs.push_back(*tg.step(pxs::interaction::toCore(it), 0.016));
         }
         CHECK(outs == std::vector<double>({1, 1, 0, 0, 0, 1}));
         it.filters.clear();
@@ -6708,13 +6709,13 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             s.a = a;
             s.b = b;
             x.filters = {s};
-            InteractionProcessor q;
-            q.input(x, 0);
-            for (int k = 0; k < 120; ++k) q.step(x, 1.0 / 60); // at rest for two seconds
-            q.input(x, 1);
+            pxs::core::interaction::Processor q;
+            q.input(pxs::interaction::toCore(x), 0);
+            for (int k = 0; k < 120; ++k) q.step(pxs::interaction::toCore(x), 1.0 / 60); // at rest for two seconds
+            q.input(pxs::interaction::toCore(x), 1);
             double y = 0, top = 0;
             for (double t = 0; t < seconds; t += 1.0 / 60) {
-                y = *q.step(x, 1.0 / 60);
+                y = *q.step(pxs::interaction::toCore(x), 1.0 / 60);
                 top = std::max(top, y);
             }
             if (peak) *peak = top;
@@ -6729,14 +6730,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(std::abs(run(InteractionFilter::Damper, 0.3, 0.7, 3.0) - 1.0) < 0.01); // settles where it is sent
         // Pick-up: the target at 0.5 is left alone until the controller meets it
         Interaction pu = Interaction::made(InteractionSource::Midi);
-        InteractionTargetState ts;
-        CHECK(!ts.numberToWrite(pu, 0.1, 0.5, 0.01) && !ts.numberToWrite(pu, 0.3, 0.5, 0.01));
-        CHECK(ts.numberToWrite(pu, 0.6, 0.5, 0.01) && near(*ts.written, 0.6)); // crossed it
-        CHECK(ts.numberToWrite(pu, 0.7, 0.6, 0.01) && near(*ts.written, 0.7));
-        CHECK(!ts.numberToWrite(pu, 0.75, 0.2, 0.01)); // moved elsewhere (a snapshot): let go again
+        pxs::core::interaction::TargetState ts;
+        CHECK(!ts.numberToWrite(pxs::interaction::toCore(pu), 0.1, 0.5, 0.01) && !ts.numberToWrite(pxs::interaction::toCore(pu), 0.3, 0.5, 0.01));
+        CHECK(ts.numberToWrite(pxs::interaction::toCore(pu), 0.6, 0.5, 0.01) && near(*ts.written, 0.6)); // crossed it
+        CHECK(ts.numberToWrite(pxs::interaction::toCore(pu), 0.7, 0.6, 0.01) && near(*ts.written, 0.7));
+        CHECK(!ts.numberToWrite(pxs::interaction::toCore(pu), 0.75, 0.2, 0.01)); // moved elsewhere (a snapshot): let go again
         Interaction jp = Interaction::made(InteractionSource::Keyboard);
-        InteractionTargetState tj;
-        CHECK(tj.numberToWrite(jp, 0.1, 0.5, 0.01) && near(*tj.written, 0.1));
+        pxs::core::interaction::TargetState tj;
+        CHECK(tj.numberToWrite(pxs::interaction::toCore(jp), 0.1, 0.5, 0.01) && near(*tj.written, 0.1));
         // A file and back
         it.name = "Fader";
         it.midiPort = "nanoKONTROL";

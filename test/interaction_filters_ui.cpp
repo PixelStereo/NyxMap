@@ -355,7 +355,11 @@ int main(int argc, char **argv)
         routing.devices().fromJson(QJsonObject{{"ids", QJsonObject{{"oscquery:" + name, 42}}},
                                                {"remembered_endpoints", QJsonArray{endpoint}},
                                                {"remembered_devices", QJsonArray{device}}});
-        check(routing.devices().find(42) && routing.devices().all().empty(),
+        const auto visible = [&] {
+            const auto devices = routing.devices().all();
+            return std::any_of(devices.begin(), devices.end(), [](const auto *device) { return device->id == 42; });
+        };
+        check(routing.devices().find(42) && !visible(),
               "an absent OSCQuery device without mappings stays hidden");
 
         Interaction interaction;
@@ -363,12 +367,12 @@ int main(int argc, char **argv)
                                               QStringLiteral("/level"), {}}.path();
         const auto id = routing.addInteraction(interaction);
         settle();
-        check(routing.devices().all().size() == 1 && !routing.devices().online(42),
+        check(visible() && !routing.devices().online(42),
               "adding a mapping keeps its absent OSCQuery device visible before saving");
 
         routing.removeInteraction(id);
         settle();
-        check(routing.devices().all().empty(),
+        check(!visible(),
               "removing the last mapping hides the absent OSCQuery device before saving");
     }
     return failures ? 1 : 0;

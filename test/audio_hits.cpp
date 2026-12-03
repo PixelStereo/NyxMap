@@ -1,6 +1,6 @@
 // Hit detection: kicks and hats in the right regions, velocity, the minimum gap, silence and steady sounds quiet.
 #include "AudioAnalysis.h"
-#include "OnsetAnalysis.h"
+#include <pxs/InteractionCore.h>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -50,12 +50,12 @@ std::vector<float> render(double seconds, const std::vector<Burst> &bursts, doub
 std::vector<Hit> hits(const std::vector<float> &audio, double lo, double hi, double sensitivity = 0.5, double gap = 0.08)
 {
     AudioAnalysis analysis;
-    OnsetDetector detector;
+    pxs::core::interaction::OnsetDetector detector;
     std::vector<Hit> found;
     double previous = 0;
     for (size_t at = 0; at + block * 2 <= audio.size(); at += block * 2) {
         analysis.process(audio.data() + at, block, rate);
-        const double out = detector.step(analysis.onsetFlux(), lo, hi, sensitivity, gap, double(block) / rate);
+        const double out = detector.step(pxs::interaction::toCore(analysis.onsetFlux()), lo, hi, sensitivity, gap, double(block) / rate);
         if (out > 0 && previous == 0) found.push_back({double(at / 2) / rate, out});
         previous = out;
     }
@@ -137,13 +137,13 @@ int main()
     // The pulse: a few tens of milliseconds, then 0 again
     {
         AudioAnalysis analysis;
-        OnsetDetector detector;
+        pxs::core::interaction::OnsetDetector detector;
         const auto audio = render(4, {{2.0, 0.8, false, 60, 0.06}});
         int high = 0, blocks = 0;
         bool afterwards = true;
         for (size_t at = 0; at + block * 2 <= audio.size(); at += block * 2, ++blocks) {
             analysis.process(audio.data() + at, block, rate);
-            const double out = detector.step(analysis.onsetFlux(), 30, 200, 0.5, 0.08, double(block) / rate);
+            const double out = detector.step(pxs::interaction::toCore(analysis.onsetFlux()), 30, 200, 0.5, 0.08, double(block) / rate);
             if (out > 0) ++high;
             if (blocks > 260 && out != 0) afterwards = false;
         }
@@ -152,13 +152,13 @@ int main()
     }
     // Reset and a restarting analysis do not leave the detector stuck, and invalid regions are silent
     {
-        OnsetDetector detector;
+        pxs::core::interaction::OnsetDetector detector;
         OnsetFlux none;
-        check(detector.step(none, 30, 200, 0.5, 0.08, 0.01) == 0, "no flux: no hit");
+        check(detector.step(pxs::interaction::toCore(none), 30, 200, 0.5, 0.08, 0.01) == 0, "no flux: no hit");
         AudioAnalysis a;
         const auto audio = render(2, {});
         for (size_t at = 0; at + block * 2 <= audio.size(); at += block * 2) a.process(audio.data() + at, block, rate);
-        check(detector.step(a.onsetFlux(), 200, 30, 0.5, 0.08, 0.01) == 0, "an inverted region hears nothing");
+        check(detector.step(pxs::interaction::toCore(a.onsetFlux()), 200, 30, 0.5, 0.08, 0.01) == 0, "an inverted region hears nothing");
         a.reset();
         check(a.onsetFlux().newest == 0, "reset clears the flux");
     }

@@ -712,6 +712,8 @@ if(NYXMAP_TESTS)
 
   # With the interface
   nyxmap_test_main(nyxmap_ui_tests interaction_graph_engine test/interaction_graph_engine.cpp)
+  # This test sends to the real application MIDI port, whose name is shared by NyxMap instances.
+  set_tests_properties(interaction_graph_engine PROPERTIES RUN_SERIAL TRUE)
   nyxmap_test_main(nyxmap_ui_tests output_color_state test/output_color_state.cpp)
   nyxmap_test_main(nyxmap_ui_tests color_timeline_ui test/color_timeline_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests timeline_events_ui test/timeline_events_ui.cpp)
@@ -767,6 +769,7 @@ if(NYXMAP_TESTS)
   add_test(NAME audio_generators_portable COMMAND nyxmap_audio_generators_portable_test)
   add_executable(nyxmap_audio_hits_test test/audio_hits.cpp)
   target_include_directories(nyxmap_audio_hits_test PRIVATE src/engine third_party/pxs-qt/src/interaction)
+  target_link_libraries(nyxmap_audio_hits_test PRIVATE pxs::interaction)
   add_test(NAME audio_hits COMMAND nyxmap_audio_hits_test)
   add_executable(nyxmap_image_import_test test/image_import.cpp)
   target_include_directories(nyxmap_image_import_test PRIVATE src/engine third_party/pxs-qt/src/interaction)

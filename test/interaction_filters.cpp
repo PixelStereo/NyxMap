@@ -2,6 +2,7 @@
 // over time, Curve, Math, Clamp, Steps, Threshold, Toggle, Delay, Speed; none: the value as it comes; each filter's
 // settings reached as values (presets, snapshots, OSC).
 // Standalone CTest area: nyxmap_tests --area interaction_filters.
+#include <pxs/InteractionCore.h>
 #include "EngineInternal.h"
 #include "ShowControl.h"
 
@@ -30,9 +31,9 @@ int runInteractionFilterTests(Engine &e)
     auto through = [](const std::vector<InteractionStage> &filters, double x) {
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = filters;
-        InteractionProcessor p;
-        p.input(it, x);
-        return *p.step(it, 1.0 / 60);
+        pxs::core::interaction::Processor p;
+        p.input(pxs::interaction::toCore(it), x);
+        return *p.step(pxs::interaction::toCore(it), 1.0 / 60);
     };
 
     // Math, each operation on x with a
@@ -70,10 +71,10 @@ int runInteractionFilterTests(Engine &e)
     {
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = {stage(InteractionFilter::Threshold, 0.5, 0.2)};
-        InteractionProcessor p;
+        pxs::core::interaction::Processor p;
         auto at = [&](double x) {
-            p.input(it, x);
-            return *p.step(it, 1.0 / 60);
+            p.input(pxs::interaction::toCore(it), x);
+            return *p.step(pxs::interaction::toCore(it), 1.0 / 60);
         };
         check(at(0.3) == 0 && at(0.55) == 0 && at(0.65) == 1 && at(0.45) == 1 && at(0.35) == 0, "threshold with a margin");
     }
@@ -81,28 +82,28 @@ int runInteractionFilterTests(Engine &e)
     {
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = {stage(InteractionFilter::Delay, 0.5)};
-        InteractionProcessor p;
-        p.input(it, 0.2);
-        p.step(it, 1.0 / 60);
-        p.input(it, 0.9);
+        pxs::core::interaction::Processor p;
+        p.input(pxs::interaction::toCore(it), 0.2);
+        p.step(pxs::interaction::toCore(it), 1.0 / 60);
+        p.input(pxs::interaction::toCore(it), 0.9);
         double y = 0;
-        for (int k = 0; k < 15; ++k) y = *p.step(it, 1.0 / 60); // 0.25 s
+        for (int k = 0; k < 15; ++k) y = *p.step(pxs::interaction::toCore(it), 1.0 / 60); // 0.25 s
         check(near(y, 0.2), "still the value of before");
-        for (int k = 0; k < 30; ++k) y = *p.step(it, 1.0 / 60); // 0.75 s
+        for (int k = 0; k < 30; ++k) y = *p.step(pxs::interaction::toCore(it), 1.0 / 60); // 0.75 s
         check(near(y, 0.9), "then the new one, half a second later");
     }
     // Speed: how fast it moves (1 for the full range in a second)
     {
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = {stage(InteractionFilter::Speed, 1, 0.001)};
-        InteractionProcessor p;
+        pxs::core::interaction::Processor p;
         double y = 0;
         for (int k = 0; k <= 30; ++k) { // 0 → 0.25 in half a second: half the full scale
-            p.input(it, 0.25 * k / 30.0);
-            y = *p.step(it, 1.0 / 60);
+            p.input(pxs::interaction::toCore(it), 0.25 * k / 30.0);
+            y = *p.step(pxs::interaction::toCore(it), 1.0 / 60);
         }
         check(near(y, 0.5, 0.02), "half the full range per second");
-        for (int k = 0; k < 30; ++k) y = *p.step(it, 1.0 / 60);
+        for (int k = 0; k < 30; ++k) y = *p.step(pxs::interaction::toCore(it), 1.0 / 60);
         check(y < 0.02, "still: no speed");
     }
 
@@ -124,8 +125,8 @@ int runInteractionFilterTests(Engine &e)
         junk["audio_gap"] = -3.0;
         const Interaction clamped = Interaction::fromJson(junk);
         check(near(clamped.audioSensitivity, 1.0) && near(clamped.audioGap, 0.04), "a hand-edited sensitivity and gap are kept in range");
-        InteractionProcessor p;
-        check(p.hit(OnsetFlux{}, it, 0.01) == 0, "a processor with no flux hears no hit");
+        pxs::core::interaction::Processor p;
+        check(p.hit(pxs::interaction::toCore(OnsetFlux{}), pxs::interaction::toCore(it), 0.01) == 0, "a processor with no flux hears no hit");
     }
 
     // Envelope: a trigger in, an ADSR out
@@ -138,12 +139,12 @@ int runInteractionFilterTests(Engine &e)
             s.d = release;
             return s;
         };
-        auto run = [](Interaction &it, InteractionProcessor &p, double x, double seconds) { // the level at the end
+        auto run = [](Interaction &it, pxs::core::interaction::Processor &p, double x, double seconds) { // the level at the end
             double y = 0;
             const int steps = std::max(1, int(seconds * 60));
             for (int k = 0; k < steps; ++k) {
-                p.input(it, x);
-                y = *p.step(it, 1.0 / 60);
+                p.input(pxs::interaction::toCore(it), x);
+                y = *p.step(pxs::interaction::toCore(it), 1.0 / 60);
             }
             return y;
         };
@@ -151,7 +152,7 @@ int runInteractionFilterTests(Engine &e)
             // An impact: it fires on the press and ends by itself, the key still held
             Interaction it = Interaction::made(InteractionSource::Keyboard);
             it.filters = {envelope(0.05, 0.2, 0, 0.3)};
-            InteractionProcessor p;
+            pxs::core::interaction::Processor p;
             check(near(run(it, p, 0.0, 0.1), 0.0), "an envelope is silent until triggered");
             const double up = run(it, p, 1.0, 0.04); // two frames into its 50 ms attack
             check(up > 0.45 && up <= 1.0, "attack rises on the press");
@@ -164,7 +165,7 @@ int runInteractionFilterTests(Engine &e)
             // ADSR: it holds its sustain while the key is down, releases when it is up
             Interaction it = Interaction::made(InteractionSource::Keyboard);
             it.filters = {envelope(0.01, 0.1, 0.5, 0.4)};
-            InteractionProcessor p;
+            pxs::core::interaction::Processor p;
             const double held = run(it, p, 1.0, 1.0);
             check(near(held, 0.5, 0.01), "sustain holds while the trigger is held");
             const double releasing = run(it, p, 0.0, 0.1);
@@ -175,7 +176,7 @@ int runInteractionFilterTests(Engine &e)
             // Velocity: the level the trigger came in at scales it; a retrigger goes on from where it is
             Interaction it = Interaction::made(InteractionSource::Midi);
             it.filters = {envelope(0.02, 0.5, 0.8, 0.5)};
-            InteractionProcessor p;
+            pxs::core::interaction::Processor p;
             const double hit = run(it, p, 0.4, 0.05);
             check(hit <= 0.4 + 1e-9 && hit > 0.3, "the trigger's level is the envelope's peak");
             run(it, p, 0.0, 0.05);
@@ -205,20 +206,20 @@ int runInteractionFilterTests(Engine &e)
         InteractionStage off = stage(InteractionFilter::Math, 100, 0, MathOp::Add);
         off.enabled = false;
         it.filters = {InteractionStage::remap(0, 16, 0, 1), stage(InteractionFilter::Math, 10, 0, MathOp::Multiply), off};
-        InteractionProcessor p;
-        p.input(it, 4);
-        p.step(it, 1.0 / 60);
+        pxs::core::interaction::Processor p;
+        p.input(pxs::interaction::toCore(it), 4);
+        p.step(pxs::interaction::toCore(it), 1.0 / 60);
         const auto &outs = p.stageOutputs();
         check(outs.size() == 3 && near(outs[0], 0.25) && near(outs[1], 2.5) && near(outs[2], 2.5), "each filter's output");
     }
     {
         Interaction it = Interaction::made(InteractionSource::Keyboard);
         it.filters = {stage(InteractionFilter::Toggle, 0.5)};
-        InteractionProcessor p;
+        pxs::core::interaction::Processor p;
         std::vector<double> outs;
         for (double x : {0.0, 1.0, 0.0, 1.0, 0.0}) {
-            p.input(it, x);
-            outs.push_back(*p.step(it, 1.0 / 60));
+            p.input(pxs::interaction::toCore(it), x);
+            outs.push_back(*p.step(pxs::interaction::toCore(it), 1.0 / 60));
         }
         check(outs == std::vector<double>({0, 1, 1, 0, 0}), "toggle: each press the other state");
         it.filters.front().name = QStringLiteral("Latch the strobe");

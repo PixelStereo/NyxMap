@@ -3528,15 +3528,19 @@ void MainWindow::startOsc()
     const bool on = SettingsPanel::oscEnabled();
     const int udp = SettingsPanel::oscPort(), http = SettingsPanel::oscQueryPort();
     const QString listen = SettingsPanel::oscListen();
+    if (on) m_engine->devices().setOwnOscPort(quint16(udp));
     QString status;
+    quint16 activePort = 0;
     QMetaObject::invokeMethod(
         m_osc,
-        [this, on, udp, http, listen, &status] {
+        [this, on, udp, http, listen, &status, &activePort] {
             if (on) m_osc->start(quint16(udp), quint16(http), QStringLiteral("NyxMap"), true, listen);
             else m_osc->stop();
             status = m_osc->status();
+            activePort = m_osc->oscPort();
         },
         Qt::BlockingQueuedConnection);
+    m_engine->devices().setOwnOscPort(activePort);
     m_settings->setOscStatus(on ? status : QStringLiteral("OSC off"));
     if (on) statusBar()->showMessage(status, 6000);
 }
