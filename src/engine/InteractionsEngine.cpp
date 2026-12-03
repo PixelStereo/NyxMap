@@ -65,7 +65,8 @@ bool Engine::setInteractionGraph(const InteractionGraph &graph, QString *error)
 std::vector<Interaction> Engine::interactions() const
 {
     Lock lk(&m_mutex);
-    return m_interactions;
+    // The runner holds the live envelope settings when a filter follows an ADSR control.
+    return m_interactionDefinitionsDirty ? m_interactions : m_interactionRunner.interactions();
 }
 
 std::vector<InteractionGroup> Engine::interactionGroups() const
@@ -402,6 +403,11 @@ bool Engine::adsr(const QString &key, std::array<double, 4> *values) const
         }
     }
     return false;
+}
+
+void Engine::fired(quint64 interaction, bool met)
+{
+    journal(QStringLiteral("interaction"), QStringLiteral("%1 %2").arg(interaction).arg(met ? QStringLiteral("true") : QStringLiteral("false")));
 }
 
 void Engine::syncInteractionDefinitions()

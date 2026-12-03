@@ -793,7 +793,7 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         for (const auto &[timecode, routes] : m_tcViewports) viewports[QString::number(timecode)] = QJsonArray::fromStringList(routes);
         root["timecode_viewports"] = viewports;
         QJsonArray interactions;
-        for (const Interaction &it : m_interactions) interactions.append(it.toJson());
+        for (const Interaction &it : this->interactions()) interactions.append(it.toJson());
         root["interactions"] = interactions;
         if (!m_interactionGroups.empty()) {
             QJsonArray groups;

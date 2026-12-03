@@ -1402,6 +1402,7 @@ private:
     double audioOnset(bool input) override;
     OnsetFlux audioFlux(bool input) override;
     bool adsr(const QString &key, std::array<double, 4> *values) const override;
+    void fired(quint64 interaction, bool met) override;
     std::unique_ptr<pxs::midi::Inputs> m_midiInputs;
     std::atomic<bool> m_midiUpdatePending{false};
     void stepInteractions(double dt); // lock held
