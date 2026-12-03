@@ -1692,6 +1692,13 @@ void MainWindow::syncOutputs()
     }
     bool changed = false, front = false;
     for (const Want &w : want) {
+        QScreen *sc = OutputWindow::screenNamed(w.screen);
+        const QString scName = sc ? sc->name() : QString();
+        {
+            Engine::Lock lock(&m_engine->mutex());
+            if (Layer *layer = m_engine->layer(m_engine->indexOfId(w.id))) layer->vpResolvedScreen = scName;
+        }
+        if (w.mode == 0 && m_outputs.find(w.id) == m_outputs.end()) continue;
         Output &o = m_outputs[w.id];
         if (!o.window) {
             o.window = new OutputWindow(m_engine, w.id);
@@ -1708,12 +1715,6 @@ void MainWindow::syncOutputs()
         }
         const QString title = QStringLiteral("NyxMap — %1").arg(w.name);
         if (o.title != title) o.window->setTitle(o.title = title);
-        QScreen *sc = OutputWindow::screenNamed(w.screen);
-        const QString scName = sc ? sc->name() : QString();
-        {
-            Engine::Lock lock(&m_engine->mutex());
-            if (Layer *layer = m_engine->layer(m_engine->indexOfId(w.id))) layer->vpResolvedScreen = scName;
-        }
         if (o.mode == w.mode && (w.mode == 0 || o.screen == scName)) continue;
         o.mode = w.mode;
         o.screen = scName;

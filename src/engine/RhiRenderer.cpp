@@ -1797,8 +1797,12 @@ void RhiRenderer::finishRender()
         if (read->result.data.size() < qsizetype(read->size.width()) * read->size.height() * 4) continue;
         PreviewPicture picture{read->request.slot, read->request.id, read->size, {}, {}};
         if (read->sceneView) {
-            picture.sceneImage = QImage(reinterpret_cast<const uchar *>(read->result.data.constData()),
-                                         read->size.width(), read->size.height(), QImage::Format_RGBA8888).copy();
+            // QRhi owns the storage until completion. Transfer that storage to the cached image.
+            auto *pixels = new QByteArray(std::move(read->result.data));
+            picture.sceneImage = QImage(reinterpret_cast<const uchar *>(pixels->constData()),
+                                        read->size.width(), read->size.height(), qsizetype(read->size.width()) * 4,
+                                        QImage::Format_RGBA8888,
+                                        [](void *storage) { delete static_cast<QByteArray *>(storage); }, pixels);
             d->scenes.at(picture.slot).picture = picture;
         } else {
             picture.pixels = read->result.data;
