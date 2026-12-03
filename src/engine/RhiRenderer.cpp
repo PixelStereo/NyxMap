@@ -452,9 +452,18 @@ struct RhiRenderer::Impl {
         case SourceType::Video:
             if (l.video) {
                 if (!r.video) r.video = std::make_unique<RhiVideoTexture>(rhi.get());
-                if (!l.frameUploaded && l.frame.layout && r.video->upload(cb, l.frame)) {
-                    ++r.videoSerial;
-                    l.frameUploaded = true;
+                if (!l.frameUploaded && l.frame.layout) {
+                    const auto uploaded = r.video->upload(cb, l.frame);
+                    if (uploaded == RhiVideoTexture::Upload::Converted) {
+                        ++r.videoSerial;
+                        l.frameUploaded = true;
+                    } else if (uploaded == RhiVideoTexture::Upload::SurfaceRejected) {
+                        l.frameUploaded = true; // hold the previous picture until the decoder supplies a replacement
+                        if (!l.video->isLive()) {
+                            const double frameStep = 1.0 / std::max(1.0, l.video->fps());
+                            l.video->seek(l.atEnd() ? std::max(0.0, l.clock - frameStep) : l.clock);
+                        }
+                    }
                 }
                 tex = r.video->texture();
                 if (tex) size = tex->pixelSize();
@@ -1691,14 +1700,20 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
         QSize size = tex->pixelSize();
         if (!q.exact.isEmpty()) size = q.exact;
         else if (size.width() > q.maxSide || size.height() > q.maxSide) size.scale(q.maxSide, q.maxSide, Qt::KeepAspectRatio);
-        RhiTarget &small = d->previewTargets[q.slot];
-        small.ensure(d->rhi.get(), size, QRhiTexture::RGBA8); // read back as 8-bit pixels
-        if (!small.ready() || !d->res().blit(d->cb, tex, small, d->take())) continue;
+        // Render targets already in the requested 8-bit format and size can be read directly.
+        if (size != tex->pixelSize() || tex->format() != QRhiTexture::RGBA8 ||
+            !tex->flags().testFlag(QRhiTexture::RenderTarget) ||
+            !tex->flags().testFlag(QRhiTexture::UsedAsTransferSource)) {
+            RhiTarget &small = d->previewTargets[q.slot];
+            small.ensure(d->rhi.get(), size, QRhiTexture::RGBA8);
+            if (!small.ready() || !d->res().blit(d->cb, tex, small, d->take())) continue;
+            tex = small.texture();
+        }
         auto read = std::make_unique<Read>();
         read->request = q;
-        read->size = small.size();
+        read->size = tex->pixelSize();
         QRhiResourceUpdateBatch *u = d->rhi->nextResourceUpdateBatch();
-        u->readBackTexture({small.texture()}, &read->result);
+        u->readBackTexture({tex}, &read->result);
         d->cb->resourceUpdate(u);
         reads.push_back(std::move(read));
     }
@@ -1754,7 +1769,9 @@ void RhiRenderer::finishRender()
 {
     if (!d->frameOpen) return;
     d->frameOpen = false;
+    const uint64_t gpuWaitStart = RealtimeTiming::nowNs();
     const bool success = d->rhi->endOffscreenFrame() == QRhi::FrameOpSuccess; // waits for the GPU outside the engine lock
+    d->e.m_renderGpuWait.record(RealtimeTiming::nowNs() - gpuWaitStart);
     d->e.m_publishing.finishShares(success, d->e.m_frameCount.load(std::memory_order_relaxed));
     d->fixtureColors.clear();
     constexpr size_t pixelBytes = 4 * sizeof(float);

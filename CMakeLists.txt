@@ -483,6 +483,10 @@ add_dependencies(NyxMap nyxmap_build_sha)
 target_include_directories(NyxMap PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_include_directories(NyxMap PRIVATE src src/ui)
 target_link_libraries(NyxMap PRIVATE nyxmap_ui)
+if(WIN32 AND TARGET Qt6::Multimedia)
+  target_link_libraries(NyxMap PRIVATE Qt6::Multimedia)
+  target_compile_definitions(NyxMap PRIVATE NYXMAP_CHECK_QT_MULTIMEDIA)
+endif()
 
 # Web pages (the Web Page generator, src/ui/WebPageQt.cpp): Qt WebEngine when it is there, in the application only
 # (nyxmap_engine has no browser: the application gives it one at startup). Without it the generator is not offered.

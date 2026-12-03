@@ -114,7 +114,10 @@ New-Item -ItemType Directory -Force $deps | Out-Null
 # --- Qt (with Qt Multimedia, Qt Shader Tools, and Qt WebEngine for the Web Page generator: it needs Qt WebChannel and Qt Positioning),
 # through aqtinstall
 $qtDir = Join-Path $deps "Qt\$qtVersion\$($qtArch -replace '^win64_', '')"
-if (-not (Test-Path "$qtDir\bin\qmake.exe") -or -not (Test-Path "$qtDir\lib\cmake\Qt6ShaderTools")) { # Qt Shader Tools: QRhi's shaders
+$qtMissing = @("bin\qmake.exe", "lib\cmake\Qt6ShaderTools", "lib\cmake\Qt6Multimedia",
+               "lib\cmake\Qt6WebEngineCore", "lib\cmake\Qt6WebChannel", "lib\cmake\Qt6Positioning") |
+    Where-Object { -not (Test-Path (Join-Path $qtDir $_)) }
+if ($qtMissing) {
     if (-not $Install) { Fail "Qt $qtVersion is not in $qtDir" }
     Step "Installing Qt $qtVersion ($qtArch, with Qt Multimedia, Qt Shader Tools and Qt WebEngine) in build-deps\Qt"
     Invoke-Python -m pip install --user --upgrade aqtinstall; Native "pip install aqtinstall"

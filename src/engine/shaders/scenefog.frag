@@ -15,9 +15,13 @@ layout(std140, binding = 1) uniform Fog { mat4 u_inv; vec4 u_eye4; vec4 u_fogCol
 #define u_steps u_ints.x
 #define u_count u_ints.y
 layout(binding = 2) uniform sampler2D u_seen;
-layout(std430, binding = 9) readonly buffer Lights { vec4 lights[]; };
-layout(std430, binding = 10) readonly buffer Shadows { vec4 shadowData[]; };
-layout(std430, binding = 11) readonly buffer PointShadows { vec4 pointData[]; };
+layout(binding = 9) uniform sampler2D lights;
+layout(binding = 10) uniform sampler2D shadowData;
+layout(binding = 11) uniform sampler2D pointData;
+vec4 sceneData(sampler2D dataTexture, int index)
+{
+    return texelFetch(dataTexture, ivec2(index % 64, index / 64), 0);
+}
 layout(binding = 12) uniform sampler2DArray u_shadowMaps;
 layout(binding = 13) uniform sampler2DArray u_pointMaps;
 // One look at a map: the share of the 4 texels around a point where the light gets through, interpolated as a hardware
@@ -47,15 +51,15 @@ vec3 pointFace(vec3 q, int slot) {
 float pointRaw(vec3 q, int slot) { vec3 f = pointFace(q, slot); return textureLod(u_pointMaps, f, 0.0).r; }
 float noise() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
 float through(int i, vec3 p) {
-    int s = int(lights[i * 7 + 2].w), c = int(lights[i * 7 + 1].w);
+    int s = int(sceneData(lights, i * 7 + 2).w), c = int(sceneData(lights, i * 7 + 1).w);
     if (c >= 0) {
-        vec3 d = p - lights[i * 7 + 1].xyz;
-        float ref = length(d) / pointData[c * 2].w - 0.0006;
+        vec3 d = p - sceneData(lights, i * 7 + 1).xyz;
+        float ref = length(d) / sceneData(pointData, c * 2).w - 0.0006;
         vec3 f = pointFace(d, c);
         return tap(u_pointMaps, f.xy, f.z, ref);
     }
     if (s < 0) return 1.0;
-    mat4 shadowMat = mat4(shadowData[s * 6], shadowData[s * 6 + 1], shadowData[s * 6 + 2], shadowData[s * 6 + 3]);
+    mat4 shadowMat = mat4(sceneData(shadowData, s * 6), sceneData(shadowData, s * 6 + 1), sceneData(shadowData, s * 6 + 2), sceneData(shadowData, s * 6 + 3));
     vec4 q = shadowMat * vec4(p, 1.0);
     vec3 t = q.xyz / q.w * 0.5 + 0.5;
     if (q.w <= 0.0 || t.x <= 0.0 || t.x >= 1.0 || t.y <= 0.0 || t.y >= 1.0 || t.z >= 1.0) return 1.0;
@@ -75,27 +79,27 @@ void main() {
         float gets = air * ds;
         vec3 light = u_fogColor;
         for (int i = 0; i < u_count; ++i) {
-            if (dot((lights[i * 7].xyz * lights[i * 7 + 5].z), (lights[i * 7].xyz * lights[i * 7 + 5].z)) <= 0.0) continue;
-            vec3 L = -lights[i * 7 + 2].xyz;
+            if (dot((sceneData(lights, i * 7).xyz * sceneData(lights, i * 7 + 5).z), (sceneData(lights, i * 7).xyz * sceneData(lights, i * 7 + 5).z)) <= 0.0) continue;
+            vec3 L = -sceneData(lights, i * 7 + 2).xyz;
             float att = 1.0;
-            if (int(lights[i * 7].w) != 0) {
-                vec3 d = lights[i * 7 + 1].xyz - p;
+            if (int(sceneData(lights, i * 7).w) != 0) {
+                vec3 d = sceneData(lights, i * 7 + 1).xyz - p;
                 float dist2 = max(dot(d, d), 0.05);
                 L = d * inversesqrt(dist2);
                 att = 1.0 / dist2;
-                if (int(lights[i * 7].w) == 2) {
+                if (int(sceneData(lights, i * 7).w) == 2) {
                     // The angular gradient only needs acos along the edge of the beam.
-                    float axis = dot(-L, normalize(lights[i * 7 + 2].xyz));
-                    if (axis <= cos(lights[i * 7 + 6].x)) continue;
-                    if (axis < cos(lights[i * 7 + 6].y))
-                        att *= 1.0 - smoothstep(lights[i * 7 + 6].y, lights[i * 7 + 6].x, acos(clamp(axis, -1.0, 1.0)));
+                    float axis = dot(-L, normalize(sceneData(lights, i * 7 + 2).xyz));
+                    if (axis <= cos(sceneData(lights, i * 7 + 6).x)) continue;
+                    if (axis < cos(sceneData(lights, i * 7 + 6).y))
+                        att *= 1.0 - smoothstep(sceneData(lights, i * 7 + 6).y, sceneData(lights, i * 7 + 6).x, acos(clamp(axis, -1.0, 1.0)));
                 }
-                if (int(lights[i * 7].w) == 3) att *= max(dot(-L, normalize(lights[i * 7 + 2].xyz)), 0.0);
+                if (int(sceneData(lights, i * 7).w) == 3) att *= max(dot(-L, normalize(sceneData(lights, i * 7 + 2).xyz)), 0.0);
                 if (att <= 1e-4) continue;
             }
             float phaseBase = 1.16 - 0.8 * dot(dir, -L);
             float phase = 0.0796 * (1.0 - 0.16) / (phaseBase * sqrt(phaseBase)); // forward, as dust
-            light += (lights[i * 7].xyz * lights[i * 7 + 5].z) * att * phase * through(i, p);
+            light += (sceneData(lights, i * 7).xyz * sceneData(lights, i * 7 + 5).z) * att * phase * through(i, p);
         }
         added += seen * gets * light;
         seen *= exp(-gets);

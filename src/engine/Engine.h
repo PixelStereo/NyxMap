@@ -1362,7 +1362,7 @@ private:
     void attachAudio(Layer &l, std::shared_ptr<AudioStream> s);
     std::atomic<double> m_fps{0};
     FrameTiming m_frameTiming;
-    RealtimeTiming m_renderLockWait, m_renderLockHold;
+    RealtimeTiming m_renderLockWait, m_renderLockHold, m_renderGpuWait;
     std::atomic<quint64> m_outputsDropped{0}; // frames an output window could not show (Metal: surfaces in use)
     std::atomic<quint64> m_mipmapsMade{0}; // glGenerateMipmap calls (tests: once per layer and frame at most)
     void sampleResources(); // render thread, context current: once a second

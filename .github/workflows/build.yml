@@ -1024,9 +1024,30 @@ jobs:
           if ($installer.ExitCode -ne 0) { throw "Installer failed: $($installer.ExitCode)" }
           $clean = Join-Path $installed "app"
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'ffmpeg|Qt' }) -join ';'
-          # The graphics API is the runner's software one; without any, the program still has to start (exit code 1)
-          python scripts/smoke_package.py "$clean\$appName.exe" "$clean\isf" "$PWD\test\media" "$env:RUNNER_TEMP\smoke" --allow-no-gl
+          $smoke = Join-Path $env:RUNNER_TEMP "smoke"
+          python scripts/smoke_package.py "$clean\$appName.exe" "$clean\isf" "$PWD\test\media" $smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # The isolated waveform must draw its warm-colored circle, with surrounding black pixels.
+          Add-Type -AssemblyName System.Drawing
+          $waveform = [System.Drawing.Bitmap]::new((Join-Path $smoke "waveform.png"))
+          try {
+            $lit = 0
+            $dark = 0
+            for ($y = 0; $y -lt $waveform.Height; ++$y) {
+              for ($x = 0; $x -lt $waveform.Width; ++$x) {
+                $pixel = $waveform.GetPixel($x, $y)
+                if ($pixel.R -gt 150 -and $pixel.G -gt 100 -and $pixel.R -gt $pixel.B + 35) { ++$lit }
+                if ($pixel.R -lt 20 -and $pixel.G -lt 20 -and $pixel.B -lt 20) { ++$dark }
+              }
+            }
+            if ($lit -lt 40 -or $dark -lt ($waveform.Width * $waveform.Height / 2)) {
+              throw "Unexpected D3D11 waveform pixels: $lit warm, $dark dark"
+            }
+            Write-Host "D3D11 waveform: $lit warm pixels, $dark dark pixels"
+          } finally {
+            $waveform.Dispose()
+          }
       - uses: actions/upload-artifact@v4
         if: needs.scope.outputs.package == 'true'
         with:

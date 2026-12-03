@@ -9,7 +9,7 @@ layout(std140, binding = 1) uniform Ao { mat4 u_invProj; mat4 u_proj; vec4 u_par
 #define u_samples u_ints.x
 layout(binding = 2) uniform sampler2D u_seen;
 vec3 at(vec2 uv) {
-    vec4 p = u_invProj * vec4(uv * 2.0 - 1.0, texture(u_seen, uv).r * 2.0 - 1.0, 1.0);
+    vec4 p = u_invProj * vec4(uv * 2.0 - 1.0, textureLod(u_seen, uv, 0.0).r * 2.0 - 1.0, 1.0);
     return p.xyz / p.w;
 }
 void main() {

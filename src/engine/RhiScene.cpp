@@ -9,6 +9,7 @@
 #include <rhi/qrhi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <map>
 
@@ -113,8 +114,7 @@ struct RhiScene::Impl {
     size_t nextUbuf = 0;
     quint64 frameNumber = 0; // for what must be drawn again at every frame
     std::unique_ptr<QRhiBuffer> sceneUbuf, postUbuf;
-    std::unique_ptr<QRhiBuffer> lights; // the lights, seven vec4 each, as many as the scene has (a storage buffer)
-    quint32 lightCapacity = 0;
+    std::unique_ptr<QRhiTexture> lights; // read-only float data, sampled by the fragment shaders
     // The shadows: each light's view of the models in a float array (a layer each; a point light's: six), and what the
     // shader reads about them
     struct Maps {
@@ -130,8 +130,7 @@ struct RhiScene::Impl {
         std::vector<quint64> keys;
         std::vector<char> keyed;
     } spotMaps, pointMaps;
-    std::unique_ptr<QRhiBuffer> shadowData, pointData;
-    quint32 shadowCapacity = 0, pointCapacity = 0;
+    std::unique_ptr<QRhiTexture> shadowData, pointData;
     std::unique_ptr<QRhiSampler> nearest;
 
     // `count` layers of size × size, made again when the count or size changes
@@ -954,31 +953,36 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             {right.x(), right.y(), right.z(), 0},
             {upward.x(), upward.y(), upward.z(), 0},
             {std::max(0.001f, l.width) * 0.5f, std::max(0.001f, l.height) * 0.5f, std::max(0.0f, l.rays), 0}, // z: how much it shows in the fog
-            {cone, coneIn, 0, 0}};
+            {cone, coneIn, std::cos(cone), 0}};
         light.insert(light.end(), &entry[0][0], &entry[0][0] + 28);
         ++sb.counts[0];
     }
-    if (light.empty()) light.assign(28, 0.0f); // a buffer is never empty
-    const auto upload = [&](std::unique_ptr<QRhiBuffer> &buffer, quint32 &capacity, const std::vector<float> &data) {
-        const quint32 bytes = quint32(std::max<size_t>(data.size(), 4) * sizeof(float));
-        if (!buffer || capacity < bytes) {
-            capacity = std::max<quint32>(bytes, 1024) * 2;
-            buffer.reset(rhi->newBuffer(QRhiBuffer::Static, QRhiBuffer::StorageBuffer, capacity));
-            buffer->create();
+    // D3D11 QRhi supports storage bindings in compute only. Fetch read-only scene data as float texels.
+    constexpr int rowTexels = 64; // matches sceneData() in the lighting and fog shaders
+    constexpr int rowFloats = rowTexels * 4;
+    const auto upload = [&](std::unique_ptr<QRhiTexture> &texture, const std::vector<float> &data) {
+        const size_t rows = std::max<size_t>(1, (data.size() + rowFloats - 1) / rowFloats);
+        if (rows > size_t(textureLimit)) return false;
+        if (!texture || texture->pixelSize().height() < int(rows)) {
+            auto next = std::unique_ptr<QRhiTexture>(rhi->newTexture(QRhiTexture::RGBA32F, QSize(rowTexels, int(rows))));
+            if (!next->create()) return false;
+            texture = std::move(next);
         }
-        std::vector<float> padded = data;
-        padded.resize(std::max<size_t>(data.size(), 4), 0.0f);
-        u->uploadStaticBuffer(buffer.get(), 0, bytes, padded.data());
+        QByteArray bytes(qsizetype(rows * rowFloats * sizeof(float)), char(0));
+        if (!data.empty()) std::memcpy(bytes.data(), data.data(), data.size() * sizeof(float));
+        QRhiTextureSubresourceUploadDescription upload(bytes);
+        upload.setSourceSize(QSize(rowTexels, int(rows)));
+        u->uploadTexture(texture.get(), QRhiTextureUploadDescription({0, 0, upload}));
+        return true;
     };
-    upload(d->lights, d->lightCapacity, light);
     std::vector<float> spotData, pointData;
     for (const SpotShadow &sh : spots) {
         spotData.insert(spotData.end(), sh.matrix.constData(), sh.matrix.constData() + 16);
         spotData.insert(spotData.end(), {sh.planes.x(), sh.planes.y(), sh.planes.z(), 0.f, sh.radius, sh.bias, 0.f, 0.f});
     }
     for (const PointShadow &sh : points) pointData.insert(pointData.end(), {sh.at.x(), sh.at.y(), sh.at.z(), sh.far, sh.soft, 0.f, 0.f, 0.f});
-    upload(d->shadowData, d->shadowCapacity, spotData);
-    upload(d->pointData, d->pointCapacity, pointData);
+    if (!upload(d->lights, light) || !upload(d->shadowData, spotData) || !upload(d->pointData, pointData))
+        return fail();
     u->updateDynamicBuffer(d->sceneUbuf.get(), 0, sizeof sb, &sb);
     if (wantsSeen) {
         if (!d->ensure(d->seen, w, h, 1, true, QRhiTexture::R32F)) return fail();
@@ -1008,11 +1012,16 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         return (all[a].center - cam.eye).lengthSquared() < (all[b].center - cam.eye).lengthSquared();
     });
 
-    // The lights' views of the models that cast
-    std::vector<std::vector<Model3D::RhiDraw>> meshes;
-    meshes.reserve(all.size());
-    for (const Placed &p : all)
-        meshes.push_back(p.item->model->rhiDraws(rhi, u, &p.item->placement, p.item->pictureRhi != nullptr, false));
+    // Prepare GPU resources only for models seen by the camera or a shadow pass.
+    std::vector<std::vector<Model3D::RhiDraw>> meshes(all.size());
+    std::vector<bool> prepared(all.size(), false);
+    const auto prepareMeshes = [&](size_t i) {
+        if (prepared[i]) return;
+        const Placed &p = all[i];
+        meshes[i] = p.item->model->rhiDraws(rhi, u, &p.item->placement, p.item->pictureRhi != nullptr, false);
+        prepared[i] = true;
+    };
+    for (size_t i : visible) prepareMeshes(i);
 
     struct ShadowDraw {
         Kind kind;
@@ -1038,37 +1047,51 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         bool changesEveryFrame = false; // a layer's picture moves its points
     };
     std::vector<CasterKey> casterKeys(all.size());
-    if (reach > 0) {
-        for (size_t ci = 0; ci < all.size(); ++ci) {
-            const Placed &p = all[ci];
-            if (!casts(p)) continue;
-            quint64 hash = 1469598103934665603ull;
-            const auto mix = [&hash](const void *data, size_t bytes) {
-                const auto *w = static_cast<const quint64 *>(data); // words: every block here is a multiple of 8 bytes
-                for (size_t k = 0; k < bytes / 8; ++k) hash = (hash ^ w[k]) * 1099511628211ull;
-            };
-            Place pl = place(*p.item, p.model, cam, QMatrix4x4());
-            std::memset(pl.view, 0, sizeof pl.view); // the light's, not this model's
-            std::memset(pl.proj, 0, sizeof pl.proj);
-            mix(&pl, sizeof pl);
-            const Model3D *which = p.item->model.get();
-            const quint64 identity[2] = {quint64(reinterpret_cast<quintptr>(which)), which->revision()};
-            mix(identity, sizeof identity);
-            for (const Model3D::RhiDraw &mesh : meshes[ci]) {
-                const quint64 parts[3] = {quint64(reinterpret_cast<quintptr>(mesh.vertices)), quint64(mesh.indexCount), quint64(mesh.blended)};
-                mix(parts, sizeof parts);
+    std::vector<bool> casterKeyReady(all.size(), false);
+    std::vector<size_t> shadowCandidates;
+    if (!spots.empty() || !points.empty())
+        for (size_t i = 0; i < all.size(); ++i)
+            if (casts(all[i])) shadowCandidates.push_back(i);
+    const auto casterKey = [&](size_t ci) -> const CasterKey & {
+        if (casterKeyReady[ci]) return casterKeys[ci];
+        prepareMeshes(ci);
+        const Placed &p = all[ci];
+        quint64 hash = 1469598103934665603ull;
+        const auto mix = [&hash](const void *data, size_t bytes) {
+            const auto *src = static_cast<const char *>(data);
+            for (size_t k = 0; k < bytes; k += sizeof(quint64)) {
+                quint64 word;
+                std::memcpy(&word, src + k, sizeof word);
+                hash = (hash ^ word) * 1099511628211ull;
             }
-            const quint64 displace = quint64(reinterpret_cast<quintptr>(p.item->displaceRhi));
-            mix(&displace, sizeof displace);
-            casterKeys[ci] = {hash, p.item->displaceRhi && !p.item->placement.materialHeight};
+        };
+        Place pl = place(*p.item, p.model, cam, QMatrix4x4());
+        std::memset(pl.view, 0, sizeof pl.view); // the light's, not this model's
+        std::memset(pl.proj, 0, sizeof pl.proj);
+        mix(&pl, sizeof pl);
+        const Model3D *which = p.item->model.get();
+        const quint64 identity[2] = {quint64(reinterpret_cast<quintptr>(which)), which->revision()};
+        mix(identity, sizeof identity);
+        for (const Model3D::RhiDraw &mesh : meshes[ci]) {
+            const quint64 parts[3] = {quint64(reinterpret_cast<quintptr>(mesh.vertices)), quint64(mesh.indexCount), quint64(mesh.blended)};
+            mix(parts, sizeof parts);
         }
-    }
+        const quint64 displace = quint64(reinterpret_cast<quintptr>(p.item->displaceRhi));
+        mix(&displace, sizeof displace);
+        casterKeys[ci] = {hash, p.item->displaceRhi && !p.item->placement.materialHeight};
+        casterKeyReady[ci] = true;
+        return casterKeys[ci];
+    };
     const auto casters = [&](ShadowDraw &draw, const QMatrix4x4 &lightSees, const QMatrix4x4 &fixed, const QVector4D &ink) {
         { // What the map is made of: the light's matrix and every model in its view
             quint64 hash = 1469598103934665603ull;
             const auto mix = [&hash](const void *data, size_t bytes) {
-                const auto *w = static_cast<const quint64 *>(data);
-                for (size_t k = 0; k < bytes / 8; ++k) hash = (hash ^ w[k]) * 1099511628211ull;
+                const auto *src = static_cast<const char *>(data);
+                for (size_t k = 0; k < bytes; k += sizeof(quint64)) {
+                    quint64 word;
+                    std::memcpy(&word, src + k, sizeof word);
+                    hash = (hash ^ word) * 1099511628211ull;
+                }
             };
             float light[20];
             std::memcpy(light, fixed.constData(), sizeof(float) * 16);
@@ -1077,11 +1100,12 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             const quint64 sizeWidth = quint64(draw.size.width());
             mix(&sizeWidth, sizeof sizeWidth);
             bool volatileCaster = false;
-            for (size_t ci = 0; ci < all.size(); ++ci) {
-                if (!casts(all[ci]) || !inView(lightSees, all[ci])) continue;
+            for (size_t ci : shadowCandidates) {
+                if (!inView(lightSees, all[ci])) continue;
+                const CasterKey &key = casterKey(ci);
                 draw.casters.push_back(ci);
-                mix(&casterKeys[ci].hash, sizeof(quint64));
-                volatileCaster = volatileCaster || casterKeys[ci].changesEveryFrame;
+                mix(&key.hash, sizeof key.hash);
+                volatileCaster = volatileCaster || key.changesEveryFrame;
             }
             if (volatileCaster) mix(&d->frameNumber, sizeof d->frameNumber);
             draw.key = hash;
@@ -1135,9 +1159,9 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             {3, QRhiShaderResourceBinding::FragmentStage, nullptr, draw.baseTexture ? draw.baseTexture : black, d->repeat.get()}};
         for (int k = 0; k < 5; ++k)
             bindings.push_back({4 + k, QRhiShaderResourceBinding::FragmentStage, nullptr, draw.maps[size_t(k)] ? draw.maps[size_t(k)] : black, d->repeat.get()});
-        bindings.push_back({9, QRhiShaderResourceBinding::FragmentStage, d->lights.get(), nullptr, nullptr, true});
-        bindings.push_back({10, QRhiShaderResourceBinding::FragmentStage, d->shadowData.get(), nullptr, nullptr, true});
-        bindings.push_back({11, QRhiShaderResourceBinding::FragmentStage, d->pointData.get(), nullptr, nullptr, true});
+        bindings.push_back({9, QRhiShaderResourceBinding::FragmentStage, nullptr, d->lights.get(), d->nearest.get()});
+        bindings.push_back({10, QRhiShaderResourceBinding::FragmentStage, nullptr, d->shadowData.get(), d->nearest.get()});
+        bindings.push_back({11, QRhiShaderResourceBinding::FragmentStage, nullptr, d->pointData.get(), d->nearest.get()});
         bindings.push_back({12, QRhiShaderResourceBinding::FragmentStage, nullptr, d->spotMaps.texture.get(), d->nearest.get()});
         bindings.push_back({13, QRhiShaderResourceBinding::FragmentStage, nullptr, d->pointMaps.texture.get(), d->nearest.get()});
         bindings.push_back({14, QRhiShaderResourceBinding::FragmentStage, nullptr, wantsAo ? d->aoBlurred.color.get() : black, res.linear()});
@@ -1499,9 +1523,9 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         QRhiShaderResourceBindings *fogSrb = res.bindings({{0, vs, d->postUbuf.get()},
                                                            {1, fs, d->fogUbuf.get()},
                                                            {2, fs, nullptr, d->seen.color.get(), d->nearest.get()},
-                                                           {9, fs, d->lights.get(), nullptr, nullptr, true},
-                                                           {10, fs, d->shadowData.get(), nullptr, nullptr, true},
-                                                           {11, fs, d->pointData.get(), nullptr, nullptr, true},
+                                                           {9, fs, nullptr, d->lights.get(), d->nearest.get()},
+                                                           {10, fs, nullptr, d->shadowData.get(), d->nearest.get()},
+                                                           {11, fs, nullptr, d->pointData.get(), d->nearest.get()},
                                                            {12, fs, nullptr, d->spotMaps.texture.get(), d->nearest.get()},
                                                            {13, fs, nullptr, d->pointMaps.texture.get(), d->nearest.get()}});
         QRhiShaderResourceBindings *blurSrb = res.bindings({{0, vs, d->postUbuf.get()},

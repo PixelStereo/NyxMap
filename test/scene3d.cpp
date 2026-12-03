@@ -94,6 +94,15 @@ private:
 // 3D scenes (Model3D.h): a group whose picture its models make, seen by its camera, under its lights
 int runScene3dTests(Engine &engine)
 {
+    if (qEnvironmentVariableIntValue("NYXMAP_TEST_REQUIRE_HARDWARE_GPU") != 0) {
+        SceneProbe hardware;
+        const QString device = hardware.renderer();
+        if (!hardware.ok() || device.isEmpty() || softDevice(device)) {
+            std::printf("FAIL scene3d: physical GPU required, found %s\n", qPrintable(device));
+            return 1;
+        }
+        std::printf("scene3d physical GPU: %s\n", qPrintable(device));
+    }
     int failures = 0;
     QElapsedTimer clock; // seconds on every line: where a slow machine (a CI runner) spends its time
     clock.start();

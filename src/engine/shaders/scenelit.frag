@@ -60,11 +60,15 @@ layout(std140, binding = 1) uniform Scene {
 // The lights, as many as the scene has: seven vec4 each. color (xyz: times its power; w: its kind, 0 directional, 1 point,
 // 2 spot, 3 area), position, direction, right and up (an area's sides), half its size (xy), cone (x: a spot's angle, y:
 // where its falloff begins, in radians)
-layout(std430, binding = 9) readonly buffer Lights { vec4 lights[]; };
+layout(binding = 9) uniform sampler2D lights;
 // The shadows: a spot's or a directional light's map: six vec4 (the matrix as four columns, the distance planes, then its
 // edge radius and bias); a point light's: two (position and far plane, then its softness)
-layout(std430, binding = 10) readonly buffer Shadows { vec4 shadowData[]; };
-layout(std430, binding = 11) readonly buffer PointShadows { vec4 pointData[]; };
+layout(binding = 10) uniform sampler2D shadowData;
+layout(binding = 11) uniform sampler2D pointData;
+vec4 sceneData(sampler2D dataTexture, int index)
+{
+    return texelFetch(dataTexture, ivec2(index % 64, index / 64), 0);
+}
 layout(binding = 12) uniform sampler2DArray u_shadowMaps; // each light's view of the models: the depth, in a float
 layout(binding = 13) uniform sampler2DArray u_pointMaps;
 layout(binding = 14) uniform sampler2D u_aoTex;  // the occlusion between surfaces, from what is seen
@@ -146,11 +150,11 @@ vec3 pointFace(vec3 q, int slot) {
 }
 float pointRaw(vec3 q, int slot) { vec3 f = pointFace(q, slot); return textureLod(u_pointMaps, f, 0.0).r; }
 float lit(int i, vec3 N) {
-    int s = int(lights[i * 7 + 2].w);
-    int p = int(lights[i * 7 + 1].w);
+    int s = int(sceneData(lights, i * 7 + 2).w);
+    int p = int(sceneData(lights, i * 7 + 1).w);
     if (p >= 0) { // a point light: the distances all around it
-        vec3 at = lights[i * 7 + 1].xyz;
-        float far = pointData[p * 2].w, soft = pointData[p * 2 + 1].x;
+        vec3 at = sceneData(lights, i * 7 + 1).xyz;
+        float far = sceneData(pointData, p * 2).w, soft = sceneData(pointData, p * 2 + 1).x;
         vec3 d = v_pos + N * 0.012 * sqrt(max(length(v_pos - at), 0.1)) - at;
         float ref = length(d) / far - 0.0006;
         vec3 x = normalize(cross(d, abs(d.y) > 0.9 * length(d) ? vec3(1, 0, 0) : vec3(0, 1, 0))), y = normalize(cross(d, x));
@@ -176,9 +180,9 @@ float lit(int i, vec3 N) {
         return sum / float(u_taps);
     }
     if (s < 0) return 1.0;
-    mat4 shadowMat = mat4(shadowData[s * 6], shadowData[s * 6 + 1], shadowData[s * 6 + 2], shadowData[s * 6 + 3]);
-    vec3 planes = shadowData[s * 6 + 4].xyz;
-    float radius = shadowData[s * 6 + 5].x, bias = shadowData[s * 6 + 5].y;
+    mat4 shadowMat = mat4(sceneData(shadowData, s * 6), sceneData(shadowData, s * 6 + 1), sceneData(shadowData, s * 6 + 2), sceneData(shadowData, s * 6 + 3));
+    vec3 planes = sceneData(shadowData, s * 6 + 4).xyz;
+    float radius = sceneData(shadowData, s * 6 + 5).x, bias = sceneData(shadowData, s * 6 + 5).y;
     vec4 q = shadowMat * vec4(v_pos + N * bias, 1.0);
     vec3 t = q.xyz / q.w * 0.5 + 0.5;
     if (q.w <= 0.0 || t.x <= 0.0 || t.x >= 1.0 || t.y <= 0.0 || t.y >= 1.0 || t.z >= 1.0) return 1.0;
@@ -186,7 +190,7 @@ float lit(int i, vec3 N) {
     float c = cos(angle), si = sin(angle);
     // Sharp where what stops the light is near, soft where it is far. An area's is wide: as few looks as this would draw
     // contours in it, all of it as soft
-    if (u_penumbra != 0 && radius > 0.0 && int(lights[i * 7].w) != 3) {
+    if (u_penumbra != 0 && radius > 0.0 && int(sceneData(lights, i * 7).w) != 3) {
         float found = 0.0, blockers = 0.0;
         for (int k = 0; k < 8; ++k) {
             float rr = sqrt((float(k) + 0.5) / 8.0), aa = float(k) * 2.39996323;
@@ -198,7 +202,7 @@ float lit(int i, vec3 N) {
         float near = found / blockers;
         radius *= clamp((mapDistance(planes, t.z) - near) / max(near, 1e-3) * 4.0 + 0.25, 0.25, 2.0);
     }
-    int taps = int(lights[i * 7].w) == 3 ? u_taps * 2 : u_taps; // its edge is wide: more of them, or it shows grain
+    int taps = int(sceneData(lights, i * 7).w) == 3 ? u_taps * 2 : u_taps; // its edge is wide: more of them, or it shows grain
     for (int k = 0; k < taps; ++k) {
         float rr = sqrt((float(k) + 0.5) / float(taps)), aa = float(k) * 2.39996323;
         vec2 d = vec2(cos(aa), sin(aa)) * rr;
@@ -347,34 +351,41 @@ void main() {
     }
     for (int i = 0; i < u_count; ++i) {
         vec3 L, Lspec; float att = 1.0, aSpec = a;
-        if (int(lights[i * 7].w) == 0) L = normalize(-lights[i * 7 + 2].xyz);
-        else if (int(lights[i * 7].w) == 3) { // an area: diffuse from its nearest point, reflections from where the mirror direction meets it
-            vec3 n = normalize(lights[i * 7 + 2].xyz), toP = v_pos - lights[i * 7 + 1].xyz;
-            vec2 q = clamp(vec2(dot(toP, lights[i * 7 + 3].xyz), dot(toP, lights[i * 7 + 4].xyz)), -lights[i * 7 + 5].xy, lights[i * 7 + 5].xy);
-            vec3 d = lights[i * 7 + 1].xyz + lights[i * 7 + 3].xyz * q.x + lights[i * 7 + 4].xyz * q.y - v_pos;
+        if (int(sceneData(lights, i * 7).w) == 0) L = normalize(-sceneData(lights, i * 7 + 2).xyz);
+        else if (int(sceneData(lights, i * 7).w) == 3) { // an area: diffuse from its nearest point, reflections from where the mirror direction meets it
+            vec3 n = normalize(sceneData(lights, i * 7 + 2).xyz), toP = v_pos - sceneData(lights, i * 7 + 1).xyz;
+            vec2 q = clamp(vec2(dot(toP, sceneData(lights, i * 7 + 3).xyz), dot(toP, sceneData(lights, i * 7 + 4).xyz)), -sceneData(lights, i * 7 + 5).xy, sceneData(lights, i * 7 + 5).xy);
+            vec3 d = sceneData(lights, i * 7 + 1).xyz + sceneData(lights, i * 7 + 3).xyz * q.x + sceneData(lights, i * 7 + 4).xyz * q.y - v_pos;
             float dist2 = max(dot(d, d), 1e-4);
             L = d * inversesqrt(dist2);
-            att = max(dot(-L, n), 0.0) / dist2;
+            float facing = dot(-L, n);
+            if (facing <= 0.0) continue;
+            att = facing / dist2;
             vec3 R = reflect(-V, N);
             float along = dot(R, n);
             Lspec = L;
             if (along < -1e-3) {
-                vec3 hit = v_pos + R * (dot(lights[i * 7 + 1].xyz - v_pos, n) / along) - lights[i * 7 + 1].xyz;
-                vec2 h = clamp(vec2(dot(hit, lights[i * 7 + 3].xyz), dot(hit, lights[i * 7 + 4].xyz)), -lights[i * 7 + 5].xy, lights[i * 7 + 5].xy);
-                Lspec = normalize(lights[i * 7 + 1].xyz + lights[i * 7 + 3].xyz * h.x + lights[i * 7 + 4].xyz * h.y - v_pos);
+                vec3 hit = v_pos + R * (dot(sceneData(lights, i * 7 + 1).xyz - v_pos, n) / along) - sceneData(lights, i * 7 + 1).xyz;
+                vec2 h = clamp(vec2(dot(hit, sceneData(lights, i * 7 + 3).xyz), dot(hit, sceneData(lights, i * 7 + 4).xyz)), -sceneData(lights, i * 7 + 5).xy, sceneData(lights, i * 7 + 5).xy);
+                Lspec = normalize(sceneData(lights, i * 7 + 1).xyz + sceneData(lights, i * 7 + 3).xyz * h.x + sceneData(lights, i * 7 + 4).xyz * h.y - v_pos);
             }
-            aSpec = min(a + length(lights[i * 7 + 5].xy) * inversesqrt(dist2) * 0.5, 1.0);
+            aSpec = min(a + length(sceneData(lights, i * 7 + 5).xy) * inversesqrt(dist2) * 0.5, 1.0);
         } else {
-            vec3 d = lights[i * 7 + 1].xyz - v_pos;
+            vec3 d = sceneData(lights, i * 7 + 1).xyz - v_pos;
             float dist2 = max(dot(d, d), 1e-4);
             L = d * inversesqrt(dist2);
             att = 1.0 / dist2;
-            if (int(lights[i * 7].w) == 2) att *= 1.0 - smoothstep(lights[i * 7 + 6].y, lights[i * 7 + 6].x, acos(clamp(dot(-L, normalize(lights[i * 7 + 2].xyz)), -1.0, 1.0))); // by its angle: an even gradient
+            if (int(sceneData(lights, i * 7).w) == 2) {
+                vec4 cone = sceneData(lights, i * 7 + 6);
+                float alignment = dot(-L, normalize(sceneData(lights, i * 7 + 2).xyz));
+                if (alignment < cone.z) continue;
+                att *= 1.0 - smoothstep(cone.y, cone.x, acos(clamp(alignment, -1.0, 1.0)));
+            }
         }
         float NdL = max(dot(N, L), 0.0);
         if (NdL <= 0.0 || att <= 0.0) continue; // nothing comes here: no need to know what stops it
-        if (int(lights[i * 7].w) != 3) Lspec = L;
-        float NdS = int(lights[i * 7].w) == 3 ? max(dot(N, Lspec), 1e-3) : NdL;
+        if (int(sceneData(lights, i * 7).w) != 3) Lspec = L;
+        float NdS = int(sceneData(lights, i * 7).w) == 3 ? max(dot(N, Lspec), 1e-3) : NdL;
         vec3 H = normalize(Lspec + V);
         float NdH = max(dot(N, H), 0.0), VdH = max(dot(V, H), 0.0);
         float dd = NdH * NdH * (aSpec * aSpec - 1.0) + 1.0;
@@ -384,7 +395,7 @@ void main() {
         vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);
         vec3 spec = D * G * F / (4.0 * NdV * NdS + 1e-4);
         vec3 kd = (1.0 - F) * (1.0 - metal);
-        c += (kd * base.rgb * NdL + spec * NdS) * lights[i * 7 + 0].xyz * att * lit(i, N) * mix(1.0, contact, 0.5);
+        c += (kd * base.rgb * NdL + spec * NdS) * sceneData(lights, i * 7 + 0).xyz * att * lit(i, N) * mix(1.0, contact, 0.5);
     }
     vec3 em = u_emissive * (u_hasEm != 0 ? pow(texture(u_emTex, v_uv).rgb, vec3(2.2)) : vec3(1.0));
     vec3 shining = (c + em) * u_exposure;
