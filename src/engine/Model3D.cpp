@@ -788,6 +788,7 @@ void Model3D::setSmooth(bool on)
 {
     if (on == m_smooth) return;
     m_smooth = on;
+    ++m_revision;
     releaseRhi();
 }
 

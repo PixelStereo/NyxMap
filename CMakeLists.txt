@@ -107,7 +107,6 @@ add_library(nyxmap_engine STATIC
   src/engine/StepTiming.cpp
   src/engine/Publishing.cpp
   src/engine/Fixtures.cpp
-  src/engine/PixelSampler.cpp
   src/engine/TestCard.cpp
   src/engine/PixelMapping.cpp
   src/engine/Zip.cpp
@@ -177,7 +176,7 @@ qt_add_shaders(nyxmap_engine "nyxmap_shaders"
   NOGLSL # SPIR-V (Vulkan), MSL (Metal), HLSL (Direct3D)
   BASE src/engine/shaders
   FILES src/engine/shaders/videoconvert.vert src/engine/shaders/videoconvert.frag
-        src/engine/shaders/blit.vert src/engine/shaders/blit.frag src/engine/shaders/fullscreen.vert
+        src/engine/shaders/blit.vert src/engine/shaders/blit.frag src/engine/shaders/fullscreen.vert src/engine/shaders/fixturesample.frag
         src/engine/shaders/composite.vert src/engine/shaders/composite.frag src/engine/shaders/prep.frag
         src/engine/shaders/effectmask.frag src/engine/shaders/outputcolor.frag
         src/engine/shaders/shapemask.frag src/engine/shaders/matte.frag src/engine/shaders/compositediff.frag src/engine/shaders/fade.frag src/engine/shaders/testcard.frag src/engine/shaders/softedge.frag

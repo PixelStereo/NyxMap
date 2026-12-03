@@ -62,7 +62,7 @@ private:
     std::unique_ptr<QRhiSampler> m_linear, m_nearest, m_trilinear;
     std::unique_ptr<QRhiTexture> m_black;
     std::unique_ptr<QRhiBuffer> m_quad, m_blitUbuf, m_blitFlippedUbuf;
-    std::unique_ptr<QRhiGraphicsPipeline> m_blitPs[3]; // by target format: RGBA8, RGBA16F, RGBA32F
+    std::unique_ptr<QRhiGraphicsPipeline> m_blitPs[4]; // by target format: RGBA8, RGBA16F, RGBA32F, BGRA8
     QRhiResourceUpdateBatch *m_uploads = nullptr;
     struct Kept {
         std::unique_ptr<QRhiShaderResourceBindings> srb;

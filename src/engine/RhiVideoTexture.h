@@ -32,7 +32,6 @@ public:
     int width() const;
     int height() const;
     uint64_t uploads() const;        // frames shown so far
-    uint64_t surfaceUploads() const; // of which taken on the GPU (no upload)
 
 private:
     struct Impl;

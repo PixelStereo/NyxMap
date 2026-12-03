@@ -95,7 +95,6 @@ struct RhiScene::Impl {
     std::unique_ptr<QRhiBuffer> fogUbuf, fogBlurUbuf;
     std::vector<Surface> glowLevels; // the glow, halved again and again (ids from 20)
     std::unique_ptr<QRhiBuffer> glowUbuf[16];
-    std::unique_ptr<QRhiTexture> brightPlain; // when the glow is off the post pass still wants a texture
     std::unique_ptr<QRhiBuffer> aoUbuf, blurUbuf, backgroundUbuf, skyUbuf;
     RhiTarget env;                 // the environment's copy in half floats, with its blurred levels
     QRhiTexture *envSource = nullptr;
@@ -134,39 +133,39 @@ struct RhiScene::Impl {
     std::unique_ptr<QRhiBuffer> shadowData, pointData;
     quint32 shadowCapacity = 0, pointCapacity = 0;
     std::unique_ptr<QRhiSampler> nearest;
-    int shadowPassId = 0; // the shadow passes' pipelines are keyed apart from the surfaces'
 
-    // `count` layers of size × size, made again when it grows or its size changes
+    // `count` layers of size × size, made again when the count or size changes
     bool ensureMaps(Maps &m, int size, int count)
     {
-        if (m.texture && m.size == size && m.count >= count) return true;
-        m.layers.clear();
-        m.depth.reset();
-        m.texture.reset(rhi->newTextureArray(QRhiTexture::R32F, count, QSize(size, size), 1, QRhiTexture::RenderTarget));
-        if (!m.texture->create()) {
-            m.texture.reset();
+        if (m.texture && m.size == size && m.count == count) return true;
+        Maps next;
+        next.texture.reset(rhi->newTextureArray(QRhiTexture::R32F, count, QSize(size, size), 1, QRhiTexture::RenderTarget));
+        if (!next.texture->create()) {
+            next.texture.reset();
             return false;
         }
-        m.depth.reset(rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, QSize(size, size)));
-        if (!m.depth->create()) return false;
-        m.size = size;
-        m.count = count;
-        m.keys.assign(size_t(count), 0);
-        m.keyed.assign(size_t(count), 0);
-        m.layers.resize(size_t(count));
+        next.depth.reset(rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, QSize(size, size)));
+        if (!next.depth->create()) return false;
+        next.size = size;
+        next.count = count;
+        next.keys.assign(size_t(count), 0);
+        next.keyed.assign(size_t(count), 0);
+        next.layers.resize(size_t(count));
         for (int k = 0; k < count; ++k) {
-            QRhiColorAttachment attachment(m.texture.get());
+            QRhiColorAttachment attachment(next.texture.get());
             attachment.setLayer(k);
             QRhiTextureRenderTargetDescription desc{attachment};
-            desc.setDepthStencilBuffer(m.depth.get());
-            m.layers[size_t(k)].target.reset(rhi->newTextureRenderTarget(desc));
-            m.layers[size_t(k)].pass.reset(m.layers[size_t(k)].target->newCompatibleRenderPassDescriptor());
-            m.layers[size_t(k)].target->setRenderPassDescriptor(m.layers[size_t(k)].pass.get());
-            if (!m.layers[size_t(k)].target->create()) return false;
+            desc.setDepthStencilBuffer(next.depth.get());
+            next.layers[size_t(k)].target.reset(rhi->newTextureRenderTarget(desc));
+            next.layers[size_t(k)].pass.reset(next.layers[size_t(k)].target->newCompatibleRenderPassDescriptor());
+            next.layers[size_t(k)].target->setRenderPassDescriptor(next.layers[size_t(k)].pass.get());
+            if (!next.layers[size_t(k)].target->create()) return false;
         }
         for (auto it = pipelines.begin(); it != pipelines.end();)
             if (it->first / 100 == 9) it = pipelines.erase(it);
             else ++it;
+        m.layers.clear();
+        m = std::move(next);
         return true;
     }
     std::unique_ptr<QRhiSampler> repeat; // the models' maps: repeated, mipmapped
@@ -174,6 +173,8 @@ struct RhiScene::Impl {
     std::unique_ptr<QRhiGraphicsPipeline> postPipeline;
 
     explicit Impl(QRhi *r) : rhi(r) {}
+    QByteArray viewKey;
+    std::vector<std::weak_ptr<Model3D>> viewModels;
     QByteArray frameKey;          // what the last picture was made of
     int stillFrames = 0;          // frames in a row with that same key
     QRhiTexture *keptPicture = nullptr; // the last picture
@@ -183,21 +184,26 @@ struct RhiScene::Impl {
     // the shadows' passes
     std::unique_ptr<QRhiBuffer> ring;
     quint32 ringStride = 0, ringSlots = 0, ringNext = 0;
-    bool ensureRing(quint32 needed)
+    bool ensureRing(size_t needed)
     {
-        ringStride = quint32((sizeof(Place) + rhi->ubufAlignment() - 1) / rhi->ubufAlignment() * rhi->ubufAlignment());
+        ringStride = quint32(rhi->ubufAligned(sizeof(Place)));
+        constexpr size_t budget = size_t(256) << 20;
+        const quint32 maximum = quint32(budget / ringStride);
+        if (needed > maximum) return false;
         ringNext = 0;
         if (ring && ringSlots >= needed) return true;
-        ringSlots = std::max<quint32>(needed, ringSlots * 2);
-        ring.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, ringStride * ringSlots));
-        if (!ring->create()) {
-            ring.reset();
-            ringSlots = 0;
-            return false;
-        }
+        const quint32 capacity = std::min(maximum, std::max<quint32>(quint32(needed), std::max(ringSlots * 2, 16u)));
+        std::unique_ptr<QRhiBuffer> buffer(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, ringStride * capacity));
+        if (!buffer->create()) return false;
+        ring = std::move(buffer);
+        ringSlots = capacity;
         return true;
     }
-    quint32 ringTake() { return std::min(ringNext++, ringSlots - 1) * ringStride; }
+    quint32 ringTake()
+    {
+        Q_ASSERT(ringNext < ringSlots);
+        return ringNext++ * ringStride;
+    }
 
     QRhiBuffer *ubuf()
     {
@@ -212,14 +218,24 @@ struct RhiScene::Impl {
                 bool preserve = false)
     {
         if (s.target && s.size == QSize(w, h) && s.samples == samples) return true;
+        // The pipelines reference the previous render pass descriptor, including the sky and glow background.
+        for (auto it = pipelines.begin(); it != pipelines.end();)
+            if (it->first / 100 == s.id) it = pipelines.erase(it);
+            else ++it;
+        for (auto it = fullscreen.begin(); it != fullscreen.end();)
+            if (it->first / 100 == s.id) it = fullscreen.erase(it);
+            else ++it;
+        if (s.id == 3) postPipeline.reset();
+        s.target.reset();
+        s.pass.reset();
         s.bright.reset();
         s.msBright.reset();
         s.withBright = withBright;
-        s.target.reset();
-        s.pass.reset();
         s.depth.reset();
         s.ms.reset();
-        s.color.reset(rhi->newTexture(format, QSize(w, h), 1, QRhiTexture::RenderTarget));
+        auto flags = QRhiTexture::Flags(QRhiTexture::RenderTarget);
+        if (s.id == view.id) flags |= QRhiTexture::UsedAsTransferSource;
+        s.color.reset(rhi->newTexture(format, QSize(w, h), 1, flags));
         if (!s.color->create()) return false;
         QRhiColorAttachment attachment(s.color.get());
         if (samples > 1) {
@@ -249,14 +265,12 @@ struct RhiScene::Impl {
         s.target.reset(rhi->newTextureRenderTarget(desc, preserve ? QRhiTextureRenderTarget::PreserveColorContents : QRhiTextureRenderTarget::Flags()));
         s.pass.reset(s.target->newCompatibleRenderPassDescriptor());
         s.target->setRenderPassDescriptor(s.pass.get());
-        if (!s.target->create()) return false;
+        if (!s.target->create()) {
+            s.target.reset();
+            return false;
+        }
         s.size = QSize(w, h);
         s.samples = samples;
-        // Its pipelines were made for the other one
-        for (auto it = pipelines.begin(); it != pipelines.end();)
-            if (it->first / 100 == s.id) it = pipelines.erase(it);
-            else ++it;
-        if (s.id == 3) postPipeline.reset();
         return true;
     }
 
@@ -489,15 +503,57 @@ void material(Place &p, const Model3D::RhiDraw &draw, bool unlit, bool picture)
 } // namespace
 
 QRhiTexture *RhiScene::drawView(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u, const SceneSettings &s,
-                                const std::vector<Scene3D::Item> &sourceItems, int w, int h, Scene3D::ViewLook look)
+                                const std::vector<Scene3D::Item> &sourceItems, int w, int h, Scene3D::ViewLook look, bool *changed)
 {
-    if (w <= 0 || h <= 0 || !d->ensure(d->view, w, h, 1, true)) return nullptr;
-    const std::vector<Scene3D::Item> items = withMaterials(u, sourceItems);
+    if (changed) *changed = false;
+    if (w <= 0 || h <= 0 || !d->ensure(d->view, w, h, 1, true)) {
+        d->viewKey.clear();
+        cb->resourceUpdate(u);
+        return nullptr;
+    }
     QRhi *rhi = d->rhi;
-    d->nextUbuf = 0;
-    RhiResources &res = RhiResources::of(rhi);
     const Camera3D cam = Camera3D::of(s, float(w) / float(h));
     const QMatrix4x4 proj = backendProjection(rhi, cam.proj);
+
+    QByteArray key;
+    const auto append = [&key](const auto &value) { key.append(reinterpret_cast<const char *>(&value), sizeof value); };
+    append(w);
+    append(h);
+    append(look);
+    append(s.background);
+    key.append(reinterpret_cast<const char *>(cam.view.constData()), 16 * sizeof(float));
+    key.append(reinterpret_cast<const char *>(proj.constData()), 16 * sizeof(float));
+    bool staticView = true;
+    std::vector<std::weak_ptr<Model3D>> models;
+    for (const Scene3D::Item &item : sourceItems) {
+        if (!item.model) continue;
+        if (item.displaceRhi || (look == Scene3D::ViewLook::Unlit && item.pictureRhi)) {
+            staticView = false;
+            break;
+        }
+        models.push_back(item.model);
+        append(item.model.get());
+        append(item.model->revision());
+        append(place(item, item.parent * item.model->matrix(item.placement), cam, proj));
+        append(item.placement.color);
+        append(item.placement.sharedMaterial);
+        const bool sharedMaterial = item.material && item.placement.sharedMaterial;
+        append(sharedMaterial);
+        if (sharedMaterial) {
+            append(item.material->height);
+            append(item.material->images[HeightMap].cacheKey());
+            append(item.material->images[BaseColorMap].cacheKey());
+        }
+    }
+    if (staticView && key == d->viewKey &&
+        std::none_of(d->viewModels.begin(), d->viewModels.end(), [](const auto &model) { return model.expired(); })) {
+        cb->resourceUpdate(u);
+        return d->view.color.get();
+    }
+
+    const std::vector<Scene3D::Item> items = withMaterials(u, sourceItems);
+    d->nextUbuf = 0;
+    RhiResources &res = RhiResources::of(rhi);
     std::vector<Command> commands;
     int triangles = 0;
     SceneBlock none = {};
@@ -574,9 +630,13 @@ QRhiTexture *RhiScene::drawView(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *
     }
     cb->beginPass(d->view.target.get(), clear, {1.0f, 0}, u);
     cb->setViewport({0, 0, float(w), float(h)});
+    bool complete = true;
     for (const Command &c : commands) {
         QRhiGraphicsPipeline *ps = c.srb ? d->pipeline(d->view, c.kind, c.srb) : nullptr;
-        if (!ps) continue;
+        if (!ps) {
+            complete = false;
+            continue;
+        }
         cb->setGraphicsPipeline(ps);
         cb->setViewport({0, 0, float(w), float(h)}); // after the pipeline: Vulkan then sets the scissor to it
         cb->setShaderResources(c.srb);
@@ -585,6 +645,9 @@ QRhiTexture *RhiScene::drawView(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *
         cb->drawIndexed(quint32(c.count));
     }
     cb->endPass();
+    d->viewKey = staticView && complete ? std::move(key) : QByteArray{};
+    d->viewModels = std::move(models);
+    if (changed) *changed = true;
     return d->view.color.get();
 }
 
@@ -592,7 +655,10 @@ QRhiTexture *RhiScene::draw(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u, c
                             const std::vector<Scene3D::Lamp> &lamps, int w, int h, const Scene3DQuality &quality, QRhiTexture *environment,
                             bool environmentLinear)
 {
-    if (w <= 0 || h <= 0) return nullptr;
+    if (w <= 0 || h <= 0) {
+        cb->resourceUpdate(u);
+        return nullptr;
+    }
     // Nothing changed for a few frames (a reflection reads the frame before, so it takes a few to settle): the picture is kept
     QByteArray key;
     bool could = !environment || environmentLinear; // an HDR file's picture does not change
@@ -664,9 +730,13 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
                                const std::vector<Scene3D::Lamp> &lamps, int w, int h, const Scene3DQuality &quality, QRhiTexture *environment,
                                bool environmentLinear)
 {
+    const auto fail = [&]() -> QRhiTexture * {
+        if (u) cb->resourceUpdate(u);
+        return nullptr;
+    };
     QRhi *rhi = d->rhi;
     const bool lite = Scene3D::lite(rhi->driverInfo().deviceName); // on the processor: no antialiasing, shadows, contact shadows, reflections, glow or fog
-    const int aaLevel = lite ? 0 : std::clamp(quality.antialiasing, 0, 2); // the supersampled level comes with the effects' passes
+    const int aaLevel = lite ? 0 : std::clamp(quality.antialiasing, 0, 3);
     int samples = 1;
     for (int wanted = 1 << aaLevel; wanted > 1; wanted >>= 1)
         if (rhi->supportedSampleCounts().contains(wanted)) {
@@ -675,7 +745,7 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         }
     const bool wantsGlow = !lite && quality.glow > 0 && s.glow > 0;
     Impl::Surface &main = wantsGlow ? d->litGlow : d->lit;
-    if (!d->ensure(main, w, h, samples, true, QRhiTexture::RGBA8, wantsGlow)) return nullptr;
+    if (!d->ensure(main, w, h, samples, true, QRhiTexture::RGBA8, wantsGlow)) return fail();
     d->nextUbuf = 0;
     ++d->frameNumber;
     RhiResources &res = RhiResources::of(rhi);
@@ -694,7 +764,6 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
 
     // The shadows' share of the work, as the quality asks
     const int shadowLevel = lite ? 0 : std::clamp(quality.shadows, 0, 3);
-    const int shadowSize = shadowLevel ? 512 << shadowLevel : 0, pointSize = shadowSize / 2;
     // The models that cast: all but screens (unlit) and what is far larger than the others (a floor, a wall only receive)
     QVector3D center;
     float reach = 0;
@@ -723,6 +792,37 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             center = QVector3D(std::round(center.x() / grid), std::round(center.y() / grid), std::round(center.z() / grid)) * grid;
             reach = stepUp(reach + grid);
         }
+    }
+
+    const int maxLayers = std::max(6, rhi->resourceLimit(QRhi::TextureArraySizeMax));
+    int spotCount = 0, pointCount = 0;
+    if (shadowLevel && reach > 0) {
+        for (const Scene3D::Lamp &lamp : lamps) {
+            if (!lamp.light.shadow || lamp.light.intensity * lamp.gain <= 0) continue;
+            if (lamp.light.type == 1) pointCount = std::min(pointCount + 1, maxLayers / 6);
+            else spotCount = std::min(spotCount + 1, maxLayers);
+        }
+    }
+    const int textureLimit = rhi->resourceLimit(QRhi::TextureSizeMax);
+    int mapSize = spotCount ? std::min(512 << shadowLevel, textureLimit) : 4;
+    int pointSize = pointCount ? std::min(256 << shadowLevel, textureLimit) : 4;
+    // R32F shadow arrays and one depth buffer per array share a per-scene budget.
+    constexpr size_t shadowBudget = size_t(256) << 20;
+    const auto shadowBytes = [](int side, int layers) { return size_t(side) * side * (layers + 1) * 4; };
+    const int spotLayers = std::max(1, spotCount), pointLayers = std::max(6, pointCount * 6);
+    while (shadowBytes(mapSize, spotLayers) + shadowBytes(pointSize, pointLayers) > shadowBudget) {
+        if (shadowBytes(mapSize, spotLayers) >= shadowBytes(pointSize, pointLayers)) mapSize /= 2;
+        else pointSize /= 2;
+    }
+    // A smaller map (or no shadows) is preferable to blanking a scene after a failed allocation.
+    while (!d->ensureMaps(d->spotMaps, mapSize, spotLayers) || !d->ensureMaps(d->pointMaps, pointSize, pointLayers)) {
+        if (mapSize == 4 && pointSize == 4) {
+            spotCount = pointCount = 0;
+            if (!d->ensureMaps(d->spotMaps, 4, 1) || !d->ensureMaps(d->pointMaps, 4, 6)) return fail();
+            break;
+        }
+        mapSize = std::max(4, mapSize / 2);
+        pointSize = std::max(4, pointSize / 2);
     }
 
     // The scene's lights and their shadows: no limit to either but the memory
@@ -808,7 +908,7 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         const float spread = std::clamp(l.angle, 1.0f, 89.0f), cone = qDegreesToRadians(spread); // angles, in radians
         const float coneIn = std::min(cone - 1e-3f, qDegreesToRadians(spread * (1 - std::clamp(l.falloff, 0.0f, 1.0f))));
         float spotSlot = -1, pointSlot = -1;
-        if (shadowLevel && l.shadow && reach > 0) {
+        if (l.shadow && (l.type == 1 ? int(points.size()) < pointCount : int(spots.size()) < spotCount)) {
             if (l.type == 1) { // a point: the distances all around it
                 pointSlot = float(points.size());
                 points.push_back({at, std::max((center - at).length() + reach * 3, 1.0f), std::max(0.0f, l.softness)});
@@ -838,8 +938,8 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
                 SpotShadow sh;
                 sh.matrix = lightProj * lightView;
                 sh.planes = planes;
-                const float texel = across / float(shadowSize);
-                sh.radius = std::max(0.0f, l.softness) * 2.0f / float(shadowSize);
+                const float texel = across / float(mapSize);
+                sh.radius = std::max(0.0f, l.softness) * 2.0f / float(mapSize);
                 if (l.type == 3) sh.radius += std::max(l.width, l.height) / across * 0.07f; // as wide as it is
                 sh.bias = texel * 1.5f + across * 0.0008f * std::max(0.0f, l.softness);
                 if (l.type == 3) sh.bias += std::max(l.width, l.height) * 0.08f; // its wide edge reaches round a curved surface
@@ -880,31 +980,15 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
     upload(d->shadowData, d->shadowCapacity, spotData);
     upload(d->pointData, d->pointCapacity, pointData);
     u->updateDynamicBuffer(d->sceneUbuf.get(), 0, sizeof sb, &sb);
-    // The maps: one layer for each spot or directional light, six for each point light (at least one, never empty)
-    const int mapSize = std::max(shadowSize, 4);
-    if (!d->ensureMaps(d->spotMaps, mapSize, std::max<int>(1, int(spots.size()))) ||
-        !d->ensureMaps(d->pointMaps, std::max(pointSize, 4), std::max<int>(6, int(points.size()) * 6)))
-        return nullptr;
-    { // The ring of the draws' blocks: a slot for each draw of every pass of the frame
-        size_t draws = 0;
-        for (const Placed &p : all) draws += p.item->model->rhiDraws(rhi, u, &p.item->placement, p.item->pictureRhi != nullptr, false).size();
-        const size_t passes = spots.size() + points.size() * 6 + 3; // the lights' maps, the depth, the lit and the blended
-        const size_t needed = draws * passes + 16;
-        if (needed > (size_t(256) << 20) / sizeof(Place)) { // more than 256 MB of blocks: nothing is drawn rather than drawn wrong
-            qWarning("RhiScene: %zu draws need a ring too large for the scene; it is not drawn", needed);
-            return nullptr;
-        }
-        if (!d->ensureRing(quint32(needed))) return nullptr;
-    }
     if (wantsSeen) {
-        if (!d->ensure(d->seen, w, h, 1, true, QRhiTexture::R32F)) return nullptr;
+        if (!d->ensure(d->seen, w, h, 1, true, QRhiTexture::R32F)) return fail();
         if (wantsAo && (!d->ensure(d->ao, std::max(1, w / 2), std::max(1, h / 2), 1, false) ||
                         !d->ensure(d->aoBlurred, std::max(1, w / 2), std::max(1, h / 2), 1, false)))
-            return nullptr;
+            return fail();
         if (reflections > 0) d->last.ensure(rhi, QSize(w, h));
         if (wantsFog && (!d->ensure(d->fogA, std::max(1, w / 2), std::max(1, h / 2), 1, false, QRhiTexture::RGBA16F) ||
                          !d->ensure(d->fogB, std::max(1, w / 2), std::max(1, h / 2), 1, false, QRhiTexture::RGBA16F)))
-            return nullptr;
+            return fail();
     }
     // The flip of the fullscreen passes' triangle
     PostBlock pb = {};
@@ -916,25 +1000,33 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
     u->updateDynamicBuffer(d->postUbuf.get(), 0, sizeof pb, &pb);
 
     // What the camera sees, the nearest first (the blended ones over them, the farthest first)
-    std::vector<Placed> placed;
+    std::vector<size_t> visible;
     const QMatrix4x4 sees = cam.proj * cam.view;
-    for (const Placed &p : all)
-        if (inView(sees, p)) placed.push_back(p);
-    std::stable_sort(placed.begin(), placed.end(), [&](const Placed &a, const Placed &b) {
-        return (a.center - cam.eye).lengthSquared() < (b.center - cam.eye).lengthSquared();
+    for (size_t i = 0; i < all.size(); ++i)
+        if (inView(sees, all[i])) visible.push_back(i);
+    std::stable_sort(visible.begin(), visible.end(), [&](size_t a, size_t b) {
+        return (all[a].center - cam.eye).lengthSquared() < (all[b].center - cam.eye).lengthSquared();
     });
 
     // The lights' views of the models that cast
+    std::vector<std::vector<Model3D::RhiDraw>> meshes;
+    meshes.reserve(all.size());
+    for (const Placed &p : all)
+        meshes.push_back(p.item->model->rhiDraws(rhi, u, &p.item->placement, p.item->pictureRhi != nullptr, false));
+
     struct ShadowDraw {
         Kind kind;
         Impl::Maps *maps;
         int layer;
-        std::vector<Command> commands;
+        std::vector<size_t> casters;
         QSize size;
+        QMatrix4x4 projection;
+        QVector4D ink;
         quint64 key = 0;
         bool cached = false; // its map still holds what it would draw
     };
     std::vector<ShadowDraw> shadowDraws;
+    size_t needed = 0;
     const auto shadowBind = [&](QRhiTexture *displace) {
         return res.bindings({{0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, d->ring.get(), nullptr, nullptr, false, sizeof(Place)},
                              {2, QRhiShaderResourceBinding::VertexStage, nullptr, displace ? displace : res.black(), res.linear()}});
@@ -962,7 +1054,7 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             const Model3D *which = p.item->model.get();
             const quint64 identity[2] = {quint64(reinterpret_cast<quintptr>(which)), which->revision()};
             mix(identity, sizeof identity);
-            for (const Model3D::RhiDraw &mesh : p.item->model->rhiDraws(rhi, u, &p.item->placement, p.item->pictureRhi != nullptr, false)) {
+            for (const Model3D::RhiDraw &mesh : meshes[ci]) {
                 const quint64 parts[3] = {quint64(reinterpret_cast<quintptr>(mesh.vertices)), quint64(mesh.indexCount), quint64(mesh.blended)};
                 mix(parts, sizeof parts);
             }
@@ -987,6 +1079,7 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             bool volatileCaster = false;
             for (size_t ci = 0; ci < all.size(); ++ci) {
                 if (!casts(all[ci]) || !inView(lightSees, all[ci])) continue;
+                draw.casters.push_back(ci);
                 mix(&casterKeys[ci].hash, sizeof(quint64));
                 volatileCaster = volatileCaster || casterKeys[ci].changesEveryFrame;
             }
@@ -998,24 +1091,14 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
                 return;
             }
         }
-        for (const Placed &p : all) {
-            if (!casts(p) || !inView(lightSees, p)) continue; // a screen gives light, a floor or a wall only receives
-            const std::vector<Model3D::RhiDraw> draws = p.item->model->rhiDraws(rhi, u, &p.item->placement, p.item->pictureRhi != nullptr, false);
-            for (const Model3D::RhiDraw &mesh : draws) {
-                if (mesh.blended) continue; // its blended surfaces hide nothing
-                Place pl = place(*p.item, p.model, cam, fixed);
-                const QMatrix4x4 identity;
-                std::memcpy(pl.view, identity.constData(), sizeof pl.view);
-                pl.ink[0] = ink.x(), pl.ink[1] = ink.y(), pl.ink[2] = ink.z(), pl.ink[3] = ink.w();
-                const quint32 at = d->ringTake();
-                u->updateDynamicBuffer(d->ring.get(), at, sizeof pl, &pl);
-                draw.commands.push_back({draw.kind, d->ring.get(), shadowBind(p.item->displaceRhi), mesh.vertices, mesh.indices, mesh.indexCount, at});
-            }
-        }
+        draw.projection = fixed;
+        draw.ink = ink;
+        for (size_t i : draw.casters)
+            needed += std::any_of(meshes[i].begin(), meshes[i].end(), [](const auto &mesh) { return !mesh.blended; });
     };
     if (reach > 0) {
         for (size_t k = 0; k < spots.size(); ++k) {
-            ShadowDraw draw{Kind::ShadowSpot, &d->spotMaps, int(k), {}, QSize(mapSize, mapSize)};
+            ShadowDraw draw{Kind::ShadowSpot, &d->spotMaps, int(k), {}, QSize(mapSize, mapSize), {}, {}};
             casters(draw, spots[k].matrix, backendProjection(rhi, spots[k].matrix), {});
             shadowDraws.push_back(std::move(draw));
         }
@@ -1023,7 +1106,7 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         static const QVector3D kUp[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
         for (size_t k = 0; k < points.size(); ++k)
             for (int face = 0; face < 6; ++face) {
-                ShadowDraw draw{Kind::ShadowPoint, &d->pointMaps, int(k) * 6 + face, {}, QSize(d->pointMaps.size, d->pointMaps.size)};
+                ShadowDraw draw{Kind::ShadowPoint, &d->pointMaps, int(k) * 6 + face, {}, QSize(d->pointMaps.size, d->pointMaps.size), {}, {}};
                 QMatrix4x4 faceView, faceProj;
                 faceView.lookAt(points[k].at, points[k].at + kLook[face], kUp[face]);
                 faceProj.perspective(90, 1, 0.02f, points[k].far);
@@ -1031,6 +1114,16 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
                 casters(draw, faceProj * faceView, backendProjection(rhi, faceProj * faceView), QVector4D(points[k].at, points[k].far));
                 shadowDraws.push_back(std::move(draw));
             }
+    }
+
+    for (size_t i : visible) {
+        needed += meshes[i].size();
+        if (wantsSeen)
+            needed += std::count_if(meshes[i].begin(), meshes[i].end(), [](const auto &mesh) { return !mesh.blended; });
+    }
+    if (!d->ensureRing(needed)) {
+        qWarning("RhiScene: could not allocate uniforms for %zu draws", needed);
+        return fail();
     }
 
     const auto bind = [&](const Model3D::RhiDraw &draw, QRhiTexture *displace) {
@@ -1056,13 +1149,12 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
     std::vector<Command> commands;
     int triangles = 0;
     for (int pass = 0; pass < 2; ++pass)
-        for (size_t order = 0; order < placed.size(); ++order) {
-            const Placed &pl = placed[pass == 0 ? order : placed.size() - 1 - order];
+        for (size_t order = 0; order < visible.size(); ++order) {
+            const size_t i = visible[pass == 0 ? order : visible.size() - 1 - order];
+            const Placed &pl = all[i];
             const Scene3D::Item &item = *pl.item;
             const bool pictured = item.pictureRhi != nullptr;
-            if (pass == 1 && (pictured || !item.model->hasBlended())) continue;
-            std::vector<Model3D::RhiDraw> draws = item.model->rhiDraws(rhi, u, &item.placement, pictured, false);
-            for (Model3D::RhiDraw &draw : draws) {
+            for (Model3D::RhiDraw draw : meshes[i]) {
                 if (draw.blended != (pass == 1)) continue;
                 if (pictured) draw.baseTexture = item.pictureRhi;
                 Place p = place(item, pl.model, cam, proj);
@@ -1085,9 +1177,9 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
     // the batch the first pass carries)
     std::vector<Command> seen;
     if (wantsSeen) {
-        for (const Placed &pl : placed) {
-            const std::vector<Model3D::RhiDraw> draws = pl.item->model->rhiDraws(rhi, u, &pl.item->placement, pl.item->pictureRhi != nullptr, false);
-            for (const Model3D::RhiDraw &mesh : draws) {
+        for (size_t i : visible) {
+            const Placed &pl = all[i];
+            for (const Model3D::RhiDraw &mesh : meshes[i]) {
                 if (mesh.blended) continue; // its blended surfaces hide nothing
                 Place pp = place(*pl.item, pl.model, cam, proj);
                 const quint32 at = d->ringTake();
@@ -1096,8 +1188,31 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             }
         }
     }
+    // Build the commands only for maps whose casters or light changed.
+    std::vector<std::vector<Command>> shadowCommands(shadowDraws.size());
+    for (size_t k = 0; k < shadowDraws.size(); ++k) {
+        const ShadowDraw &draw = shadowDraws[k];
+        if (draw.cached) continue;
+        for (size_t i : draw.casters) {
+            const Placed &p = all[i];
+            Place pl = place(*p.item, p.model, cam, draw.projection);
+            const QMatrix4x4 identity;
+            std::memcpy(pl.view, identity.constData(), sizeof pl.view);
+            for (int c = 0; c < 4; ++c) pl.ink[c] = draw.ink[c];
+            QRhiShaderResourceBindings *srb = shadowBind(p.item->displaceRhi);
+            // All the meshes of a caster share the same transform in this pass.
+            const auto &parts = meshes[i];
+            if (std::none_of(parts.begin(), parts.end(), [](const auto &mesh) { return !mesh.blended; })) continue;
+            const quint32 at = d->ringTake();
+            u->updateDynamicBuffer(d->ring.get(), at, sizeof pl, &pl);
+            for (const auto &mesh : parts)
+                if (!mesh.blended)
+                    shadowCommands[k].push_back({draw.kind, d->ring.get(), srb, mesh.vertices, mesh.indices, mesh.indexCount, at});
+        }
+    }
     // The shadows' passes first: each light's view, a distance or a depth, in its layer
-    for (ShadowDraw &draw : shadowDraws) {
+    for (size_t k = 0; k < shadowDraws.size(); ++k) {
+        const ShadowDraw &draw = shadowDraws[k];
         Impl::Maps &maps = *draw.maps;
         if (draw.cached) continue; // what the map holds is what this pass would draw
         maps.keys[size_t(draw.layer)] = draw.key;
@@ -1107,7 +1222,7 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         u = nullptr;
         cb->setViewport({0, 0, float(draw.size.width()), float(draw.size.height())});
         QRhiGraphicsPipeline *current = nullptr; // the pipeline is set when it changes, not for each draw
-        for (const Command &c : draw.commands) {
+        for (const Command &c : shadowCommands[k]) {
             QRhiGraphicsPipeline *ps = c.srb ? d->shadowPipeline(maps, c.kind, c.srb) : nullptr;
             if (!ps) continue;
             if (ps != current) {

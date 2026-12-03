@@ -1,11 +1,13 @@
-// Syphon publishing (macOS): the picture the QRhi renderer read back is written into the server's IOSurface (BGRA, its first
-// row the picture's bottom, as Syphon's servers leave it) that other applications map. Compiled only on macOS
-// (NYXMAP_HAS_SYPHON), with the Syphon framework (BSD license); the base server only: no GL context and no Metal shaders.
+// Syphon publishing (macOS): copy the viewport into the server's BGRA8 IOSurface on the renderer's Metal queue.
 
 #include "Publish.h"
 
+#include <rhi/qrhi.h>
+#include <rhi/qrhi_platform.h>
+
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
+#import <Metal/Metal.h>
 #import <Syphon/SyphonServerBase.h>
 #import <Syphon/SyphonSubclassing.h>
 
@@ -16,54 +18,77 @@ public:
     {
         @autoreleasepool {
             [m_server stop];
-            m_server = nil;
         }
     }
 
-    bool start(const QString &name, QString *err) override
+    bool start(QRhi *rhi, const QString &name, QString *err) override
     {
         @autoreleasepool {
-            NSString *n = [NSString stringWithUTF8String:name.toUtf8().constData()];
-            m_server = [[SyphonServerBase alloc] initWithName:n options:nil];
-            if (!m_server) {
-                if (err) *err = QStringLiteral("The Syphon server failed to start.");
-                return false;
+            if (rhi && rhi->backend() == QRhi::Metal) {
+                const auto *handles = static_cast<const QRhiMetalNativeHandles *>(rhi->nativeHandles());
+                if (handles) m_device = (id<MTLDevice>)handles->dev;
             }
+            if (m_device) {
+                NSString *n = [NSString stringWithUTF8String:name.toUtf8().constData()];
+                m_server = [[SyphonServerBase alloc] initWithName:n options:nil];
+            }
+            if (!m_server && err) *err = QStringLiteral("Syphon could not start on the renderer's Metal device.");
+            return m_server != nil;
         }
-        return true;
     }
 
-    void publish(const unsigned char *rgba, int width, int height) override
+    void record(QRhiCommandBuffer *cb, QRhiTexture *texture) override
     {
-        if (!m_server || !rgba || width <= 0 || height <= 0) return;
         @autoreleasepool {
-            IOSurfaceRef surface = [m_server newSurfaceForWidth:size_t(width) height:size_t(height) options:nil];
+            id<MTLTexture> source = (__bridge id<MTLTexture>)reinterpret_cast<void *>(quintptr(texture->nativeTexture().object));
+            if (!source) return;
+            IOSurfaceRef surface = [m_server newSurfaceForWidth:source.width height:source.height options:nil];
             if (!surface) return;
-            if (IOSurfaceLock(surface, 0, nullptr) == kIOReturnSuccess) {
-                auto *base = static_cast<unsigned char *>(IOSurfaceGetBaseAddress(surface));
-                const size_t pitch = IOSurfaceGetBytesPerRow(surface);
-                for (int y = 0; y < height; ++y) { // as Syphon's servers leave it: the picture's bottom row first
-                    const unsigned char *src = rgba + size_t(y) * size_t(width) * 4;
-                    unsigned char *dst = base + size_t(y) * pitch;
-                    for (int x = 0; x < width; ++x, src += 4, dst += 4) {
-                        dst[0] = src[2];
-                        dst[1] = src[1];
-                        dst[2] = src[0];
-                        dst[3] = src[3];
-                    }
-                }
-                IOSurfaceUnlock(surface, 0, nullptr);
-                [m_server publish];
+            const IOSurfaceID surfaceId = IOSurfaceGetID(surface);
+            if (!m_texture || m_surfaceId != surfaceId) {
+                auto *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                width:source.width height:source.height mipmapped:NO];
+                desc.storageMode = MTLStorageModeShared;
+                m_texture = [m_device newTextureWithDescriptor:desc iosurface:surface plane:0];
+                m_surfaceId = surfaceId;
             }
             CFRelease(surface);
-            m_clients = m_server.hasClients ? 1 : 0;
+            if (!m_texture) return;
+
+            cb->beginExternal();
+            const auto *handles = static_cast<const QRhiMetalCommandBufferNativeHandles *>(cb->nativeHandles());
+            id<MTLCommandBuffer> commands = handles ? (id<MTLCommandBuffer>)handles->commandBuffer : nil;
+            id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+            if (blit) {
+                [blit copyFromTexture:source sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                           sourceSize:MTLSizeMake(source.width, source.height, 1)
+                            toTexture:m_texture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                [blit endEncoding];
+                m_ready = true;
+            }
+            cb->endExternal();
         }
+    }
+
+    void frameFinished(bool success) override
+    {
+        if (success && m_ready) {
+            @autoreleasepool {
+                [m_server publish];
+                m_clients = m_server.hasClients ? 1 : 0;
+            }
+        }
+        m_ready = false;
     }
 
     int receivers() const override { return m_clients; }
 
 private:
     SyphonServerBase *m_server = nil;
+    id<MTLDevice> m_device = nil;
+    id<MTLTexture> m_texture = nil;
+    IOSurfaceID m_surfaceId = 0;
+    bool m_ready = false;
     int m_clients = 0;
 };
 

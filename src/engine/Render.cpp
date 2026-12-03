@@ -904,7 +904,7 @@ void Engine::frame(double dt)
             if (slot.asked && !slot.sceneView && (!slot.id || indexOfId(slot.id) >= 0)) asked.push_back({int(i), slot.id, 1024, Tap::Final, {}});
         }
         // The pixel readers' pictures, read back too (the offscreen frame completes at once, so they are this frame's)
-        constexpr int sonificationSlot = 1000, pixelMappingSlot = 2000, sourcePreviewSlot = 4000, publishSlot = 5000, compositionSlot = 6000;
+        constexpr int sonificationSlot = 1000, sourcePreviewSlot = 4000, publishSlot = 5000, compositionSlot = 6000;
         std::vector<quint64> listened; // the viewports (0: the composition) sonifications listen to, by slot
         {
             std::set<quint64> seen;
@@ -925,7 +925,8 @@ void Engine::frame(double dt)
         for (size_t i = 0; i < listened.size(); ++i) {
             asked.push_back({sonificationSlot + int(i), listened[i], 16, Tap::Final, QSize(16, 16)});
         }
-        if (!m_fixturePoints.empty()) asked.push_back({pixelMappingSlot, 0, 1 << 20, Tap::Final, {}});
+        preparePixelMapping();
+        const quint64 mappingRevision = m_fixturePointsRevision;
         const bool sourcePreviewDue = m_previewId && m_frameStampNs >= m_previewNextNs;
         if (sourcePreviewDue) {
             m_previewNextNs = m_frameStampNs + 66'666'667;
@@ -939,7 +940,7 @@ void Engine::frame(double dt)
         for (const auto &l : m_layers)
             if (l->isViewport) {
                 publish.push_back({l->id, l->vpPublish});
-                if (m_publishing.wantsPixels(l->id) || m_publishing.wantsShare(l->id)) {
+                if (m_publishing.wantsPixels(l->id)) {
                     asked.push_back({publishSlot + int(published.size()), l->id, 1 << 20, Tap::Final, {}});
                     published.push_back(l->id);
                     const auto tc = m_atc.find(l->id);
@@ -993,8 +994,7 @@ void Engine::frame(double dt)
                     const size_t k = size_t(p.slot - publishSlot);
                     if (k >= published.size()) continue;
                     const auto *px = reinterpret_cast<const unsigned char *>(p.pixels.constData());
-                    m_publishing.submitPixels(published[k], px, p.size.width(), p.size.height(), m_fps.load(), m_frameCount.load(), atc[k]);
-                    if (m_publishing.wantsShare(published[k])) m_publishing.share(published[k], px, p.size.width(), p.size.height());
+                    m_publishing.submitPixels(published[k], px, p.size.width(), p.size.height(), m_fps.load(), atc[k]);
                     continue;
                 }
                 if (p.slot >= sourcePreviewSlot) {
@@ -1003,12 +1003,6 @@ void Engine::frame(double dt)
                     m_previewImage = flippedVertically(img.copy());
                     m_previewImageId = p.id;
                     sourcePreviewGiven = true;
-                    continue;
-                }
-                if (p.slot >= pixelMappingSlot) { // pixel mapping samples the composition's pixels
-                    m_mappingPixels = p.pixels;
-                    m_mappingSize = p.size;
-                    m_mappingFresh = true;
                     continue;
                 }
                 if (p.slot >= sonificationSlot) { // 16 × 16: the mean colour
@@ -1020,9 +1014,12 @@ void Engine::frame(double dt)
                     continue;
                 }
                 if (p.slot >= 0 && size_t(p.slot) < images.size()) { // a preview cell's picture, as pixels
-                    images[size_t(p.slot)] = QImage(reinterpret_cast<const uchar *>(p.pixels.constData()), p.size.width(),
-                                                    p.size.height(), p.size.width() * 4, QImage::Format_RGBA8888)
-                                                 .copy();
+                    QImage &image = images[size_t(p.slot)];
+                    image = p.sceneImage;
+                    if (image.isNull()) {
+                        image = QImage(reinterpret_cast<const uchar *>(p.pixels.constData()), p.size.width(), p.size.height(),
+                                       p.size.width() * 4, QImage::Format_RGBA8888).copy();
+                    }
                     ids[size_t(p.slot)] = p.id;
                 }
             }
@@ -1054,12 +1051,15 @@ void Engine::frame(double dt)
                         if (const auto c = listenedColors.find(int(i)); c != listenedColors.end())
                             layer->audio->generator()->setColor(c->second[0], c->second[1], c->second[2]);
             }
-            stepPixelMapping(); // the fixtures read the composition as it goes out
+            if (m_fixturesFollowed != m_fixturesVersion || m_fixturePointsComp != m_compSize) preparePixelMapping();
+            stepPixelMapping();
+            m_mappingColors = m_rhi->takeFixtureColors();
+            m_mappingRevision = mappingRevision;
         }
         m_renderLayerIndexActive = false;
         m_mutex.unlock();
         m_renderLockHold.record(RealtimeTiming::nowNs() - lockAcquired);
-        m_publishing.follow(publish); // the settings take effect at the next frame
+        m_publishing.follow(publish, m_rhi->rhi()); // the settings take effect at the next frame
         ++m_frameCount;
     }
 }

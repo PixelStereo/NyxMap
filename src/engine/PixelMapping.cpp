@@ -1,4 +1,4 @@
-// Pixel mapping: the fixtures of the project (Fixtures.h) sampled in the composition at every frame (PixelSampler.h),
+// Pixel mapping: the fixtures of the project (Fixtures.h) sampled in the composition at every frame (RhiRenderer.cpp),
 // their universes built from the colours read back and handed to the DMX sender (pxs/DmxOut.h).
 #include "EngineInternal.h"
 
@@ -179,28 +179,25 @@ void Engine::followLineFixtures()
     if (moved) ++m_fixturesVersion; // its pixels sampled elsewhere
 }
 
-void Engine::stepPixelMapping()
+void Engine::preparePixelMapping()
 {
     followLineFixtures();
     if (m_fixturesFollowed != m_fixturesVersion || m_fixturePointsComp != m_compSize) {
         m_fixturesFollowed = m_fixturesVersion;
         m_fixturePointsComp = m_compSize;
         m_fixturePoints = fixtureSamplePoints(m_fixtures, m_compSize);
+        ++m_fixturePointsRevision;
         m_dmx.follow(m_dmxOutputs);
     }
-    // The colours of an earlier frame, once the GPU is done with them: they make this frame's universes. Moved or
-    // retyped fixtures since: their pixels counted again, the colours of another patch are let go
-    std::vector<std::array<float, 3>> colors, newer;
-    quint64 count = 0, newerCount = 0;
-    bool got = false;
-    while (m_sampler.collect(&newer, &newerCount)) { // the newest of those finished
-        colors.swap(newer);
-        count = newerCount;
-        got = true;
-    }
-    if (got && count == m_fixturePoints.size()) {
-        m_fixtureDmx = buildDmxFrame(m_fixtures, m_dmxOutputs, colors);
-        auto looks = fixtureOutput(m_fixtures, colors);
+}
+
+void Engine::stepPixelMapping()
+{
+    // One frame of latency. Discard samples from an earlier fixture layout, even if its point count matches.
+    const bool got = !m_mappingColors.empty() && m_mappingRevision == m_fixturePointsRevision;
+    if (got) {
+        m_fixtureDmx = buildDmxFrame(m_fixtures, m_dmxOutputs, m_mappingColors);
+        auto looks = fixtureOutput(m_fixtures, m_mappingColors);
         std::lock_guard<std::mutex> lk(m_dmxMutex);
         m_fixtureLooks = std::move(looks);
     } else if (m_fixturePoints.empty()) {
@@ -285,9 +282,5 @@ void Engine::stepPixelMapping()
             m_dmxOwnedLast = std::move(owned);
         }
     }
-    // The composition read back from the QRhi renderer (Render.cpp), a new one since the last frame
-    if (m_mappingFresh) {
-        m_mappingFresh = false;
-        if (!m_fixturePoints.empty()) m_sampler.sample(m_mappingPixels, m_mappingSize, m_fixturePoints, m_fixturePoints.size());
-    }
+    m_mappingColors.clear();
 }

@@ -6,7 +6,7 @@ the composition's opacity and blackout) and streamed as DMX over Art-Net or sACN
 The fixtures have their own **Fixtures** tab on the left, after the Layers;
 the fixture inspector is on the right, and DMX outputs are in the **Composition** tab. All of it is saved in the project under
 `pixel_mapping`. Model: [Fixtures.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Fixtures.h); network: [Dmx.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Dmx.h); GPU sampling:
-[PixelSampler.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/PixelSampler.h); GDTF: [Gdtf.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Gdtf.h).
+[fixturesample.frag](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/shaders/fixturesample.frag); GDTF: [Gdtf.h](https://github.com/PixelStereo/NyxMap/blob/main/src/engine/Gdtf.h).
 
 ## In the interface
 

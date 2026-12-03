@@ -139,7 +139,7 @@ bool RhiResources::blit(QRhiCommandBuffer *cb, QRhiTexture *src, RhiTarget &dst,
     if (!src || !dst.ready()) return false;
     QRhiShaderResourceBindings *srb = bindings({{0, QRhiShaderResourceBinding::VertexStage, flipped ? m_blitFlippedUbuf.get() : m_blitUbuf.get()},
                                                 {1, QRhiShaderResourceBinding::FragmentStage, nullptr, src, m_linear.get()}});
-    const int slot = dst.format() == QRhiTexture::RGBA32F ? 2 : dst.format() == QRhiTexture::RGBA16F ? 1 : 0;
+    const int slot = dst.format() == QRhiTexture::RGBA32F ? 2 : dst.format() == QRhiTexture::RGBA16F ? 1 : dst.format() == QRhiTexture::BGRA8 ? 3 : 0;
     std::unique_ptr<QRhiGraphicsPipeline> &ps = m_blitPs[slot];
     if (!ps && srb) {
         ps.reset(m_rhi->newGraphicsPipeline());

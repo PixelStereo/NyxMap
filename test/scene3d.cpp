@@ -1305,6 +1305,23 @@ int runScene3dTests(Engine &engine)
             const float near = penumbra(0.5f), far = penumbra(3.0f);
             check(far > near * 2.5f, "what stops the light far away: a softer edge");
         }
+        // A live quality change rebuilds the glow background's pipeline along with the main surface.
+        if (!lite) {
+            SceneProbe scene;
+            SceneSettings glow = dark;
+            glow.background = {{0.2f, 0.4f, 0.6f, 1}};
+            glow.glow = 1;
+            Scene3DQuality quality;
+            quality.antialiasing = 0;
+            const QImage baseline = draw(scene, glow, {}, {}, quality);
+            const QColor expected = baseline.pixelColor(4, 4);
+            check(expected.alpha() == 255 && expected.blue() > 0, "MSAA: a glow scene draws its background");
+            for (int level : {1, 3, 0}) {
+                quality.antialiasing = level;
+                check(draw(scene, glow, {}, {}, quality).pixelColor(4, 4) == expected,
+                      "MSAA: a glow scene keeps its background when sample count changes");
+            }
+        }
         // Fog: what it hides, what it adds; a light seen in it, stopped by what is in its way
         {
             SceneProbe scene;
