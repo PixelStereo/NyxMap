@@ -48,8 +48,16 @@ void main()
         return;
     }
     float a = channel(t0, uv, off[0].xy, sel[0], packed3.x) * scale.x;
-    float b = channel(t1, uv, off[1].xy, sel[1], packed3.y) * scale.y;
-    float c = channel(t2, uv, off[2].xy, sel[2], packed3.z) * scale.z;
+    vec2 chroma;
+    if (mode.w > 0.5) {
+        vec4 sampleUV = texture(t1, uv + off[1].xy);
+        chroma = vec2(dot(sampleUV, sel[1]), dot(sampleUV, sel[2]));
+    } else {
+        chroma = vec2(channel(t1, uv, off[1].xy, sel[1], packed3.y),
+                      channel(t2, uv, off[2].xy, sel[2], packed3.z));
+    }
+    float b = chroma.x * scale.y;
+    float c = chroma.y * scale.z;
     float alpha = mode.y > 0.5 ? channel(t3, uv, off[3].xy, sel[3], packed3.w) * scale.w : 1.0;
     vec3 v = vec3((a - range.x) * range.y, (b - range.z) * range.w, (c - range.z) * range.w);
     vec3 rgb = m == 0 ? vec3(dot(m0.xyz, v), dot(m1.xyz, v), dot(m2.xyz, v)) : m == 1 ? vec3(a, b, c) : vec3(a);

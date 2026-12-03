@@ -272,6 +272,9 @@ RhiVideoTexture::Upload RhiVideoTexture::upload(QRhiCommandBuffer *cb, const Vid
     c[60] = float(mode);
     c[61] = L.alpha ? 1.0f : 0.0f;
     c[62] = rhidevice::ndcFlip(d->rhi);
+    // NV12, P010 and other semiplanar layouts put both chroma channels at the same sample position.
+    c[63] = L.mode == VideoLayout::Mode::Yuv && L.srcPlane[1] >= 0 && L.srcPlane[1] == L.srcPlane[2] &&
+            c[33] == 0 && c[34] == 0 ? 1.0f : 0.0f;
     if (std::any_of(tex, tex + 4, [](QRhiTexture *t) { return !t; }) || !d->ensurePipeline(tex)) {
         u->release();
         return Upload::Failed;

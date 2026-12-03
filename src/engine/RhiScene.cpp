@@ -447,17 +447,36 @@ struct Placed {
     float radius;
 };
 
-// Whether that sphere is seen through a camera's matrix. A bent or pushed model is not where its sphere says: always
-bool inView(const QMatrix4x4 &viewProj, const Placed &p)
-{
-    if (p.item->displaceRhi || !p.item->shape.empty()) return true;
-    const QVector4D row0 = viewProj.row(0), row1 = viewProj.row(1), row2 = viewProj.row(2), row3 = viewProj.row(3);
-    for (const QVector4D &plane : {row3 + row0, row3 - row0, row3 + row1, row3 - row1, row3 + row2, row3 - row2}) {
-        const float length = plane.toVector3D().length();
-        if (length > 1e-6f && QVector3D::dotProduct(plane.toVector3D(), p.center) + plane.w() < -p.radius * length) return false;
+// Extract and measure the planes once for each camera or shadow face.
+struct Frustum {
+    struct Plane {
+        QVector3D normal;
+        float offset, length;
+    };
+    std::array<Plane, 6> planes;
+    size_t count = 0;
+
+    explicit Frustum(const QMatrix4x4 &viewProj)
+    {
+        const QVector4D row0 = viewProj.row(0), row1 = viewProj.row(1), row2 = viewProj.row(2), row3 = viewProj.row(3);
+        for (const QVector4D &plane : {row3 + row0, row3 - row0, row3 + row1, row3 - row1, row3 + row2, row3 - row2}) {
+            const QVector3D normal = plane.toVector3D();
+            const float length = normal.length();
+            if (length > 1e-6f) planes[count++] = {normal, plane.w(), length};
+        }
     }
-    return true;
-}
+
+    bool sees(const Placed &p) const
+    {
+        // Deformation can move vertices outside the sphere used for culling.
+        if (p.item->displaceRhi || !p.item->shape.empty()) return true;
+        for (size_t i = 0; i < count; ++i) {
+            const auto &plane = planes[i];
+            if (QVector3D::dotProduct(plane.normal, p.center) + plane.offset < -p.radius * plane.length) return false;
+        }
+        return true;
+    }
+};
 
 Place place(const Scene3D::Item &item, const QMatrix4x4 &model, const Camera3D &cam, const QMatrix4x4 &proj)
 {
@@ -1016,9 +1035,9 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
 
     // What the camera sees, the nearest first (the blended ones over them, the farthest first)
     std::vector<size_t> visible;
-    const QMatrix4x4 sees = cam.proj * cam.view;
+    const Frustum cameraFrustum(cam.proj * cam.view);
     for (size_t i = 0; i < all.size(); ++i)
-        if (inView(sees, all[i])) visible.push_back(i);
+        if (cameraFrustum.sees(all[i])) visible.push_back(i);
     std::stable_sort(visible.begin(), visible.end(), [&](size_t a, size_t b) {
         return (all[a].center - cam.eye).lengthSquared() < (all[b].center - cam.eye).lengthSquared();
     });
@@ -1111,8 +1130,9 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
             const quint64 sizeWidth = quint64(draw.size.width());
             mix(&sizeWidth, sizeof sizeWidth);
             bool volatileCaster = false;
+            const Frustum lightFrustum(lightSees);
             for (size_t ci : shadowCandidates) {
-                if (!inView(lightSees, all[ci])) continue;
+                if (!lightFrustum.sees(all[ci])) continue;
                 const CasterKey &key = casterKey(ci);
                 draw.casters.push_back(ci);
                 mix(&key.hash, sizeof key.hash);
@@ -1161,7 +1181,15 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         return fail();
     }
 
+    // The scene bindings are shared by every draw. Reuse the set for repeated materials.
+    using MaterialTextures = std::array<quint64, 7>;
+    std::map<MaterialTextures, QRhiShaderResourceBindings *> materialBindings;
     const auto bind = [&](const Model3D::RhiDraw &draw, QRhiTexture *displace) {
+        const auto textureId = [](QRhiTexture *texture) { return texture ? texture->globalResourceId() : quint64(0); };
+        MaterialTextures key{textureId(displace), textureId(draw.baseTexture)};
+        for (size_t i = 0; i < draw.maps.size(); ++i) key[i + 2] = textureId(draw.maps[i]);
+        auto [entry, added] = materialBindings.try_emplace(key, nullptr);
+        if (!added) return entry->second;
         QRhiTexture *black = res.black();
         std::vector<RhiResources::Bind> bindings{
             {0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, d->ring.get(), nullptr, nullptr, false, sizeof(Place)},
@@ -1179,7 +1207,8 @@ QRhiTexture *RhiScene::drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u
         bindings.push_back({15, QRhiShaderResourceBinding::FragmentStage, nullptr, wantsSeen ? d->seen.color.get() : black, d->nearest.get()});
         bindings.push_back({16, QRhiShaderResourceBinding::FragmentStage, nullptr, d->lastValid && reflections > 0 && d->last.ready() ? d->last.texture() : black, res.linear()});
         bindings.push_back({17, QRhiShaderResourceBinding::FragmentStage, nullptr, hasEnv ? d->env.texture() : black, d->envSampler.get()});
-        return res.bindings(bindings);
+        entry->second = res.bindings(bindings);
+        return entry->second;
     };
     std::vector<Command> commands;
     int triangles = 0;
