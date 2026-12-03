@@ -53,12 +53,12 @@ A target in an interaction or timeline is a path `output/<protocol>/<base64 json
 
 | Change | Where | State |
 |---|---|---|
-| "New address…" (OSC) / "New message…" (MIDI) at the end of each manual OSC/MIDI device submenu, in target and source menus; dialog validates and says why; declared via `Devices::addAddress`; one undo step via `declareOnDevices` | pxs-qt [PR #105](https://github.com/PixelStereo/pxs-qt/pull/105), branch `claude/affectionate-edison-dzkckk` | CI green on macOS/Windows/Linux/oldest-qt, mergeable, **not merged** |
+| "New address…" (OSC) / "New message…" (MIDI) at the end of each manual OSC/MIDI device submenu, in target and source menus; dialog validates and says why; declared via `Devices::addAddress`; one undo step via `declareOnDevices` | pxs-qt [PR #105](https://github.com/PixelStereo/pxs-qt/pull/105), branch `claude/affectionate-edison-dzkckk` | CI green on macOS/Windows/Linux/oldest-qt; **merged** (squash) as `1bc59db` on pxs-qt `main` |
 | Wired into the interaction target menu, the Device source menu and the timeline track target menu; pins pxs-qt on that branch | NyxMap [PR #481](https://github.com/PixelStereo/NyxMap/pull/481), same branch name | open; **not built nor run** (see section 9) |
 
 pxs-qt tests added in `test/devices_test.cpp` (`declareAddress`): add OSC/MIDI, duplicate path, bad path, bad number, timecode refused, unknown device, menu entry only with `declare` and only on OSC/MIDI, undo/redo. Full pxs-qt `ctest` was green except `oscclient`, which fails in the Qt 6.4 sandbox and passes on CI.
 
-**Merge order:** merge pxs-qt #105, tag a pxs-qt release, then re-pin NyxMap to that tag (the pin currently points at the branch commit) before merging #481. Only one pxs-qt commit (ColorPicker) separates the old pin from `main`.
+**Pin:** pxs-qt #105 was squash-merged and its branch deleted, so the branch commit `8735202` is no longer on `main`. NyxMap is pinned on the merge commit `1bc59db` (on `main`). The usual convention is a release tag (the previous pin was `v0.70.0`): once a pxs-qt tag exists after `1bc59db`, re-pin NyxMap to it before or after merging #481.
 
 ## 7. Next: "point 2", revised
 
