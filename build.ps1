@@ -153,9 +153,9 @@ Step "Configuring (cmake $($cmakeArgs -join ' '))"
 cmake @cmakeArgs; Native "CMake configure"
 Step "Building"
 cmake --build build; Native "Build"
-# Qt's libraries and plugins next to the program (FFmpeg's are copied by the build)
+# Deploy Qt's FFmpeg 7 DLLs alongside NyxMap's FFmpeg 8 DLLs copied by the build.
 $appName = (Get-Content build/application.json -Raw | ConvertFrom-Json).name
-$deployArgs = @(if ($Type -eq "Debug") { "--debug" } else { "--release" }) + @("--no-compiler-runtime", "--no-ffmpeg", "-multimedia", "build\${appName}.exe")
+$deployArgs = @(if ($Type -eq "Debug") { "--debug" } else { "--release" }) + @("--no-compiler-runtime", "-multimedia", "build\${appName}.exe")
 & "$qtDir\bin\windeployqt.exe" @deployArgs | Out-Null; Native "windeployqt"
 
 # --- Open

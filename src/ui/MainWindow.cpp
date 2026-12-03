@@ -611,9 +611,9 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     auto *bottomRow = new InspectorSplitter(1000);
     bottomRow->setObjectName(QStringLiteral("showInspectorSplit"));
     bottomRow->setChildrenCollapsible(true);
-    bottomRow->setCollapsible(0, false);
     bottomRow->addWidget(bottomPages);
     bottomRow->addWidget(inspectorPane);
+    bottomRow->setCollapsible(0, false);
     bottomRow->setStretchFactor(0, 1);
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});

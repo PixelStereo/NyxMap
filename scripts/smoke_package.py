@@ -21,7 +21,9 @@ def main():
         return 2
     exe, isf, media, work = (os.path.abspath(a) for a in args)
     os.makedirs(work, exist_ok=True)
-    gen = os.path.join(isf, 'generators', 'TestPattern.fs')
+    # Exercise the waveform shader on Direct3D, where an incomplete return path failed.
+    shader = 'Audio Waveform Shape.fs' if sys.platform == 'win32' else 'TestPattern.fs'
+    gen = os.path.join(isf, 'generators', shader)
     for path in (exe, gen, os.path.join(media, 'h264.mp4'), os.path.join(media, 'bars.png')):
         if not os.path.exists(path):
             print(f'missing: {path}')
@@ -30,7 +32,7 @@ def main():
     layer = lambda name, source: {"name": name, "enable": True, "opacity": 1.0, "blend_mode": "normal",
                                   "source": source, "fx": [], "spatial": full}
     project = {"app": "NyxMap", "format_version": 1, "composition": {"width": 320, "height": 180}, "layers": [
-        layer("Pattern", {"type": "isf", "path": gen, "width": 320, "height": 180}),
+        layer("ISF generator", {"type": "isf", "path": gen, "width": 320, "height": 180}),
         layer("Bars", {"type": "image", "path": os.path.join(media, 'bars.png')}),
         layer("Video", {"type": "video", "path": os.path.join(media, 'h264.mp4'), "loop": True, "speed": 1,
                         "playing": True}),
