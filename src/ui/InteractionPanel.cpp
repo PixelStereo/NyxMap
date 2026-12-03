@@ -1544,7 +1544,7 @@ void InteractionPanel::rebuildSettings()
                         x.sourceParam = path;
                     });
                     rebuildSettings();
-                }, device, path);
+                }, device, path, pxs::devices::declareOnDevices(&m_engine->devices(), m_undo));
         });
         form->addRow(QStringLiteral("Device address"), source);
         attachPreset({source}, {QStringLiteral("source/device")});
@@ -1993,7 +1993,7 @@ void InteractionPanel::fillOutputTargets(QMenu *menu, const QString &currentPath
         [select](quint64 id, const ParamInfo &parameter) {
             const InteractionOutput output{QStringLiteral("device"), QString::number(id), parameter.path, {}};
             select(output.path());
-        }, current.destination.toULongLong(), current.address);
+        }, current.destination.toULongLong(), current.address, pxs::devices::declareOnDevices(&m_engine->devices(), m_undo));
     auto *osc = menu->addMenu(QStringLiteral("OSC"));
     const auto senders = QSettings().value(QStringLiteral("osc/feedback/targets"), SequenceFeedback::defaultTargets()).toStringList();
     for (const auto &sender : senders)

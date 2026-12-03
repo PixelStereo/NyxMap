@@ -48,6 +48,7 @@ private:
     QByteArray m_targetsKey; // what its rows were last made from
     bool m_targetsStale = false;
     quint64 m_id = 0, m_currentLayer = 0;
+    QUndoStack *m_undoStack = nullptr;
     QPushButton *m_addTrack;
 };
 

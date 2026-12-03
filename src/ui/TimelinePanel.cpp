@@ -173,7 +173,7 @@ static AnimKey initialKey(double value, int curve)
 class TimelineTrackRow : public TrackRow
 {
 public:
-    TimelineTrackRow(TimelineEditor *editor, int index) : TrackRow(editor, index) {}
+    TimelineTrackRow(TimelineEditor *editor, int index) : TrackRow(editor, index), m_undo(editor->m_undoStack) {}
     void fill() override;
 
 protected:
@@ -187,6 +187,7 @@ private:
     void selectPoint(const QString &path);
     void selectEvent(const QString &path);
     QPushButton *m_param = nullptr; // its menu: the categories, each one a sub-menu of its numbers
+    QUndoStack *m_undo = nullptr;   // the show's: an address declared from the menu is one step
 };
 
 void TimelineTrackRow::buildHeader(QGridLayout *g)
@@ -224,7 +225,7 @@ void TimelineTrackRow::fillParams()
             t.keys = {initialKey(value, 3)};
             fill();
             changed();
-        }, current.destination.toULongLong(), current.address);
+        }, current.destination.toULongLong(), current.address, pxs::devices::declareOnDevices(&m_e->devices(), m_undo));
 }
 
 // What a track can drive of one owner: the actions its flags fire, the values they set, the points, the colors, the numbers
@@ -370,7 +371,7 @@ void TimelineTrackRow::fill()
 // TimelineEditor
 
 TimelineEditor::TimelineEditor(Engine *engine, QUndoStack *undo, QWidget *parent)
-    : AnimEditor(engine, undo, Layout::Side, true, parent)
+    : AnimEditor(engine, undo, Layout::Side, true, parent), m_undoStack(undo)
 {
     auto *bottom = new QHBoxLayout;
     m_addTrack = new QPushButton(QStringLiteral("+ Track"));
