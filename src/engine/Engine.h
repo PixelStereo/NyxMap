@@ -1363,6 +1363,8 @@ private:
     std::atomic<double> m_fps{0};
     FrameTiming m_frameTiming;
     RealtimeTiming m_renderLockWait, m_renderLockHold, m_renderGpuWait, m_renderGpuTime;
+    std::atomic<quint64> m_directOutputFrames{0};
+    qint64 m_inlinePresentNs = 0; // render thread, from a frame submitted directly via its output swapchain
     std::atomic<quint64> m_outputsDropped{0}; // frames an output window could not show (Metal: surfaces in use)
     std::atomic<quint64> m_mipmapsMade{0}; // glGenerateMipmap calls (tests: once per layer and frame at most)
     void sampleResources(); // render thread, context current: once a second

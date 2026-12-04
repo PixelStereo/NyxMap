@@ -111,6 +111,37 @@ int main(int argc, char **argv)
     }
     e.setViewportWindow(viewport, nullptr);
     e.shutdown();
+
+    Engine threaded;
+    if (!threaded.initialize(&err)) return 1;
+    threaded.newProject();
+    threaded.setCompositionSize(QSize(320, 180));
+    const quint64 threadedViewport = threaded.mainViewportId();
+    threaded.setViewportSize(threaded.indexOfId(threadedViewport), QSize(320, 180));
+    const int bars = threaded.addLayer(QStringLiteral("Bars"));
+    if (!threaded.setLayerImage(bars, root + "/media/bars.png", &err)) return 1;
+    threaded.setViewportWindow(threadedViewport, &window);
+    threaded.setViewportExposed(threadedViewport, true, pixels, 60);
+    check(threaded.start(), "the threaded renderer starts");
+    waited.restart();
+    while (threaded.frameTimingJson().value("direct_output_frames_lifetime").toDouble() < 4 && waited.elapsed() < 3000) {
+        app.processEvents();
+        QThread::msleep(10);
+    }
+    check(threaded.frameTimingJson().value("direct_output_frames_lifetime").toDouble() >= 4,
+          "the threaded renderer submits directly through the output swapchain");
+
+    threaded.setCapturePresentedForTests(true);
+    waited.restart();
+    QImage afterDirect;
+    while (afterDirect.isNull() && waited.elapsed() < 3000) {
+        app.processEvents();
+        QThread::msleep(10);
+        afterDirect = threaded.presentedForTests(threadedViewport);
+    }
+    check(!shown.isNull() && shown == afterDirect, "switching back to readback preserves the presented image");
+    threaded.setViewportWindow(threadedViewport, nullptr);
+    threaded.shutdown();
     std::printf(failures ? "%d failure(s)\n" : "ok\n", failures);
     return failures ? 1 : 0;
 }

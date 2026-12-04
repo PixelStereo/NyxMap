@@ -569,6 +569,16 @@ int runScene3dTests(Engine &engine)
             check(engine.setSceneEnvironment(engine.indexOfId(lit), hdri, &error, Engine::kStageHdrFile), "the HDR file as read");
             const QColor full = at(32, 32);
             check(full.lightness() > clipped.lightness() + 10, "the unclipped HDR lights more than its clipped picture");
+            for (int k = 0; k < 5; ++k) engine.renderFrame(); // let the static scene and environment caches settle
+            const QString bluePath = dir.path() + "/blue8.hdr";
+            QFile blue(bluePath);
+            check(blue.open(QIODevice::WriteOnly), "write a same-size HDR replacement");
+            blue.write("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n");
+            for (int k = 0; k < 8; ++k) blue.write(QByteArray::fromHex("10108084"));
+            blue.close();
+            check(engine.setLayerFile(hi, bluePath, &error), "replace the HDR on the same layer");
+            const QColor replaced = at(32, 32);
+            check(replaced.blue() > replaced.red() + 10, "a same-size HDR replacement updates the cached lighting");
             engine.setSceneEnvironment(engine.indexOfId(lit), sky, &error);
         }
         const QString envProject = dir.path() + "/environment.nyxmap";

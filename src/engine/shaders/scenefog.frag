@@ -78,28 +78,32 @@ void main() {
         float air = u_density * exp(-u_falloff * max(p.y - u_fogBase, 0.0));
         float gets = air * ds;
         vec3 light = u_fogColor;
-        for (int i = 0; i < u_count; ++i) {
-            if (dot((sceneData(lights, i * 7).xyz * sceneData(lights, i * 7 + 5).z), (sceneData(lights, i * 7).xyz * sceneData(lights, i * 7 + 5).z)) <= 0.0) continue;
-            vec3 L = -sceneData(lights, i * 7 + 2).xyz;
+        for (int fogIndex = 0; fogIndex < u_count; ++fogIndex) {
+            int i = int(sceneData(lights, fogIndex * 7 + 3).w);
+            vec4 source = sceneData(lights, i * 7);
+            vec3 direction = sceneData(lights, i * 7 + 2).xyz;
+            vec3 energy = source.xyz * sceneData(lights, i * 7 + 5).z;
+            vec3 L = -direction;
+            int kind = int(source.w);
             float att = 1.0;
-            if (int(sceneData(lights, i * 7).w) != 0) {
+            if (kind != 0) {
                 vec3 d = sceneData(lights, i * 7 + 1).xyz - p;
                 float dist2 = max(dot(d, d), 0.05);
                 L = d * inversesqrt(dist2);
                 att = 1.0 / dist2;
-                if (int(sceneData(lights, i * 7).w) == 2) {
+                if (kind == 2) {
                     // The angular gradient only needs acos along the edge of the beam.
-                    float axis = dot(-L, normalize(sceneData(lights, i * 7 + 2).xyz));
+                    float axis = dot(-L, normalize(direction));
                     if (axis <= cos(sceneData(lights, i * 7 + 6).x)) continue;
                     if (axis < cos(sceneData(lights, i * 7 + 6).y))
                         att *= 1.0 - smoothstep(sceneData(lights, i * 7 + 6).y, sceneData(lights, i * 7 + 6).x, acos(clamp(axis, -1.0, 1.0)));
                 }
-                if (int(sceneData(lights, i * 7).w) == 3) att *= max(dot(-L, normalize(sceneData(lights, i * 7 + 2).xyz)), 0.0);
+                if (kind == 3) att *= max(dot(-L, normalize(direction)), 0.0);
                 if (att <= 1e-4) continue;
             }
             float phaseBase = 1.16 - 0.8 * dot(dir, -L);
             float phase = 0.0796 * (1.0 - 0.16) / (phaseBase * sqrt(phaseBase)); // forward, as dust
-            light += (sceneData(lights, i * 7).xyz * sceneData(lights, i * 7 + 5).z) * att * phase * through(i, p);
+            light += energy * att * phase * through(i, p);
         }
         added += seen * gets * light;
         seen *= exp(-gets);

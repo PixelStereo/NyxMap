@@ -130,7 +130,7 @@ void Engine::updateSource(Layer &l, double dt)
 {
     // An image has no time: uploaded paused or not (its previous texture is already gone)
     if (!l.pendingImage.isNull()) {
-        if (m_rhi) m_rhi->imageArrived(l.id, l.pendingImage, l.pendingAutoImage); // the QRhi renderer's own picture of it
+        if (m_rhi) m_rhi->imageArrived(l.id, l.pendingImage, l.pendingAutoImage, !l.pendingHdr.empty()); // the QRhi renderer's own picture of it
         l.pendingImage = QImage();
         l.renderPaused = true; // seen at once, even while paused
         l.pendingAutoImage = QImage();
@@ -1100,6 +1100,7 @@ QJsonObject Engine::frameTimingJson() const
     o["render_lock_wait_lifetime"] = realtime(m_renderLockWait.snapshot());
     o["render_lock_hold_lifetime"] = realtime(m_renderLockHold.snapshot());
     o["render_gpu_wait_lifetime"] = realtime(m_renderGpuWait.snapshot());
+    o["direct_output_frames_lifetime"] = double(m_directOutputFrames.load(std::memory_order_relaxed));
     o["render_gpu_time_lifetime"] = realtime(m_renderGpuTime.snapshot());
     o["interaction_events_dropped_lifetime"] = double(m_interactionRunner.droppedEvents());
     // The pace the render keeps: the frame rate asked, else the output window's screen, else the main screen's
