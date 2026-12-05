@@ -23,6 +23,13 @@
 #include <cstdlib>
 #include <thread>
 
+#ifdef NYXMAP_CHECK_QT_MULTIMEDIA
+#include <QMediaPlayer>
+#include <QUrl>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
+
 #ifdef Q_OS_MACOS
 #include "MacPresentation.h"
 #endif
@@ -85,6 +92,10 @@ int main(int argc, char *argv[])
     QCommandLineOption libsOpt("check-libraries", "Load the NDI and OMT libraries as publishing does, print where they "
                                                   "were found, then quit (exit code 5 if one does not load).");
     cli.addOption(libsOpt);
+#ifdef NYXMAP_CHECK_QT_MULTIMEDIA
+    QCommandLineOption multimediaOpt("check-qt-multimedia", "Decode a video frame with Qt Multimedia.", "video");
+    cli.addOption(multimediaOpt);
+#endif
     cli.addPositionalArgument("project", ".nyxmap project to open");
     // --render exit codes: 0 rendered, 1 no graphics API, 2 output not written, 3 project not loaded,
     // 4 a layer or an effect in error (--strict)
@@ -99,6 +110,33 @@ int main(int argc, char *argv[])
         std::printf("NDI: %s\nOMT: %s\n", qPrintable(n.ok ? n.path : n.error), qPrintable(o.ok ? o.path : o.error));
         return n.ok && o.ok ? 0 : 5;
     }
+
+#ifdef NYXMAP_CHECK_QT_MULTIMEDIA
+    if (cli.isSet(multimediaOpt)) {
+        QVideoSink sink;
+        QMediaPlayer player;
+        QObject::connect(&sink, &QVideoSink::videoFrameChanged, &app, [&](const QVideoFrame &frame) {
+            if (frame.isValid()) {
+                std::puts("Qt Multimedia decoded a video frame");
+                app.exit(0);
+            }
+        });
+        QObject::connect(&player, &QMediaPlayer::errorOccurred, &app, [&](QMediaPlayer::Error, const QString &error) {
+            std::fprintf(stderr, "Qt Multimedia: %s\n", qPrintable(error));
+            app.exit(6);
+        });
+        QTimer::singleShot(15000, &app, [&] {
+            std::fputs("Qt Multimedia: no video frame within 15 seconds\n", stderr);
+            app.exit(6);
+        });
+        QTimer::singleShot(0, &app, [&] {
+            player.setVideoSink(&sink);
+            player.setSource(QUrl::fromLocalFile(cli.value(multimediaOpt)));
+            player.play();
+        });
+        return app.exec();
+    }
+#endif
 
     registerWebPages(); // the Web Page generator's browser (Qt WebEngine), before any project is opened
 

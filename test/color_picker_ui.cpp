@@ -4,7 +4,10 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QGridLayout>
+#include <QLabel>
 #include <QSettings>
+#include <QStackedLayout>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -57,11 +60,28 @@ int main(int argc, char **argv)
     for (ColorPicker::View view : {ColorPicker::RGB, ColorPicker::HSV, ColorPicker::Wheel, ColorPicker::Palette, ColorPicker::HSL})
         following.setView(view);
     check(edits == 0 && following.color() == original, "view changes preserve exact RGBA without emitting edits");
-    auto fields = following.findChildren<SliderField *>();
-    check(fields.size() >= 4 && near(fields[0]->value(), 120) && near(fields[1]->value(), 100) && near(fields[2]->value(), 50),
+    // The wheel has its own alpha slider. Read only the active numeric page.
+    auto *pages = following.findChild<QStackedLayout *>();
+    auto *page = pages ? pages->currentWidget() : nullptr;
+    auto *channels = page ? qobject_cast<QGridLayout *>(page->layout()) : nullptr;
+    auto field = [&](int row) -> SliderField * {
+        auto *item = channels ? channels->itemAtPosition(row, 1) : nullptr;
+        return item ? qobject_cast<SliderField *>(item->widget()) : nullptr;
+    };
+    QString channelLabels;
+    for (int row = 0; row < 4; ++row) {
+        auto *item = channels ? channels->itemAtPosition(row, 0) : nullptr;
+        auto *label = item ? qobject_cast<QLabel *>(item->widget()) : nullptr;
+        if (label) channelLabels += label->text();
+    }
+    check(channelLabels == QStringLiteral("HSLA"), "the active HSL page labels its four channels");
+    check(field(0) && field(1) && field(2) &&
+              near(field(0)->value(), 120) && near(field(1)->value(), 100) && near(field(2)->value(), 50),
           "HSL displays hue, saturation percent and lightness percent");
+    check(field(3) && near(field(3)->value(), 40), "HSL displays alpha as a percentage");
     auto edit = [&](int channel, double value) {
-        auto *spin = fields[channel]->findChild<QDoubleSpinBox *>();
+        auto *slider = field(channel);
+        auto *spin = slider ? slider->findChild<QDoubleSpinBox *>() : nullptr;
         check(spin != nullptr, "HSL channel has an editable numeric value");
         if (spin) spin->setValue(value);
     };

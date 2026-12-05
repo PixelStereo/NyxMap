@@ -308,7 +308,7 @@ public:
 
 private:
     struct RhiData;
-    std::unique_ptr<RhiData> m_rhi;
+    std::shared_ptr<RhiData> m_rhi;
     struct Vertex {
         float p[3], n[3], uv[2];
     };

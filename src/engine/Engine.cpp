@@ -298,8 +298,9 @@ void Engine::renderLoop()
         const qint64 periodNs = uncapped ? 0 : qint64(1e9 / std::clamp(hz, 1.0, 1000.0));
 
         const qint64 t0 = FrameTiming::nowNs();
+        m_inlinePresentNs = 0;
         frame(nextDt());
-        const qint64 t1 = FrameTiming::nowNs();
+        const qint64 t1 = FrameTiming::nowNs() - m_inlinePresentNs;
         const bool presented = presentViewports(!uncapped);
         const qint64 t2 = FrameTiming::nowNs();
         m_frameTiming.noteFrame(t0, t1, t2, periodNs, presented);

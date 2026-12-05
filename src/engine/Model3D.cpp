@@ -3,6 +3,7 @@
 #include <QtGlobal>
 #include <utility>
 #include <map>
+#include <tuple>
 
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
@@ -861,8 +862,15 @@ std::vector<Model3D::RhiDraw> Model3D::rhiDraws(QRhi *rhi, QRhiResourceUpdateBat
     std::vector<RhiDraw> out;
     if (!rhi) return out;
     if (m_rhi && m_rhi->rhi != rhi) m_rhi.reset();
+    using PrimitiveKey = std::tuple<QRhi *, QString, int, bool>;
+    static thread_local std::map<PrimitiveKey, std::weak_ptr<RhiData>> primitiveBuffers;
+    const PrimitiveKey key{rhi, m_path.section('/', -1), m_detail, m_smooth};
+    if (!m_rhi && m_primitive) {
+        const auto found = primitiveBuffers.find(key);
+        if (found != primitiveBuffers.end()) m_rhi = found->second.lock();
+    }
     if (!m_rhi) {
-        m_rhi = std::make_unique<RhiData>();
+        m_rhi = std::make_shared<RhiData>();
         m_rhi->rhi = rhi;
         for (Mesh &m : m_meshes) {
             RhiData::MeshBuffers b;
@@ -898,6 +906,11 @@ std::vector<Model3D::RhiDraw> Model3D::rhiDraws(QRhi *rhi, QRhiResourceUpdateBat
                 t.reset();
             }
             m_rhi->textures.push_back(std::move(t));
+        }
+        if (m_primitive) {
+            for (auto it = primitiveBuffers.begin(); it != primitiveBuffers.end();)
+                it = it->second.expired() ? primitiveBuffers.erase(it) : std::next(it);
+            primitiveBuffers.insert_or_assign(key, m_rhi);
         }
     }
     auto image = [&](int index) -> QRhiTexture * { return index >= 0 && size_t(index) < m_rhi->textures.size() ? m_rhi->textures[size_t(index)].get() : nullptr; };

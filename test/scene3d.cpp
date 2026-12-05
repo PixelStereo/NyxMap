@@ -94,6 +94,15 @@ private:
 // 3D scenes (Model3D.h): a group whose picture its models make, seen by its camera, under its lights
 int runScene3dTests(Engine &engine)
 {
+    if (qEnvironmentVariableIntValue("NYXMAP_TEST_REQUIRE_HARDWARE_GPU") != 0) {
+        SceneProbe hardware;
+        const QString device = hardware.renderer();
+        if (!hardware.ok() || device.isEmpty() || softDevice(device)) {
+            std::printf("FAIL scene3d: physical GPU required, found %s\n", qPrintable(device));
+            return 1;
+        }
+        std::printf("scene3d physical GPU: %s\n", qPrintable(device));
+    }
     int failures = 0;
     QElapsedTimer clock; // seconds on every line: where a slow machine (a CI runner) spends its time
     clock.start();
@@ -149,6 +158,27 @@ int runScene3dTests(Engine &engine)
         const bool ok = Model3D::isModelFile(path) && Model3D::isPrimitivePath(path) && shape.load(path, &error) &&
                         shape.meshCount() == 1 && shape.triangleCount() >= 2;
         if (!ok) std::printf("FAIL scene3d: built-in primitive %s\n", qPrintable(name)), ++failures;
+    }
+    // Distinct layers using the same primitive can submit one instanced draw.
+    if (auto device = rhidevice::create()) {
+        Model3D a, b;
+        const QString sphere = Model3D::primitivePath(QStringLiteral("Sphere"));
+        if (a.load(sphere, &error) && b.load(sphere, &error)) {
+            QRhiCommandBuffer *cb = nullptr;
+            if (device->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess) {
+                auto *uploads = device->nextResourceUpdateBatch();
+                const auto first = a.rhiDraws(device.get(), uploads, nullptr, false, false);
+                const auto second = b.rhiDraws(device.get(), uploads, nullptr, false, false);
+                check(first.size() == 1 && second.size() == 1 && first[0].vertices == second[0].vertices &&
+                          first[0].indices == second[0].indices, "equal primitives share GPU geometry");
+                b.setDetail(2);
+                const auto detailed = b.rhiDraws(device.get(), uploads, nullptr, false, false);
+                check(first.size() == 1 && detailed.size() == 1 && first[0].vertices != detailed[0].vertices,
+                      "changing a primitive's detail keeps the other instance's geometry");
+                cb->resourceUpdate(uploads);
+                device->endOffscreenFrame();
+            } else check(false, "begin frame for primitive geometry sharing");
+        } else check(false, "load primitives for GPU geometry sharing");
     }
     // As few triangles as the shape needs: a mesh that costs nothing unless it is asked to
     {
@@ -539,6 +569,16 @@ int runScene3dTests(Engine &engine)
             check(engine.setSceneEnvironment(engine.indexOfId(lit), hdri, &error, Engine::kStageHdrFile), "the HDR file as read");
             const QColor full = at(32, 32);
             check(full.lightness() > clipped.lightness() + 10, "the unclipped HDR lights more than its clipped picture");
+            for (int k = 0; k < 5; ++k) engine.renderFrame(); // let the static scene and environment caches settle
+            const QString bluePath = dir.path() + "/blue8.hdr";
+            QFile blue(bluePath);
+            check(blue.open(QIODevice::WriteOnly), "write a same-size HDR replacement");
+            blue.write("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n");
+            for (int k = 0; k < 8; ++k) blue.write(QByteArray::fromHex("10108084"));
+            blue.close();
+            check(engine.setLayerFile(hi, bluePath, &error), "replace the HDR on the same layer");
+            const QColor replaced = at(32, 32);
+            check(replaced.blue() > replaced.red() + 10, "a same-size HDR replacement updates the cached lighting");
             engine.setSceneEnvironment(engine.indexOfId(lit), sky, &error);
         }
         const QString envProject = dir.path() + "/environment.nyxmap";

@@ -29,7 +29,7 @@ public:
     // blurred levels; linear: its values are linear light (an HDR file as read), else display encoded.
     QRhiTexture *draw(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u, const SceneSettings &s, const std::vector<Scene3D::Item> &items,
                       const std::vector<Scene3D::Lamp> &lamps, int w, int h, const Scene3DQuality &quality = {},
-                      QRhiTexture *environment = nullptr, bool environmentLinear = false);
+                      QRhiTexture *environment = nullptr, bool environmentLinear = false, quint64 environmentRevision = 0);
     QRhi *rhiOwner() const; // the QRhi it draws with
     // Triangles it drew in its last frame
     int triangles() const { return m_triangles; }
@@ -39,7 +39,7 @@ private:
     // nothing, after a few that let the reflections settle. A layer's picture on a model can change at any frame
     QRhiTexture *drawNow(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *u, const SceneSettings &s, const std::vector<Scene3D::Item> &items, // with their materials resolved
                          const std::vector<Scene3D::Lamp> &lamps, int w, int h, const Scene3DQuality &quality, QRhiTexture *environment,
-                         bool environmentLinear);
+                         bool environmentLinear, quint64 environmentRevision);
     std::vector<Scene3D::Item> withMaterials(QRhiResourceUpdateBatch *u, const std::vector<Scene3D::Item> &items);
     struct Impl;
     std::unique_ptr<Impl> d;

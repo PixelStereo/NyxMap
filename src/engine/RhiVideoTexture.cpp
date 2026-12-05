@@ -7,7 +7,6 @@
 
 extern "C" {
 #include <libavutil/frame.h>
-#include <libavutil/hwcontext.h>
 }
 
 #include <QFile>
@@ -170,39 +169,34 @@ RhiVideoTexture::RhiVideoTexture(QRhi *rhi) : d(std::make_unique<Impl>(rhi))
 
 RhiVideoTexture::~RhiVideoTexture() = default;
 
-bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
+RhiVideoTexture::Upload RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
 {
-    if (!f.layout || !cb) return false;
+    if (!f.layout || !cb) return Upload::Failed;
     const VideoLayout &L = *f.layout;
-    if (L.planeCount < 1 || L.planeCount > 4 || !d->ensureTarget(L.width, L.height)) return false;
+    if (L.planeCount < 1 || L.planeCount > 4 || !d->ensureTarget(L.width, L.height)) return Upload::Failed;
     const bool hap = L.mode >= VideoLayout::Mode::HapRgb;
     QRhiResourceUpdateBatch *u = d->rhi->nextResourceUpdateBatch();
     QRhiTexture *planeTex[4] = {nullptr, nullptr, nullptr, nullptr};
     if (L.surface) { // on the GPU already
         if (!d->surface.take(cb, f)) {
             u->release();
-            // The held frame can still be displayed on devices that refuse its native surface.
-            if (!f.av || !f.av->hw_frames_ctx) return false;
-            VideoFrame download;
-            download.av = av_frame_alloc();
-            if (!download.av || av_hwframe_transfer_data(download.av, f.av, 0) < 0 ||
-                av_frame_copy_props(download.av, f.av) < 0) return false;
-            download.layout = VideoDecoder::layoutOf(download.av);
-            if (!download.layout) return false;
-            VideoDecoder::refuseSurface(f.av);
-            return upload(cb, download);
+            if (!f.av || !f.av->hw_frames_ctx) return Upload::Failed;
+            // Subsequent frames use the decoder's CPU-compatible delivery path.
+            if (VideoDecoder::refuseSurface(f.av))
+                qWarning("Video: native surface import failed; the decoder will transfer subsequent frames");
+            return Upload::SurfaceRejected;
         }
         for (int p = 0; p < L.planeCount; ++p) planeTex[p] = d->surface.plane(p);
     } else {
         if (f.staging >= 0) { // staging buffers from the decoders (the renderer hands none)
             u->release();
-            return false;
+            return Upload::Failed;
         }
         for (int p = 0; p < L.planeCount; ++p) {
             const VideoLayout::Plane &pl = L.plane[p];
             if (!d->ensurePlane(p, pl)) {
                 u->release();
-                return false;
+                return Upload::Failed;
             }
             // From the decoder's own frame (rows of its own length) or packed at the layout's offsets
             const bool own = f.bytes.empty() && f.av && !compressed(pl.texels);
@@ -212,7 +206,7 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
                 const ptrdiff_t stride = f.av->linesize[p];
                 if (!data || size_t(std::abs(stride)) < pl.rowBytes) {
                     u->release();
-                    return false;
+                    return Upload::Failed;
                 }
                 if (stride < 0) {
                     QByteArray packed(qsizetype(pl.size), Qt::Uninitialized);
@@ -228,7 +222,7 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
             } else {
                 if (pl.offset > f.bytes.size() || pl.size > f.bytes.size() - pl.offset || !pl.size) {
                     u->release();
-                    return false;
+                    return Upload::Failed;
                 }
                 sub = QRhiTextureSubresourceUploadDescription(f.bytes.data() + pl.offset, quint32(pl.size));
                 if (!compressed(pl.texels)) sub.setDataStride(quint32(pl.rowBytes));
@@ -278,9 +272,12 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
     c[60] = float(mode);
     c[61] = L.alpha ? 1.0f : 0.0f;
     c[62] = rhidevice::ndcFlip(d->rhi);
+    // NV12, P010 and other semiplanar layouts put both chroma channels at the same sample position.
+    c[63] = L.mode == VideoLayout::Mode::Yuv && L.srcPlane[1] >= 0 && L.srcPlane[1] == L.srcPlane[2] &&
+            c[33] == 0 && c[34] == 0 ? 1.0f : 0.0f;
     if (std::any_of(tex, tex + 4, [](QRhiTexture *t) { return !t; }) || !d->ensurePipeline(tex)) {
         u->release();
-        return false;
+        return Upload::Failed;
     }
     u->updateDynamicBuffer(d->ubuf.get(), 0, sizeof c, c);
     cb->beginPass(d->rt.get(), Qt::black, {1.0f, 0}, u);
@@ -291,7 +288,7 @@ bool RhiVideoTexture::upload(QRhiCommandBuffer *cb, const VideoFrame &f)
     cb->endPass();
     ++d->uploads;
     d->previousOut.reset();
-    return true;
+    return Upload::Converted;
 }
 
 QRhiTexture *RhiVideoTexture::texture() const

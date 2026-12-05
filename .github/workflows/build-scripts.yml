@@ -93,7 +93,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: ./build.sh --no-run --accept-ndi-license --accept-touchengine-license (runs build.ps1)
         shell: bash
-        run: ./build.sh --no-run --accept-ndi-license --accept-touchengine-license
+        run: |
+          SECONDS=0
+          ./build.sh --no-run --accept-ndi-license --accept-touchengine-license
+          printf 'First Windows build including setup and deployment: %s s\n' "$SECONDS"
+      - name: Windows rebuild without changes
+        shell: bash
+        run: |
+          SECONDS=0
+          ./build.sh --no-run --accept-ndi-license --accept-touchengine-license
+          printf 'Windows rebuild including configure and deployment: %s s\n' "$SECONDS"
       - name: The program, Qt, FFmpeg, NDI and OMT are there
         shell: pwsh
         run: |

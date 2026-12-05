@@ -130,7 +130,7 @@ void Engine::updateSource(Layer &l, double dt)
 {
     // An image has no time: uploaded paused or not (its previous texture is already gone)
     if (!l.pendingImage.isNull()) {
-        if (m_rhi) m_rhi->imageArrived(l.id, l.pendingImage, l.pendingAutoImage); // the QRhi renderer's own picture of it
+        if (m_rhi) m_rhi->imageArrived(l.id, l.pendingImage, l.pendingAutoImage, !l.pendingHdr.empty()); // the QRhi renderer's own picture of it
         l.pendingImage = QImage();
         l.renderPaused = true; // seen at once, even while paused
         l.pendingAutoImage = QImage();
@@ -965,38 +965,39 @@ void Engine::frame(double dt)
             }
             m_rhi->setSceneViews(std::move(views));
         }
-        m_rhi->render(rc, m_threaded);
+        m_rhi->render(rc, true);
+        uint64_t heldNs = 0;
+        uint64_t holdStart = lockAcquired;
         if (m_threaded) {
             // The GPU's wait (nearly half of a frame on Metal) and the read-backs: not under the lock, the interface
             // reads and writes the engine meanwhile. The tasks asked for the render thread are served while it is taken back.
             m_renderLayerIndexActive = false; // the frame's layer index is only for what the frame reads: a layer made meanwhile is found
+            heldNs = RealtimeTiming::nowNs() - holdStart;
             m_mutex.unlock();
-            m_rhi->finishRender();
+        }
+        m_rhi->finishRender();
+        if (m_threaded) {
             while (!m_mutex.tryLock(2)) {
                 runPendingTasks();
                 if (m_quit) return;
             }
+            holdStart = RealtimeTiming::nowNs();
         }
+        const auto previews = m_rhi->takePreviews();
         std::map<int, std::array<float, 3>> listenedColors;
         bool sourcePreviewGiven = false;
         {
             std::array<QImage, 4> images;
             std::array<quint64, 4> ids{};
             QImage composition;
-            for (const auto &p : m_rhi->takePreviews()) {
+            for (const auto &p : previews) {
                 if (p.slot >= compositionSlot) { // the mapping view
                     composition = QImage(reinterpret_cast<const uchar *>(p.pixels.constData()), p.size.width(), p.size.height(),
                                          p.size.width() * 4, QImage::Format_RGBA8888)
                                       .copy();
                     continue;
                 }
-                if (p.slot >= publishSlot) {
-                    const size_t k = size_t(p.slot - publishSlot);
-                    if (k >= published.size()) continue;
-                    const auto *px = reinterpret_cast<const unsigned char *>(p.pixels.constData());
-                    m_publishing.submitPixels(published[k], px, p.size.width(), p.size.height(), m_fps.load(), atc[k]);
-                    continue;
-                }
+                if (p.slot >= publishSlot) continue; // convert and submit the owned readback after releasing the engine lock
                 if (p.slot >= sourcePreviewSlot) {
                     QImage img(reinterpret_cast<const uchar *>(p.pixels.constData()), p.size.width(), p.size.height(), QImage::Format_RGBA8888);
                     std::lock_guard<std::mutex> lk(m_previewMutex);
@@ -1057,8 +1058,17 @@ void Engine::frame(double dt)
             m_mappingRevision = mappingRevision;
         }
         m_renderLayerIndexActive = false;
+        const auto fps = m_fps.load();
+        heldNs += RealtimeTiming::nowNs() - holdStart;
         m_mutex.unlock();
-        m_renderLockHold.record(RealtimeTiming::nowNs() - lockAcquired);
+        m_renderLockHold.record(heldNs);
+        for (const auto &p : previews) {
+            if (p.slot < publishSlot || p.slot >= compositionSlot) continue;
+            const size_t k = size_t(p.slot - publishSlot);
+            if (k >= published.size()) continue;
+            const auto *px = reinterpret_cast<const unsigned char *>(p.pixels.constData());
+            m_publishing.submitPixels(published[k], px, p.size.width(), p.size.height(), fps, atc[k]);
+        }
         m_publishing.follow(publish, m_rhi->rhi()); // the settings take effect at the next frame
         ++m_frameCount;
     }
@@ -1089,6 +1099,9 @@ QJsonObject Engine::frameTimingJson() const
     o["audio_callback_lifetime"] = realtime(m_audio->callbackTiming());
     o["render_lock_wait_lifetime"] = realtime(m_renderLockWait.snapshot());
     o["render_lock_hold_lifetime"] = realtime(m_renderLockHold.snapshot());
+    o["render_gpu_wait_lifetime"] = realtime(m_renderGpuWait.snapshot());
+    o["direct_output_frames_lifetime"] = double(m_directOutputFrames.load(std::memory_order_relaxed));
+    o["render_gpu_time_lifetime"] = realtime(m_renderGpuTime.snapshot());
     o["interaction_events_dropped_lifetime"] = double(m_interactionRunner.droppedEvents());
     // The pace the render keeps: the frame rate asked, else the output window's screen, else the main screen's
     const double rate = effectiveRender().frameRate;

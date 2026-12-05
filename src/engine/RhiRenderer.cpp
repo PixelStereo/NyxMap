@@ -15,6 +15,11 @@
 #include "RhiResources.h"
 #include "RhiScene.h"
 #include "RhiVideoTexture.h"
+#include "RhiVideoSurface.h"
+
+extern "C" {
+#include <libavutil/buffer.h>
+}
 #include "SourceColor.h"
 #include "TestCard.h"
 #include "TextWriting.h"
@@ -74,6 +79,8 @@ struct RhiRenderer::Impl {
     Engine &e;
     std::unique_ptr<QRhi> rhi;
     QRhiCommandBuffer *cb = nullptr;
+    bool profileGpu = false;
+    bool ownsSharedVideoDevice = false;
     std::unique_ptr<QRhiBuffer> flip, gridIndices, quadIndices, fullMesh;
     int gridIndexCount = 0;
     std::vector<std::unique_ptr<QRhiBuffer>> ubufs; // 256 bytes each, a new one per draw within a frame
@@ -93,6 +100,7 @@ struct RhiRenderer::Impl {
         std::unique_ptr<QRhiTexture> autoImage; // a picture with an uncommon ICC profile, converted to sRGB (the "auto" source colour)
         QSize autoSize;
         std::unique_ptr<QRhiTexture> hdr; // an HDR file's pixels, in floats
+        quint64 hdrRevision = 0;
         QRhiTexture *incoming = nullptr; // what the layer shows once its source transition is over (the held frame, until it is drawn again)
         std::unique_ptr<QRhiTexture> card; // a viewport's test card, still (TestCard.h)
         QString cardKey;
@@ -154,6 +162,9 @@ struct RhiRenderer::Impl {
     };
     std::vector<std::unique_ptr<PreviewRead>> openReads;
     bool frameOpen = false;
+    quint64 frameViewport = 0;
+    quint64 submittedViewport = 0;
+    bool submittedPicture = false;
     struct ScenePreview {
         std::unique_ptr<RhiScene> renderer;
         PreviewPicture picture;
@@ -167,6 +178,9 @@ struct RhiRenderer::Impl {
     bool capturePresented = false;
     std::map<const Layer *, RLayer> outgoing; // the sources a transition is leaving, by the layer that held them
     RhiTarget compositionOut;
+    quint64 hdrRevision = 0;
+    bool compositionCurrent = false;
+    bool rendered = false;
     RhiTarget fixtureResult;
     std::unique_ptr<QRhiTexture> fixtureCoordinates;
     quint64 fixtureRevision = 0;
@@ -452,9 +466,18 @@ struct RhiRenderer::Impl {
         case SourceType::Video:
             if (l.video) {
                 if (!r.video) r.video = std::make_unique<RhiVideoTexture>(rhi.get());
-                if (!l.frameUploaded && l.frame.layout && r.video->upload(cb, l.frame)) {
-                    ++r.videoSerial;
-                    l.frameUploaded = true;
+                if (!l.frameUploaded && l.frame.layout) {
+                    const auto uploaded = r.video->upload(cb, l.frame);
+                    if (uploaded == RhiVideoTexture::Upload::Converted) {
+                        ++r.videoSerial;
+                        l.frameUploaded = true;
+                    } else if (uploaded == RhiVideoTexture::Upload::SurfaceRejected) {
+                        l.frameUploaded = true; // hold the previous picture until the decoder supplies a replacement
+                        if (!l.video->isLive()) {
+                            const double frameStep = 1.0 / std::max(1.0, l.video->fps());
+                            l.video->seek(l.atEnd() ? std::max(0.0, l.clock - frameStep) : l.clock);
+                        }
+                    }
                 }
                 tex = r.video->texture();
                 if (tex) size = tex->pixelSize();
@@ -1134,7 +1157,7 @@ struct RhiRenderer::Impl {
         const Layer *l = e.layer(e.indexOfId(id));
         if (stage == 0 && r.preFx) return r.preFx;
         if (stage > 0 && l && size_t(stage) < r.stage.size() && l->stagesWanted.count(stage) && r.stage[size_t(stage)]) return r.stage[size_t(stage)];
-        if (stage == Engine::kStageHdrFile) return r.hdr ? r.hdr.get() : r.final; // the HDR file as read
+        if (stage == Engine::kStageHdrFile) return l && l->type == SourceType::Image && r.hdr ? r.hdr.get() : r.final; // the HDR file as read
         return r.final;
     }
     // The pictures that models carry (laid on them, or pushing their points) as textures of this QRhi
@@ -1157,8 +1180,11 @@ struct RhiRenderer::Impl {
         resolveScenePictures(items);
         const Layer *environment = g.sceneEnvironment ? e.layer(e.indexOfId(g.sceneEnvironment)) : nullptr;
         QRhiTexture *envTexture = environment ? stageTexture(environment->id, g.sceneEnvironmentStage) : nullptr;
-        const bool linear = environment && g.sceneEnvironmentStage == Engine::kStageHdrFile && layers.count(environment->id) && layers[environment->id].hdr;
-        QRhiTexture *picture = r.scene->draw(cb, take(), e.placedCamera(g), items, lamps, e.m_compSize.width(), e.m_compSize.height(), e.m_quality3d, envTexture, linear);
+        const auto source = environment ? layers.find(environment->id) : layers.end();
+        const bool linear = source != layers.end() && envTexture && envTexture == source->second.hdr.get();
+        const quint64 revision = linear ? source->second.hdrRevision : 0;
+        QRhiTexture *picture = r.scene->draw(cb, take(), e.placedCamera(g), items, lamps, e.m_compSize.width(), e.m_compSize.height(),
+                                            e.m_quality3d, envTexture, linear, revision);
         g.sceneComputed = r.scene->triangles();
         if (picture) processLayer(g, r, picture, picture->pixelSize(), true, rc);
     }
@@ -1314,12 +1340,8 @@ struct RhiRenderer::Impl {
         dim(r.out, level);
     }
 
-    // The viewport's picture into its window: a triangle over the swapchain's backbuffer, the picture sampled as it is
-    bool present(quint64 viewport, QWindow *window, bool waitForDisplay)
+    QRhiCommandBuffer *beginOutput(quint64 viewport, QWindow *window, bool waitForDisplay)
     {
-        const auto found = layers.find(viewport);
-        if (!window || found == layers.end() || !found->second.final || !presentFlip) return false;
-        QRhiTexture *picture = found->second.final;
         Output &o = outputs[viewport];
         if (o.window != window || !o.sc) {
             o = Output();
@@ -1337,16 +1359,24 @@ struct RhiRenderer::Impl {
             o.resize = true;
         }
         if (o.resize || o.sc->currentPixelSize() != o.sc->surfacePixelSize()) {
-            if (!o.sc->createOrResize()) return false;
+            if (!o.sc->createOrResize()) return nullptr;
             o.resize = false;
         }
         QRhi::FrameOpResult status = rhi->beginFrame(o.sc.get());
         if (status == QRhi::FrameOpSwapChainOutOfDate) {
-            if (!o.sc->createOrResize()) return false;
+            if (!o.sc->createOrResize()) return nullptr;
             status = rhi->beginFrame(o.sc.get());
         }
-        if (status != QRhi::FrameOpSuccess) return false;
-        QRhiCommandBuffer *pcb = o.sc->currentFrameCommandBuffer();
+        if (status != QRhi::FrameOpSuccess) return nullptr;
+        return o.sc->currentFrameCommandBuffer();
+    }
+
+    bool drawOutput(quint64 viewport, QRhiCommandBuffer *pcb)
+    {
+        const auto found = layers.find(viewport);
+        if (found == layers.end() || !found->second.final || !presentFlip) return false;
+        QRhiTexture *picture = found->second.final;
+        Output &o = outputs.at(viewport);
         QRhiShaderResourceBindings *srb = res().bindings({{15, QRhiShaderResourceBinding::VertexStage, presentFlip.get()},
                                                           {1, QRhiShaderResourceBinding::FragmentStage, nullptr, picture, res().linear()}});
         if (!o.ps && srb) {
@@ -1372,8 +1402,10 @@ struct RhiRenderer::Impl {
                 const auto it = outputs.find(viewport);
                 if (it != outputs.end()) {
                     const QImage::Format format = result->format == QRhiTexture::BGRA8 ? QImage::Format_ARGB32 : QImage::Format_RGBA8888;
-                    it->second.last = QImage(reinterpret_cast<const uchar *>(result->data.constData()), result->pixelSize.width(),
-                                             result->pixelSize.height(), format).convertToFormat(QImage::Format_RGBA8888);
+                    const QImage pixels(reinterpret_cast<const uchar *>(result->data.constData()), result->pixelSize.width(),
+                                        result->pixelSize.height(), format);
+                    it->second.last = format == QImage::Format_RGBA8888 ? pixels.copy()
+                                                                       : pixels.convertToFormat(QImage::Format_RGBA8888);
                 }
                 delete result;
             };
@@ -1381,8 +1413,39 @@ struct RhiRenderer::Impl {
             u->readBackTexture(QRhiReadbackDescription(), result);
             pcb->resourceUpdate(u);
         }
-        rhi->endFrame(o.sc.get());
-        return !o.ps ? false : true;
+        return o.ps != nullptr;
+    }
+
+    bool present(quint64 viewport, QWindow *window, bool waitForDisplay)
+    {
+        if (submittedViewport == viewport) {
+            submittedViewport = 0;
+            return submittedPicture;
+        }
+        const auto found = layers.find(viewport);
+        if (!window || found == layers.end() || !found->second.final) return false;
+        QRhiCommandBuffer *pcb = beginOutput(viewport, window, waitForDisplay);
+        if (!pcb) return false;
+        const bool drawn = drawOutput(viewport, pcb);
+        const bool submitted = rhi->endFrame(outputs.at(viewport).sc.get()) == QRhi::FrameOpSuccess;
+        return drawn && submitted;
+    }
+
+    quint64 directOutput()
+    {
+        if (!e.m_threaded || capturePresented || !previewRequests.empty() || !sceneViews.empty() ||
+            !e.m_fixturePoints.empty()) return 0;
+        quint64 viewport = 0;
+        for (const auto &layer : e.m_layers) {
+            if (!layer->isViewport) continue;
+            const quint64 id = layer->id;
+            if (e.m_publishing.wantsShare(id, PublishKind::Spout) || e.m_publishing.wantsShare(id, PublishKind::Syphon)) return 0;
+            const auto out = e.m_outWindows.find(id);
+            if (out == e.m_outWindows.end() || !out->second.window || !out->second.exposed) continue;
+            if (viewport) return 0;
+            viewport = id;
+        }
+        return viewport;
     }
 
     void recordShares()
@@ -1405,6 +1468,15 @@ struct RhiRenderer::Impl {
                     e.m_publishing.recordShare(layer->id, kind, cb, target.texture());
             }
         }
+    }
+
+    void compositeOutput(double level)
+    {
+        std::vector<Layer *> top;
+        for (const auto &layer : e.m_layers)
+            if (!layer->parent && !layer->isViewport) top.push_back(layer.get());
+        compositionOut.ensure(rhi.get(), e.m_compSize);
+        composite(compositionOut, top, QRectF(0, 0, 1, 1), QColor(0, 0, 0, 255), 0, 0, level);
     }
 
     void sampleFixtures()
@@ -1518,6 +1590,7 @@ RhiRenderer::RhiRenderer(Engine &engine) : d(std::make_unique<Impl>(engine)) {}
 RhiRenderer::~RhiRenderer()
 {
     if (!d->rhi) return;
+    if (d->ownsSharedVideoDevice) VideoDecoder::setSharedHardwareDevice(nullptr);
     if (d->pending) d->pending->release();
     if (!d->rhi->isDeviceLost()) d->rhi->finish();
     d->outputs.clear(); // swapchains before the QRhi
@@ -1546,7 +1619,9 @@ QRhi *RhiRenderer::rhi() const { return d->rhi.get(); }
 bool RhiRenderer::init(QString *err)
 {
     QString backend;
-    d->rhi = rhidevice::create({}, &backend);
+    d->profileGpu = qEnvironmentVariableIsSet("NYXMAP_PROFILE_GPU");
+    const QRhi::Flags flags = d->profileGpu ? QRhi::Flags(QRhi::EnableDebugMarkers | QRhi::EnableTimestamps) : QRhi::Flags{};
+    d->rhi = rhidevice::create(flags, &backend);
     if (!d->rhi) {
         if (err) *err = QStringLiteral("No QRhi backend (Metal, Direct3D 11, Vulkan) on this machine");
         return false;
@@ -1563,8 +1638,21 @@ bool RhiRenderer::init(QString *err)
         d->e.m_gpuDxt = rhi->isTextureFormatSupported(QRhiTexture::BC1) && rhi->isTextureFormatSupported(QRhiTexture::BC3);
         d->e.m_gpuBptc = rhi->isTextureFormatSupported(QRhiTexture::BC7) && rhi->isTextureFormatSupported(QRhiTexture::BC6H);
         VideoDecoder::setGpuFormats(d->e.m_gpuDxt, d->e.m_gpuBptc);
-        // Hardware-decoded frames sampled where they were decoded (macOS: VideoToolbox's surfaces as Metal textures)
-        VideoDecoder::setZeroCopy(rhi->backend() == QRhi::Metal);
+        // Metal imports VideoToolbox surfaces. The opt-in D3D11 path keeps frames on the renderer's device.
+        bool gpuSurfaces = rhi->backend() == QRhi::Metal;
+#ifdef Q_OS_WIN
+        if (qEnvironmentVariableIntValue("NYXMAP_D3D11_VIDEO_SURFACES") != 0 &&
+            VideoDecoder::hardwareDecoding() && !rhidevice::isVirtualDevice(rhi)) {
+            AVBufferRef *device = RhiVideoSurface::decoderDevice(rhi);
+            if (device) {
+                VideoDecoder::setSharedHardwareDevice(device);
+                d->ownsSharedVideoDevice = true;
+                av_buffer_unref(&device);
+                gpuSurfaces = true;
+            }
+        }
+#endif
+        VideoDecoder::setZeroCopy(gpuSurfaces);
         qInfo().noquote() << "Compressed textures: DXT" << (d->e.m_gpuDxt ? "yes" : "no") << "- BPTC"
                           << (d->e.m_gpuBptc ? "yes" : "no (Hap R and Hap HDR decoded on the CPU)");
     }
@@ -1616,13 +1704,15 @@ void RhiRenderer::hdrArrived(quint64 layer, const std::vector<float> &pixels, QS
     QRhiTextureSubresourceUploadDescription sub(pixels.data(), quint32(size.width()) * size.height() * 4 * sizeof(float));
     sub.setSourceSize(size);
     d->batch()->uploadTexture(r.hdr.get(), QRhiTextureUploadDescription({0, 0, sub}));
+    r.hdrRevision = ++d->hdrRevision;
 }
 
-void RhiRenderer::imageArrived(quint64 layer, const QImage &image, const QImage &autoImage)
+void RhiRenderer::imageArrived(quint64 layer, const QImage &image, const QImage &autoImage, bool hasHdr)
 {
     if (!d->rhi || image.isNull()) return;
     d->adoptOutgoing(layer); // a transition just begun: the picture shown so far goes with the outgoing source
     Impl::RLayer &r = d->layers[layer];
+    if (!hasHdr) r.hdr.reset();
     d->uploadPicture(r, image);
     if (autoImage.isNull()) r.autoImage.reset();
     else d->uploadPictureTo(r.autoImage, r.autoSize, autoImage);
@@ -1630,7 +1720,18 @@ void RhiRenderer::imageArrived(quint64 layer, const QImage &image, const QImage 
 
 void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
 {
-    if (!d->rhi || d->rhi->beginOffscreenFrame(&d->cb) != QRhi::FrameOpSuccess) {
+    d->submittedViewport = 0;
+    d->frameViewport = 0;
+    d->cb = nullptr;
+    if (d->rhi) {
+        const quint64 viewport = d->directOutput();
+        if (viewport) {
+            const bool syncToDisplay = d->e.effectiveRender().frameRate != Engine::RenderSettings::UncappedFrameRate;
+            d->cb = d->beginOutput(viewport, d->e.m_outWindows.at(viewport).window, syncToDisplay);
+            if (d->cb) d->frameViewport = viewport;
+        }
+    }
+    if (!d->cb && (!d->rhi || d->rhi->beginOffscreenFrame(&d->cb) != QRhi::FrameOpSuccess)) {
         d->previewPictures.clear();
         d->fixtureColors.clear();
         return;
@@ -1666,12 +1767,11 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
             if (vp->isViewport) only.insert(vp->id);
         d->renderPass(rc, level, &only);
     }
-    // The whole composition (the interface's preview)
-    std::vector<Layer *> top;
-    for (auto &l : d->e.m_layers)
-        if (!l->parent && !l->isViewport) top.push_back(l.get());
-    d->compositionOut.ensure(d->rhi.get(), d->e.m_compSize);
-    d->composite(d->compositionOut, top, QRectF(0, 0, 1, 1), QColor(0, 0, 0, 255), 0, 0, level);
+    d->compositionCurrent = !d->e.m_fixturePoints.empty() ||
+        std::any_of(d->previewRequests.begin(), d->previewRequests.end(), [](const PreviewRequest &request) {
+            return request.id == 0;
+        });
+    if (d->compositionCurrent) d->compositeOutput(level);
     d->sampleFixtures();
     d->recordShares();
     // The previews the interface asked for: reduced, read back (the offscreen frame is done once it ends)
@@ -1691,14 +1791,20 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
         QSize size = tex->pixelSize();
         if (!q.exact.isEmpty()) size = q.exact;
         else if (size.width() > q.maxSide || size.height() > q.maxSide) size.scale(q.maxSide, q.maxSide, Qt::KeepAspectRatio);
-        RhiTarget &small = d->previewTargets[q.slot];
-        small.ensure(d->rhi.get(), size, QRhiTexture::RGBA8); // read back as 8-bit pixels
-        if (!small.ready() || !d->res().blit(d->cb, tex, small, d->take())) continue;
+        // Render targets already in the requested 8-bit format and size can be read directly.
+        if (size != tex->pixelSize() || tex->format() != QRhiTexture::RGBA8 ||
+            !tex->flags().testFlag(QRhiTexture::RenderTarget) ||
+            !tex->flags().testFlag(QRhiTexture::UsedAsTransferSource)) {
+            RhiTarget &small = d->previewTargets[q.slot];
+            small.ensure(d->rhi.get(), size, QRhiTexture::RGBA8);
+            if (!small.ready() || !d->res().blit(d->cb, tex, small, d->take())) continue;
+            tex = small.texture();
+        }
         auto read = std::make_unique<Read>();
         read->request = q;
-        read->size = small.size();
+        read->size = tex->pixelSize();
         QRhiResourceUpdateBatch *u = d->rhi->nextResourceUpdateBatch();
-        u->readBackTexture({small.texture()}, &read->result);
+        u->readBackTexture({tex}, &read->result);
         d->cb->resourceUpdate(u);
         reads.push_back(std::move(read));
     }
@@ -1710,6 +1816,7 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
             ++it;
     }
     d->previewPictures.clear();
+    d->cb->debugMarkBegin(QByteArrayLiteral("3D editor previews"));
     for (SceneViewRequest &q : d->sceneViews) {
         auto &scene = d->scenes[q.slot];
         if (!scene.renderer) scene.renderer = std::make_unique<RhiScene>(d->rhi.get());
@@ -1744,7 +1851,9 @@ void RhiRenderer::render(const IsfRenderContext &rc, bool deferEnd)
         d->cb->resourceUpdate(u);
         reads.push_back(std::move(read));
     }
+    d->cb->debugMarkEnd();
     d->sceneViews.clear();
+    if (d->frameViewport) d->submittedPicture = d->drawOutput(d->frameViewport, d->cb);
     if (d->pending) d->cb->resourceUpdate(d->take());
     d->frameOpen = true;
     if (!deferEnd) finishRender();
@@ -1754,7 +1863,24 @@ void RhiRenderer::finishRender()
 {
     if (!d->frameOpen) return;
     d->frameOpen = false;
-    const bool success = d->rhi->endOffscreenFrame() == QRhi::FrameOpSuccess; // waits for the GPU outside the engine lock
+    const uint64_t gpuWaitStart = RealtimeTiming::nowNs();
+    const quint64 viewport = std::exchange(d->frameViewport, 0);
+    const auto status = viewport ? d->rhi->endFrame(d->outputs.at(viewport).sc.get()) : d->rhi->endOffscreenFrame();
+    const bool success = status == QRhi::FrameOpSuccess;
+    const auto elapsed = RealtimeTiming::nowNs() - gpuWaitStart;
+    if (viewport) {
+        d->submittedViewport = viewport;
+        d->submittedPicture = d->submittedPicture && success;
+        d->e.m_inlinePresentNs = qint64(elapsed);
+        if (d->submittedPicture) d->e.m_directOutputFrames.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        d->e.m_renderGpuWait.record(elapsed);
+    }
+    if (success && d->profileGpu && d->rhi->isFeatureSupported(QRhi::Timestamps)) {
+        const double seconds = d->cb->lastCompletedGpuTime();
+        if (seconds > 0) d->e.m_renderGpuTime.record(uint64_t(seconds * 1e9));
+    }
+    d->rendered = success;
     d->e.m_publishing.finishShares(success, d->e.m_frameCount.load(std::memory_order_relaxed));
     d->fixtureColors.clear();
     constexpr size_t pixelBytes = 4 * sizeof(float);
@@ -1771,8 +1897,12 @@ void RhiRenderer::finishRender()
         if (read->result.data.size() < qsizetype(read->size.width()) * read->size.height() * 4) continue;
         PreviewPicture picture{read->request.slot, read->request.id, read->size, {}, {}};
         if (read->sceneView) {
-            picture.sceneImage = QImage(reinterpret_cast<const uchar *>(read->result.data.constData()),
-                                         read->size.width(), read->size.height(), QImage::Format_RGBA8888).copy();
+            // QRhi owns the storage until completion. Transfer that storage to the cached image.
+            auto *pixels = new QByteArray(std::move(read->result.data));
+            picture.sceneImage = QImage(reinterpret_cast<const uchar *>(pixels->constData()),
+                                        read->size.width(), read->size.height(), qsizetype(read->size.width()) * 4,
+                                        QImage::Format_RGBA8888,
+                                        [](void *storage) { delete static_cast<QByteArray *>(storage); }, pixels);
             d->scenes.at(picture.slot).picture = picture;
         } else {
             picture.pixels = read->result.data;
@@ -1810,18 +1940,21 @@ void RhiRenderer::finishRender()
     }
     if (!retired.empty()) {
         // These pipelines can retain bindings to the retired layer's textures.
-        if (!d->rhi->isDeviceLost()) d->rhi->finish();
+        // The successful offscreen frame has already drained the preceding work on this QRhi.
+        if ((viewport || !success) && !d->rhi->isDeviceLost()) d->rhi->finish();
         d->pipelines.clear();
         RhiResources::of(d->rhi.get()).resetPipelines();
         retired.clear();
     }
 }
 
-static QImage readBack(QRhi *rhi, QRhiTexture *tex, bool deep = false)
+static QImage readBack(QRhi *rhi, QRhiTexture *tex, bool deep = false, QRhiCommandBuffer *cb = nullptr)
 {
-    if (!rhi || !tex) return {};
-    QRhiCommandBuffer *cb = nullptr;
-    if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return {};
+    if (!rhi || !tex) {
+        if (cb) rhi->endOffscreenFrame();
+        return {};
+    }
+    if (!cb && rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return {};
     QRhiReadbackResult result;
     QRhiResourceUpdateBatch *u = rhi->nextResourceUpdateBatch();
     u->readBackTexture({tex}, &result);
@@ -1909,4 +2042,19 @@ QImage RhiRenderer::lastPresented(quint64 viewport) const
     return it == d->outputs.end() ? QImage() : it->second.last;
 }
 
-QImage RhiRenderer::grabOutput() { return readBack(d->rhi.get(), d->compositionOut.texture()); }
+QImage RhiRenderer::grabOutput()
+{
+    if (!d->rhi || !d->rendered) return {};
+    if (d->compositionCurrent) return readBack(d->rhi.get(), d->compositionOut.texture());
+
+    QRhiCommandBuffer *cb = nullptr;
+    if (d->rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return {};
+    {
+        Engine::Lock lock(&d->e.mutex());
+        d->cb = cb;
+        d->nextUbuf = 0;
+        d->compositeOutput(d->e.m_compositionOpacity.load() * d->e.m_blackLevel.load());
+        d->cb = nullptr;
+    }
+    return readBack(d->rhi.get(), d->compositionOut.texture(), false, cb);
+}

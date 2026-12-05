@@ -899,10 +899,11 @@ jobs:
           Copy-Item -Recurse -Force licenses dist\licenses
 
           # Deploy Qt libraries, platform plugins, multimedia plugins and the MSVC runtime.
-          # Use NyxMap's FFmpeg DLLs, not Qt Multimedia's private FFmpeg build.
+          # Qt Multimedia 6.10 needs FFmpeg 7. NyxMap links against FFmpeg 8.
+          # Both sets of DLLs can coexist because their filenames include their ABI major.
           # Keep the official MSVC redistributable installer in the archive instead of copying
           # compiler-runtime DLLs individually.
-          windeployqt --release --no-compiler-runtime --no-ffmpeg -multimedia "dist\$appName.exe"
+          windeployqt --release --no-compiler-runtime -multimedia "dist\$appName.exe"
           if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 
           # Bundle the FFmpeg DLL set used by this build, including companion DLLs.
@@ -914,7 +915,12 @@ jobs:
           if ($ffmpegDlls.Count -eq 0) {
             throw "No FFmpeg DLLs found in $ffmpegBin"
           }
-          $ffmpegDlls | Copy-Item -Destination dist -Force
+          foreach ($dll in $ffmpegDlls) {
+            if (Test-Path (Join-Path dist $dll.Name)) {
+              throw "FFmpeg DLL already deployed by Qt: $($dll.Name)"
+            }
+            Copy-Item $dll.FullName -Destination dist
+          }
           # Only LGPL FFmpeg, as on macOS and Linux: v2.1 or later, or v3 or later (BtbN's lgpl builds may use
           # --enable-version3; licenses\LGPL-3.0.txt is in the package), never GPL or non-free parts
           $ffmpegCheck = @(python scripts/build_ffmpeg_lgpl.py check-dlls dist)
@@ -948,6 +954,10 @@ jobs:
           if (-not (Test-Path dist\isf)) { throw "ISF assets missing" }
           if (-not (Test-Path dist\platforms\qwindows.dll)) {
             throw "Qt Windows platform plugin missing after windeployqt"
+          }
+          foreach ($f in @("multimedia\ffmpegmediaplugin.dll", "avcodec-61.dll", "avformat-61.dll",
+                            "avutil-59.dll", "swresample-5.dll", "swscale-8.dll")) {
+            if (-not (Test-Path "dist\$f")) { throw "Missing Qt Multimedia runtime: $f" }
           }
           if (-not (Get-ChildItem dist -Filter "*.dll")) {
             throw "No runtime DLLs were deployed"
@@ -984,6 +994,7 @@ jobs:
           $sha = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash
           @("Built on Windows (MSVC 2022), commit $env:GITHUB_SHA", "Qt $env:QT_VERSION ($env:QT_ARCH, Qt Multimedia, Qt WebEngine)",
             "FFmpeg: $env:FFMPEG_ZIP from BtbN/FFmpeg-Builds release '$env:FFMPEG_RELEASE'", "  $ffv", "  zip SHA-256 $sha",
+            "Qt Multimedia FFmpeg: 7.1.3, bundled by Qt $env:QT_VERSION (https://doc.qt.io/qt-6.10/qtmultimedia-attribution-ffmpeg.html)",
             "  licence of the DLLs: $ffmpegLicence (no GPL or non-free parts)",
             "Microsoft Visual C++ runtime DLLs (vcruntime140, msvcp140…): $vcVersion, bundled next to the executable",
             (Get-Content "$env:RUNNER_TEMP\ndi\NDI-SDK.txt")) |
@@ -1013,9 +1024,30 @@ jobs:
           if ($installer.ExitCode -ne 0) { throw "Installer failed: $($installer.ExitCode)" }
           $clean = Join-Path $installed "app"
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'ffmpeg|Qt' }) -join ';'
-          # The graphics API is the runner's software one; without any, the program still has to start (exit code 1)
-          python scripts/smoke_package.py "$clean\$appName.exe" "$clean\isf" "$PWD\test\media" "$env:RUNNER_TEMP\smoke" --allow-no-gl
+          $smoke = Join-Path $env:RUNNER_TEMP "smoke"
+          python scripts/smoke_package.py "$clean\$appName.exe" "$clean\isf" "$PWD\test\media" $smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # The isolated waveform must draw its warm-colored circle, with surrounding black pixels.
+          Add-Type -AssemblyName System.Drawing
+          $waveform = [System.Drawing.Bitmap]::new((Join-Path $smoke "waveform.png"))
+          try {
+            $lit = 0
+            $dark = 0
+            for ($y = 0; $y -lt $waveform.Height; ++$y) {
+              for ($x = 0; $x -lt $waveform.Width; ++$x) {
+                $pixel = $waveform.GetPixel($x, $y)
+                if ($pixel.R -gt 150 -and $pixel.G -gt 100 -and $pixel.R -gt $pixel.B + 35) { ++$lit }
+                if ($pixel.R -lt 20 -and $pixel.G -lt 20 -and $pixel.B -lt 20) { ++$dark }
+              }
+            }
+            if ($lit -lt 40 -or $dark -lt ($waveform.Width * $waveform.Height / 2)) {
+              throw "Unexpected D3D11 waveform pixels: $lit warm, $dark dark"
+            }
+            Write-Host "D3D11 waveform: $lit warm pixels, $dark dark pixels"
+          } finally {
+            $waveform.Dispose()
+          }
       - uses: actions/upload-artifact@v4
         if: needs.scope.outputs.package == 'true'
         with:

@@ -24,9 +24,9 @@ public:
     RhiVideoTexture &operator=(const RhiVideoTexture &) = delete;
 
     // The frame becomes the picture: its planes uploaded (or taken on the GPU) and converted, recorded in `cb`
-    // outside any pass. False: not converted (an unsupported layout, a texture the GPU refused); the picture stays
-    // the last one.
-    bool upload(QRhiCommandBuffer *cb, const VideoFrame &frame);
+    // outside any pass. On failure, the last converted picture stays available.
+    enum class Upload { Converted, SurfaceRejected, Failed };
+    Upload upload(QRhiCommandBuffer *cb, const VideoFrame &frame);
 
     QRhiTexture *texture() const; // RGBA8, the frame's size; nullptr before the first picture
     int width() const;

@@ -16,6 +16,8 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/buffer.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
@@ -515,7 +517,7 @@ int runVideoTests(Engine &e, const QString &root, const QString &tmp)
                     RhiVideoTexture vt(rhi.get());
                     QRhiCommandBuffer *cb = nullptr;
                     VCHECK(rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess);
-                    VCHECK(vt.upload(cb, vf));
+                    VCHECK(vt.upload(cb, vf) == RhiVideoTexture::Upload::Converted);
                     QRhiReadbackResult result;
                     QRhiResourceUpdateBatch *ub = rhi->nextResourceUpdateBatch();
                     ub->readBackTexture({vt.texture()}, &result);
@@ -529,9 +531,23 @@ int runVideoTests(Engine &e, const QString &root, const QString &tmp)
                         VideoFrame missingPlanes;
                         missingPlanes.layout = layout;
                         VCHECK(rhi->beginOffscreenFrame(&cb) == QRhi::FrameOpSuccess);
-                        VCHECK(!vt.upload(cb, missingPlanes));
+                        VCHECK(vt.upload(cb, missingPlanes) == RhiVideoTexture::Upload::Failed);
                         VCHECK(vt.texture() == held && vt.uploads() == 1);
-                        VCHECK(vt.upload(cb, vf));
+                        // No native surface is attached. Import must fail without trying a hardware download.
+                        VideoFrame rejected;
+                        auto surfaceLayout = std::make_shared<VideoLayout>(*layout);
+                        surfaceLayout->surface = true;
+                        rejected.layout = std::move(surfaceLayout);
+                        rejected.av = av_frame_alloc();
+                        if (rejected.av) rejected.av->hw_frames_ctx = av_buffer_allocz(sizeof(AVHWFramesContext));
+                        VCHECK(rejected.av && rejected.av->hw_frames_ctx);
+                        if (rejected.av && rejected.av->hw_frames_ctx) {
+                            auto *context = reinterpret_cast<AVHWFramesContext *>(rejected.av->hw_frames_ctx->data);
+                            context->sw_format = AV_PIX_FMT_MONOBLACK; // unused by the real surfaces in this test
+                            VCHECK(vt.upload(cb, rejected) == RhiVideoTexture::Upload::SurfaceRejected);
+                            VCHECK(vt.texture() == held && vt.uploads() == 1);
+                        }
+                        VCHECK(vt.upload(cb, vf) == RhiVideoTexture::Upload::Converted);
                         VCHECK(vt.texture() != nullptr && vt.uploads() == 2);
                         rhi->endOffscreenFrame();
                     }

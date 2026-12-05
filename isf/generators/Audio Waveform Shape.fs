@@ -230,9 +230,7 @@ float raysSDF(vec2 st, int N) {
 }
 
 float shapeForType(vec2 st, int shape)	{
-	if (shape == 0)
-		return circleSDF(st);
-	else if (shape == 1)	
+	if (shape == 1)
 		return triSDF(st);
 	else if (shape == 2)
 		return polySDF(st,4);
@@ -248,6 +246,7 @@ float shapeForType(vec2 st, int shape)	{
 		return heartSDF(st);
 	else if (shape == 8)
 		return raysSDF(st,6);
+	return circleSDF(st);
 }
 
 

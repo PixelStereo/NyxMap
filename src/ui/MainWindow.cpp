@@ -201,6 +201,25 @@ public:
         return s;
     }
 };
+
+// Each inspector page scrolls its own body. The splitter must reserve enough
+// height for the layer controls without inheriting the other pages' minima.
+class InspectorTabs final : public QTabWidget
+{
+public:
+    explicit InspectorTabs(QWidget *layerHeader) : m_layerHeader(layerHeader)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        return {0, tabBar()->minimumSizeHint().height() + m_layerHeader->minimumSizeHint().height()};
+    }
+
+private:
+    QWidget *m_layerHeader;
+};
 } // namespace
 
 // The bottom workspace and the timing inspector on its right: where the window is too narrow for both, the inspector folds away
@@ -244,6 +263,33 @@ static QScrollArea *workspacePane(QWidget *w, const QString &name)
     return area;
 }
 
+static QLayout *inspectorBody(LayerInspector *inspector, const QString &name)
+{
+    auto *body = new QHBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+
+    // Keep the categories separate from the parameters, with their own scroll
+    // only when the sequencer leaves too little room for all their buttons.
+    QWidget *rail = inspector->railWidget();
+    auto *railScroll = workspacePane(rail, QStringLiteral("inspectorRailScroll"));
+    railScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    railScroll->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
+    const int railWidth = rail->width();
+    railScroll->setFixedWidth(railWidth);
+    QObject::connect(railScroll->verticalScrollBar(), &QScrollBar::rangeChanged, railScroll,
+            [railScroll, railWidth](int minimum, int maximum) {
+        const int scrollWidth = maximum > minimum ? railScroll->verticalScrollBar()->sizeHint().width() : 0;
+        railScroll->setFixedWidth(railWidth + scrollWidth);
+    });
+    body->addWidget(railScroll);
+
+    auto *scroll = workspacePane(inspector, name);
+    scroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    body->addWidget(scroll, 1);
+    return body;
+}
+
 MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m_engine(engine)
 {
     m_status = new StatusLine(this);
@@ -269,7 +315,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_inspector = new LayerInspector(m_engine, m_undo);
     m_composition = new CompositionPanel(m_engine);
     m_composition->setUndoStack(m_undo);
-    m_tabs = new QTabWidget;
+    m_tabs = new InspectorTabs(m_inspector->pinnedHeader());
     m_tabs->setObjectName(QStringLiteral("mainInspectorTabs"));
     // The layer's tab: its header pinned at the top (picker, Enable / lock / Solo / name), the rest scrolling under it
     auto *layerPage = new QWidget;
@@ -277,14 +323,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     layerColumn->setContentsMargins(0, 0, 0, 0);
     layerColumn->setSpacing(0);
     layerColumn->addWidget(m_inspector->pinnedHeader());
-    { // the categories' rail stays beside the page as it scrolls
-        auto *body = new QHBoxLayout;
-        body->setContentsMargins(0, 0, 0, 0);
-        body->setSpacing(0);
-        body->addWidget(m_inspector->railWidget());
-        body->addWidget(scrolled(m_inspector), 1);
-        layerColumn->addLayout(body, 1);
-    }
+    layerColumn->addLayout(inspectorBody(m_inspector, QStringLiteral("layerInspectorBodyScroll")), 1);
     // One inspector: the menu at the top picks a viewport (they come first), a layer or a group; under it, the panel of what is
     // picked. A fixture picked in the list or in the view has its own panel here, with its own menu.
     m_inspectorStack = new QStackedWidget;
@@ -344,14 +383,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_viewportInspector->setObjectName(QStringLiteral("viewportInspector"));
     m_viewportInspector->hidePicker(); // the list above picks the viewport
     viewportLayout->addWidget(m_viewportInspector->pinnedHeader());
-    {
-        auto *body = new QHBoxLayout;
-        body->setContentsMargins(0, 0, 0, 0);
-        body->setSpacing(0);
-        body->addWidget(m_viewportInspector->railWidget());
-        body->addWidget(scrolled(m_viewportInspector), 1);
-        viewportLayout->addLayout(body, 1);
-    }
+    viewportLayout->addLayout(inspectorBody(m_viewportInspector, QStringLiteral("viewportInspectorBodyScroll")), 1);
     m_tabs->addTab(viewportPage, QStringLiteral("Viewports"));
     m_compositionTab = scrolled(m_composition);
     m_tabs->addTab(m_compositionTab, QStringLiteral("Composition"));
@@ -543,7 +575,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     });
     connect(previews, &PreviewWorkspace::layerPicked, this, [this](int index) { selectLayer(index); });
     top->addWidget(workspacePane(center, QStringLiteral("mainPreviewScroll")));
-    top->addWidget(workspacePane(m_tabs, QStringLiteral("mainInspectorScroll")));
+    top->addWidget(m_tabs);
     top->setStretchFactor(0, 1);
     top->setStretchFactor(1, 0);
     top->setSizes({610, 430});
@@ -611,9 +643,9 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     auto *bottomRow = new InspectorSplitter(1000);
     bottomRow->setObjectName(QStringLiteral("showInspectorSplit"));
     bottomRow->setChildrenCollapsible(true);
-    bottomRow->setCollapsible(0, false);
     bottomRow->addWidget(bottomPages);
     bottomRow->addWidget(inspectorPane);
+    bottomRow->setCollapsible(0, false);
     bottomRow->setStretchFactor(0, 1);
     bottomRow->setStretchFactor(1, 0);
     bottomRow->setSizes({1000, 520});
@@ -1692,6 +1724,13 @@ void MainWindow::syncOutputs()
     }
     bool changed = false, front = false;
     for (const Want &w : want) {
+        QScreen *sc = OutputWindow::screenNamed(w.screen);
+        const QString scName = sc ? sc->name() : QString();
+        {
+            Engine::Lock lock(&m_engine->mutex());
+            if (Layer *layer = m_engine->layer(m_engine->indexOfId(w.id))) layer->vpResolvedScreen = scName;
+        }
+        if (w.mode == 0 && m_outputs.find(w.id) == m_outputs.end()) continue;
         Output &o = m_outputs[w.id];
         if (!o.window) {
             o.window = new OutputWindow(m_engine, w.id);
@@ -1708,12 +1747,6 @@ void MainWindow::syncOutputs()
         }
         const QString title = QStringLiteral("NyxMap — %1").arg(w.name);
         if (o.title != title) o.window->setTitle(o.title = title);
-        QScreen *sc = OutputWindow::screenNamed(w.screen);
-        const QString scName = sc ? sc->name() : QString();
-        {
-            Engine::Lock lock(&m_engine->mutex());
-            if (Layer *layer = m_engine->layer(m_engine->indexOfId(w.id))) layer->vpResolvedScreen = scName;
-        }
         if (o.mode == w.mode && (w.mode == 0 || o.screen == scName)) continue;
         o.mode = w.mode;
         o.screen = scName;

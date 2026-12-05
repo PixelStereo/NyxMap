@@ -645,6 +645,31 @@ int main(int argc, char **argv)
                       "long context help cannot increase the window minimum size");
                 status->setText(before);
             }
+            auto *split = window.findChild<QSplitter *>("mainSplit4");
+            auto *body = window.findChild<QScrollArea *>("layerInspectorBodyScroll");
+            auto *layerPanel = body ? qobject_cast<LayerInspector *>(body->widget()) : nullptr;
+            check(split && mainTabs && layerPanel, "the layer inspector has its own body scroll area");
+            if (split && mainTabs && layerPanel) {
+                const auto before = split->sizes();
+                const QSize compact = window.size();
+                window.resize(900, 650);
+                mainTabs->setCurrentIndex(0);
+                if (auto *pages = mainTabs->findChild<QStackedWidget *>("inspectorStack")) pages->setCurrentIndex(0);
+                split->setSizes({1, split->height() - 1});
+                app.processEvents();
+                const QWidget *header = layerPanel->pinnedHeader();
+                const QPoint top = header->mapTo(mainTabs, QPoint());
+                check(!body->isAncestorOf(header) && header->height() > 0 &&
+                          top.y() + header->height() <= mainTabs->height(),
+                      "the pinned layer controls stay visible with a tall sequencer");
+                body->verticalScrollBar()->setValue(body->verticalScrollBar()->maximum());
+                app.processEvents();
+                check(header->mapTo(mainTabs, QPoint()) == top, "scrolling inspector parameters leaves the header fixed");
+                body->verticalScrollBar()->setValue(0);
+                split->setSizes(before);
+                window.resize(compact);
+                app.processEvents();
+            }
             auto *editor = window.findChild<QScrollArea *>("showEditorScroll");
             auto *showList = window.findChild<QScrollArea *>("showLibraryScroll");
             auto *sequencePane = window.findChild<QScrollArea *>("sequenceEditorScroll");
