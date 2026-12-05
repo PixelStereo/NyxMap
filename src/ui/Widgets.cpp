@@ -2,7 +2,6 @@
 #include "Widgets.h"
 #include "Mapping.h"
 #include "ColorPicker.h"
-#include <QAbstractItemView>
 #include <QDateTime>
 #include <QMenu>
 #include <QActionGroup>
@@ -55,7 +54,7 @@ QColor g_accent;
 bool g_loaded = false;
 } // namespace
 
-QColor defaultAccent() { return QColor(214, 214, 219); }
+QColor defaultAccent() { return pxs::graphite().link; }
 
 QColor accent()
 {
@@ -76,12 +75,11 @@ void setAccent(const QColor &c)
     emit notifier()->changed();
 }
 
-// Black or white, whichever stands out on the accent (sRGB luminance)
 QColor onAccent()
 {
-    const QColor a = accent();
-    const double l = 0.2126 * a.redF() + 0.7152 * a.greenF() + 0.0722 * a.blueF();
-    return l > 0.55 ? QColor(26, 26, 29) : QColor(240, 240, 243);
+    auto palette = pxs::graphite();
+    palette.fill = accent();
+    return pxs::textOnFill(palette);
 }
 
 QString css(int alpha)
@@ -222,66 +220,15 @@ QIcon icon()
 
 namespace theme {
 // Dark interface, with the accent wherever a selection or an active control is shown
-namespace {
-// A selected row of a list is tinted, not filled: its content stays readable
-class SoftSelection : public QObject
-{
-public:
-    using QObject::QObject;
-    bool eventFilter(QObject *o, QEvent *e) override
-    {
-        if (e->type() == QEvent::Polish)
-            if (auto *view = qobject_cast<QAbstractItemView *>(o)) {
-                QPalette p = view->palette();
-                const QColor base = p.color(QPalette::Base), a = accent();
-                const double k = 0.30;
-                const QColor soft(int(base.red() + (a.red() - base.red()) * k), int(base.green() + (a.green() - base.green()) * k),
-                                  int(base.blue() + (a.blue() - base.blue()) * k));
-                p.setColor(QPalette::Highlight, soft);
-                p.setColor(QPalette::HighlightedText, QColor(240, 240, 242));
-                view->setPalette(p);
-            }
-        return false;
-    }
-};
-} // namespace
-
-// The graphite look shared by every Pixel Stereo application (pxs::theme); the accent stays the one the user chose
 static void applyLook(QApplication &app)
 {
-    pxs::Palette palette = pxs::graphite();
-    palette.link = accent();
-    pxs::apply(app, palette,
-               QStringLiteral("QGroupBox { font-weight: bold; border: 1px solid @border; border-radius: 4px; "
-                                           "margin-top: 10px; padding-top: 8px; } "
-                                           "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; "
-                                           "color: @focus; }"
-                                           "QSplitter::handle { background:@border; margin:1px; }"
-                                           "QSplitter::handle:horizontal { width:7px; }"
-                                           "QSplitter::handle:vertical { height:7px; }"
-                                           "QSplitter::handle:hover { background:@focus; }"
-                                           "QHeaderView::section { background:@midlight; color:@text;"
-                                           " border:0; border-right:1px solid @light; border-bottom:1px solid @border; padding:4px 6px; }"
-                                           // A push button: the same look everywhere, the inline sheets of a panel still win
-                                           "QPushButton { background:@button; color:@text; border:1px solid @border; border-radius:6px; "
-                                           "padding:4px 9px; }"
-                                           "QPushButton:hover { border-color:@focus; }"
-                                           "QPushButton:disabled { color:@muted; }"
-                                           "QMenu::separator { height:1px; background:@border; margin:5px 8px; }"
-                                           // A button that is on shows it: the accent, not Fusion's barely darker shade
-                                           "QPushButton:checked, QToolButton:checked { background:@focus; color:%1; "
-                                           "border:1px solid @focus; border-radius:3px; }")
-                   .arg(onAccent().name()));
-    // Selections follow the accent
-    QPalette p = app.palette();
-    p.setColor(QPalette::Highlight, accent());
-    p.setColor(QPalette::HighlightedText, onAccent());
-    app.setPalette(p);
+    auto palette = pxs::graphite();
+    palette.fill = palette.link = accent();
+    pxs::apply(app, palette);
 }
 
 void applyToApplication(QApplication &app)
 {
-    app.installEventFilter(new SoftSelection(&app));
     applyLook(app);
     // A new accent shows at once: the focus, the selection, the checked buttons and the tab underline
     QObject::connect(notifier(), &Notifier::changed, &app, [&app] { applyLook(app); });
