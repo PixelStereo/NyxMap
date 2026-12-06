@@ -4,19 +4,6 @@
 #include "faust/dsp/dsp.h"
 #include "faust/gui/UI.h"
 #include "faust/gui/meta.h"
-#include "generated/NyxFxBandPass.h"
-#include "generated/NyxFxChorus.h"
-#include "generated/NyxFxCompressor.h"
-#include "generated/NyxFxDelay.h"
-#include "generated/NyxFxDistortion.h"
-#include "generated/NyxFxEqualizer.h"
-#include "generated/NyxFxFlanger.h"
-#include "generated/NyxFxHighPass.h"
-#include "generated/NyxFxLowPass.h"
-#include "generated/NyxFxNoiseGate.h"
-#include "generated/NyxFxReverb.h"
-#include "generated/NyxFxStereoWidth.h"
-#include "generated/NyxFxTremolo.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -26,26 +13,20 @@
 #include <cmath>
 #include <thread>
 
-const std::array<AudioEffect::Preset, 13> AudioEffect::presets = {{{"lowpass", "Low-pass filter", 1},
-                                                                   {"highpass", "High-pass filter", 1},
-                                                                   {"bandpass", "Band-pass filter", 1},
-                                                                   {"eq", "3-band EQ", 1},
-                                                                   {"delay", "Delay", .35},
-                                                                   {"reverb", "Freeverb", .35},
-                                                                   {"distortion", "Distortion", 1},
-                                                                   {"compressor", "Compressor", 1},
-                                                                   {"gate", "Noise gate", 1},
-                                                                   {"chorus", "Chorus", .5},
-                                                                   {"flanger", "Flanger", .5},
-                                                                   {"tremolo", "Tremolo", 1},
-                                                                   {"width", "Stereo width", 1}}};
+namespace {
+QString text(std::string_view value)
+{
+    return QString::fromUtf8(value.data(), qsizetype(value.size()));
+}
+}
+
 struct AudioEffect::Backend : UI {
     AudioEffect &owner;
     std::unique_ptr<dsp> processor;
     std::array<float *, 128> zones{};
     bool unsupported = false;
     explicit Backend(AudioEffect &effect) : owner(effect) {}
-    void add(const char *label, float *zone, float initial, float low, float high)
+    void add(const char *label, float *zone, float initial, float low, float high, float step)
     {
         const size_t i = owner.m_parameters.size();
         if (i >= zones.size() || !std::isfinite(initial) || !std::isfinite(low) || !std::isfinite(high) || low > high) {
@@ -57,7 +38,7 @@ struct AudioEffect::Backend : UI {
                 return;
         QStringList taken;
         for (const auto &p : owner.m_parameters) taken << p.key;
-        owner.m_parameters.push_back({faustControlKey(QString::fromUtf8(label), taken, int(i)), QString::fromUtf8(label), low, high, initial});
+        owner.m_parameters.push_back({faustControlKey(QString::fromUtf8(label), taken, int(i)), QString::fromUtf8(label), low, high, initial, step, {}});
         owner.m_values[i] = std::clamp(double(initial), double(low), double(high));
         zones[i] = zone;
     }
@@ -65,17 +46,17 @@ struct AudioEffect::Backend : UI {
     void openHorizontalBox(const char *) override {}
     void openVerticalBox(const char *) override {}
     void closeBox() override {}
-    void addButton(const char *l, float *z) override { add(l, z, 0, 0, 1); }
-    void addCheckButton(const char *l, float *z) override { add(l, z, 0, 0, 1); }
-    void addVerticalSlider(const char *l, float *z, float v, float lo, float hi, float) override
+    void addButton(const char *l, float *z) override { add(l, z, 0, 0, 1, 1); }
+    void addCheckButton(const char *l, float *z) override { add(l, z, 0, 0, 1, 1); }
+    void addVerticalSlider(const char *l, float *z, float v, float lo, float hi, float step) override
     {
-        add(l, z, v, lo, hi);
+        add(l, z, v, lo, hi, step);
     }
-    void addHorizontalSlider(const char *l, float *z, float v, float lo, float hi, float) override
+    void addHorizontalSlider(const char *l, float *z, float v, float lo, float hi, float step) override
     {
-        add(l, z, v, lo, hi);
+        add(l, z, v, lo, hi, step);
     }
-    void addNumEntry(const char *l, float *z, float v, float lo, float hi, float) override { add(l, z, v, lo, hi); }
+    void addNumEntry(const char *l, float *z, float v, float lo, float hi, float step) override { add(l, z, v, lo, hi, step); }
     void addHorizontalBargraph(const char *, float *, float, float) override {}
     void addVerticalBargraph(const char *, float *, float, float) override {}
     void addSoundfile(const char *, const char *, Soundfile **) override { unsupported = true; }
@@ -88,20 +69,38 @@ AudioEffect::AudioEffect()
 AudioEffect::~AudioEffect() = default;
 QString AudioEffect::name() const
 {
-    for (const auto &p : presets)
-        if (m_kind == QLatin1String(p.key))
-            return QString::fromUtf8(p.label);
+    if (m_builtin)
+        return text(m_builtin->model().name);
     return m_kind == "faust" ? QFileInfo(m_path).completeBaseName() : m_kind;
+}
+double AudioEffect::value(int index) const
+{
+    return m_builtin ? double(m_builtin->value(size_t(index))) : m_values[size_t(index)].load(std::memory_order_relaxed);
 }
 void AudioEffect::setValue(int index, double v)
 {
-    if (index >= 0 && size_t(index) < m_parameters.size() && std::isfinite(v))
+    if (index < 0 || size_t(index) >= m_parameters.size() || !std::isfinite(v))
+        return;
+    if (m_builtin)
+        m_builtin->setValue(size_t(index), float(v));
+    else
         m_values[size_t(index)].store(std::clamp(v, m_parameters[size_t(index)].low, m_parameters[size_t(index)].high),
                                       std::memory_order_relaxed);
 }
+void AudioEffect::setEnabled(bool v)
+{
+    if (m_builtin)
+        m_builtin->setEnabled(v);
+    else
+        m_enabled.store(v, std::memory_order_relaxed);
+}
 void AudioEffect::setWet(double v)
 {
-    if (std::isfinite(v))
+    if (!std::isfinite(v))
+        return;
+    if (m_builtin)
+        m_builtin->setWet(float(std::clamp(v, 0., 1.)));
+    else
         m_wet.store(std::clamp(v, 0., 1.), std::memory_order_relaxed);
 }
 void AudioEffect::restoreControls(const QJsonObject &state)
@@ -151,49 +150,39 @@ std::shared_ptr<AudioEffect> AudioEffect::load(const QJsonObject &state, int rat
         return fail("Unsupported audio FX sample rate");
     effect->m_kind = state.value("kind").toString();
     effect->m_path = state.value("path").toString();
+    if (effect->m_kind != "faust") {
+        effect->m_builtin = pxs::faust::Effect::create(effect->m_kind.toStdString(), rate);
+        if (!effect->m_builtin)
+            return fail("Unknown audio FX type: " + effect->m_kind);
+        QStringList keys;
+        for (const auto &control : effect->m_builtin->controls()) {
+            const auto label = text(control.name);
+            keys.append(faustControlKey(label, keys, int(keys.size())));
+            effect->m_parameters.push_back({keys.back(), label, control.minimum, control.maximum, control.initial,
+                                            control.step, text(control.unit),
+                                            control.scale == pxs::faust::ControlScale::Logarithmic});
+        }
+        effect->restoreControls(state);
+        // Activate an immutable, one-effect chain before handing it to the audio thread.
+        effect->m_builtinChain = std::make_unique<pxs::faust::Chain>();
+        effect->m_builtinChain->replace({effect->m_builtin});
+        if (!effect->m_builtinChain->prepare(rate)) {
+            effect->m_builtinChain.reset();
+            effect->m_builtin.reset();
+            return fail("Cannot prepare the audio effect");
+        }
+        return effect;
+    }
+
     auto &backend = effect->m_backend;
     backend = std::make_unique<Backend>(*effect);
-    const auto &kind = effect->m_kind;
-    for (const auto &preset : presets)
-        if (kind == QLatin1String(preset.key))
-            effect->m_wet = preset.wet;
-    if (kind == "lowpass")
-        backend->processor = std::make_unique<NyxFxLowPass>();
-    else if (kind == "highpass")
-        backend->processor = std::make_unique<NyxFxHighPass>();
-    else if (kind == "bandpass")
-        backend->processor = std::make_unique<NyxFxBandPass>();
-    else if (kind == "eq")
-        backend->processor = std::make_unique<NyxFxEqualizer>();
-    else if (kind == "delay")
-        backend->processor = std::make_unique<NyxFxDelay>();
-    else if (kind == "reverb")
-        backend->processor = std::make_unique<NyxFxReverb>();
-    else if (kind == "distortion")
-        backend->processor = std::make_unique<NyxFxDistortion>();
-    else if (kind == "compressor")
-        backend->processor = std::make_unique<NyxFxCompressor>();
-    else if (kind == "gate")
-        backend->processor = std::make_unique<NyxFxNoiseGate>();
-    else if (kind == "chorus")
-        backend->processor = std::make_unique<NyxFxChorus>();
-    else if (kind == "flanger")
-        backend->processor = std::make_unique<NyxFxFlanger>();
-    else if (kind == "tremolo")
-        backend->processor = std::make_unique<NyxFxTremolo>();
-    else if (kind == "width")
-        backend->processor = std::make_unique<NyxFxStereoWidth>();
-    else if (kind == "faust") {
-        QFile file(effect->m_path);
-        if (!file.open(QIODevice::ReadOnly) || file.size() > 65536)
-            return fail("Cannot read Faust FX program (maximum 64 KiB)");
-        QString message;
-        backend->processor =
-            compileFaustProgram(QString::fromUtf8(file.readAll()), QFileInfo(file).absolutePath(), &message);
-        if (!backend->processor)
-            return fail(message);
-    } else
-        return fail("Unknown audio FX type: " + kind);
+    QFile file(effect->m_path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 65536)
+        return fail("Cannot read Faust FX program (maximum 64 KiB)");
+    QString message;
+    backend->processor = compileFaustProgram(QString::fromUtf8(file.readAll()), QFileInfo(file).absolutePath(), &message);
+    if (!backend->processor)
+        return fail(message);
     if (backend->processor->getNumInputs() != 2 || backend->processor->getNumOutputs() != 2)
         return fail("Audio FX must have exactly two inputs and two outputs (stereo)");
     backend->processor->init(rate);
@@ -206,6 +195,11 @@ std::shared_ptr<AudioEffect> AudioEffect::load(const QJsonObject &state, int rat
 }
 void AudioEffect::process(float *stereo, int frames)
 {
+    if (m_builtinChain) {
+        m_builtinChain->process(stereo, frames, 2);
+        m_meter.update(stereo, frames, m_rate);
+        return;
+    }
     if (!m_backend || !m_backend->processor) {
         m_meter.update(stereo, frames, m_rate); // an unavailable FX lets the signal through
         return;
@@ -250,7 +244,7 @@ QJsonArray AudioEffectChain::toJson() const
 }
 bool AudioEffectChain::replace(const QJsonArray &state, QString *error, bool keepUnavailable)
 {
-    if (state.size() > 16) {
+    if (size_t(state.size()) > pxs::faust::Chain::maxEffects) {
         if (error)
             *error = "At most 16 audio FX per layer";
         return false;

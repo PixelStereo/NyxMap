@@ -1,5 +1,6 @@
 #pragma once
 #include "AudioMeter.h"
+#include <pxs/faust/Effects.h>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -13,13 +14,10 @@ class AudioEffect {
 public:
     struct Parameter {
         QString key, label;
-        double low, high, initial;
+        double low, high, initial, step;
+        QString unit;
+        bool logarithmic{};
     };
-    struct Preset {
-        const char *key, *label;
-        double wet;
-    };
-    static const std::array<Preset, 13> presets;
     static std::shared_ptr<AudioEffect> load(const QJsonObject &state, int rate, QString *error,
                                              bool keepUnavailable = false);
     ~AudioEffect();
@@ -29,11 +27,13 @@ public:
     QString name() const;
     QString error() const { return m_error; }
     const std::vector<Parameter> &parameters() const { return m_parameters; }
-    double value(int index) const { return m_values[size_t(index)].load(std::memory_order_relaxed); }
+    double value(int index) const;
     void setValue(int index, double value);
-    bool enabled() const { return m_enabled.load(std::memory_order_relaxed); }
-    void setEnabled(bool v) { m_enabled.store(v, std::memory_order_relaxed); }
-    double wet() const { return m_wet.load(std::memory_order_relaxed); }
+    bool enabled() const { return m_builtin ? m_builtin->enabled() : m_enabled.load(std::memory_order_relaxed); }
+    void setEnabled(bool v);
+    double wet() const { return m_builtin ? m_builtin->wet() : m_wet.load(std::memory_order_relaxed); }
+    const pxs::faust::Effect *builtin() const { return m_builtin.get(); }
+    int sampleRate() const { return m_rate; }
     void setWet(double v);
     void restoreControls(const QJsonObject &state);
     QJsonObject toJson() const;
@@ -55,6 +55,8 @@ private:
     int m_rate = 48000;
     struct Backend;
     std::unique_ptr<Backend> m_backend;
+    std::shared_ptr<pxs::faust::Effect> m_builtin;
+    std::unique_ptr<pxs::faust::Chain> m_builtinChain;
     AudioMeter m_meter;
 };
 

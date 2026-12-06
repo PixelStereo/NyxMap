@@ -62,8 +62,8 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     try {
         QString error;
-        for (const auto &preset : AudioEffect::presets) {
-            auto fx = AudioEffect::load({{"kind", preset.key}}, 48000, &error);
+        for (const auto &preset : pxs::faust::models) {
+            auto fx = AudioEffect::load({{"kind", QString::fromUtf8(preset.key.data(), qsizetype(preset.key.size()))}}, 48000, &error);
             require(bool(fx), qPrintable(error));
             watch = true;
             for (int block = 0; block < 100; ++block) {

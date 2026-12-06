@@ -22,6 +22,7 @@ find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Widgets Network)
 set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
+add_subdirectory(third_party/pxs-faust EXCLUDE_FROM_ALL)
 include(cmake/ControlsPage.cmake)
 
 # ---------------------------------------------------------------------------
@@ -187,7 +188,7 @@ qt_add_shaders(nyxmap_engine "nyxmap_shaders"
         src/engine/shaders/scenelit_noglow.frag src/engine/shaders/sceneglowdown.frag src/engine/shaders/sceneglowup.frag
         src/engine/shaders/scenebackground.frag src/engine/shaders/scenesky.vert src/engine/shaders/scenesky.frag
         src/engine/shaders/scenesky_noglow.frag src/engine/shaders/scenefog.frag src/engine/shaders/scenefogblur.frag)
-target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::osc pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode PRIVATE pxs::oscquery)
+target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::osc pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode PRIVATE pxs::oscquery)
 if(WIN32)
   target_link_libraries(nyxmap_engine PRIVATE psapi pdh) # resource usage (ProcessMemory.cpp)
 endif()
@@ -524,7 +525,11 @@ endif()
 add_custom_command(TARGET NyxMap POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -rf "${ISF_DEST}" "${AUDIO_DEST}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/isf" "${ISF_DEST}"
-  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/audio" "${AUDIO_DEST}")
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/audio" "${AUDIO_DEST}"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/src/programs" "${AUDIO_DEST}/fx"
+  COMMAND ${CMAKE_COMMAND} -E copy
+    "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/FAUST-LICENSE.txt"
+    "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/STK-LICENSE.md" "${AUDIO_DEST}")
 
 # Versioned public program/bundle name; the target and settings identity stay stable.
 set_target_properties(NyxMap PROPERTIES OUTPUT_NAME "${NYXMAP_APP_NAME}")
@@ -769,7 +774,7 @@ if(NYXMAP_TESTS)
   # Test the dependency-free generated backend even on hosts with libfaust installed.
   add_executable(nyxmap_audio_generators_portable_test test/audio_generators.cpp src/engine/AudioGenerator.cpp src/engine/FaustInterpreter.cpp src/engine/AudioEffects.cpp src/engine/AudioStream.cpp src/engine/AudioCapture.cpp test/portable_audio_capture.cpp)
   target_include_directories(nyxmap_audio_generators_portable_test PRIVATE src/engine third_party/faust/architecture)
-  target_link_libraries(nyxmap_audio_generators_portable_test PRIVATE Qt6::Core ffmpeg pxs::timecode)
+  target_link_libraries(nyxmap_audio_generators_portable_test PRIVATE Qt6::Core ffmpeg pxs::timecode pxs::faust)
   add_test(NAME audio_generators_portable COMMAND nyxmap_audio_generators_portable_test)
   add_executable(nyxmap_audio_hits_test test/audio_hits.cpp)
   target_include_directories(nyxmap_audio_hits_test PRIVATE src/engine third_party/pxs-qt/src/interaction)

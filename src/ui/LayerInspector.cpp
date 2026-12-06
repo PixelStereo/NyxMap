@@ -6752,9 +6752,9 @@ QWidget *LayerInspector::buildAudioEffects()
     auto state = [this] { return m_engine->audioEffectsJson(m_engine->indexOfId(m_layerId)); };
     connect(panel, &FxChainPanel::addRequested, this, [this, state](QWidget *anchor) {
         QList<SearchPicker::Item> items;
-        for (const auto &preset : AudioEffect::presets)
-            items.append({QString::fromUtf8(preset.label), QStringLiteral("Faust"),
-                          QStringLiteral("Real-time stereo effect, written in Faust"), QStringLiteral("preset:") + QString::fromUtf8(preset.key)});
+        for (const auto &preset : pxs::faust::models)
+            items.append({QString::fromUtf8(preset.name.data(), qsizetype(preset.name.size())), QStringLiteral("Faust"),
+                          QStringLiteral("Real-time stereo effect, written in Faust"), QStringLiteral("preset:") + QString::fromUtf8(preset.key.data(), qsizetype(preset.key.size()))});
         items.append({QStringLiteral("Load Faust stereo FX (.dsp)…"), QStringLiteral("File"),
                       QStringLiteral("Your own Faust program: two inputs, two outputs; its sliders become parameters"),
                       QStringLiteral("file:")});
