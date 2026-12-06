@@ -67,9 +67,9 @@ use project-relative paths when saved and are discovered by Collect Files; Faust
 standard libraries and additional imports still require the configured Faust
 runtime/library installation. Built-in FX require no external Faust installation.
 
-DSP source lives in `audio/fx`, with generated C++ in `src/engine/generated`.
-`scripts/generate_audio_dsp.sh` regenerates instruments and effects with the
-pinned Faust/compiler libraries. The same generated C++ supports macOS, Windows
-and Linux through the existing miniaudio output. Cloud validation uses Linux and
+The built-in DSP and its source programs come from `third_party/pxs-faust`.
+The programs are included in app packages under `audio/fx`.
+`scripts/generate_audio_dsp.sh` regenerates the local synth with the pinned Faust
+compiler and libraries. Cloud validation uses Linux and
 null audio devices; native device latency and macOS/Windows playback still need
 platform testing. Master/group buses and multichannel effects are not implemented.
