@@ -5,6 +5,7 @@
 #include "InteractionPanel.h"
 #include "InteractionOutput.h"
 #include <QJsonArray>
+#include <pxs/ChainCards.h>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -117,21 +118,12 @@ int main(int argc, char **argv)
         settle();
         check(filters()[0].name.isEmpty() && filters()[0].op == MathOp::OneMinus, "renaming undoes without changing settings");
     }
-    // A card dragged by its handle and dropped below the other one (the drag itself needs a window system: its events are sent)
+    // A card moved the way the shared list does after a drag (its drop needs a real drag source, which a test cannot start)
     auto dragCard = [&](int from, bool toEnd) {
         auto *editor = panel.findChild<pxs::filterview::FilterEditor *>("filters");
-        auto *list = editor ? editor->findChild<QListWidget *>() : nullptr;
-        if (!list) return;
-        QMimeData mime;
-        mime.setData("application/x-pxs-filter", QByteArray::number(from));
-        const QPoint where(list->viewport()->width() / 2, toEnd ? list->viewport()->height() - 2 : 2);
-        QDragEnterEvent enter(where, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(list->viewport(), &enter);
-        QDragMoveEvent move(where, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(list->viewport(), &move);
-        QDropEvent drop(where, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(list->viewport(), &drop);
-        { QElapsedTimer t; t.start(); while (t.elapsed() < 80) app.processEvents(QEventLoop::AllEvents, 10); }
+        auto *list = editor ? dynamic_cast<pxs::ChainCardList *>(editor->findChild<QListWidget *>()) : nullptr;
+        if (!list || !list->moveCard) return;
+        list->moveCard(from, toEnd ? list->count() - 1 : 0);
         settle();
     };
     dragCard(1, false);

@@ -10,6 +10,8 @@
 #include <QHeaderView>
 #include <QMouseEvent>
 #include <QElapsedTimer>
+#include <QEventLoop>
+#include <functional>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSplitter>
@@ -185,23 +187,24 @@ int runShowControlUiTests(Engine &engine)
             auto *goHere = sequences->findChild<QPushButton *>("sequenceGo");
             auto *backHere = sequences->findChild<QPushButton *>("sequenceBack");
             check(goHere && backHere && goHere->focusPolicy() == Qt::NoFocus, "GO and GO BACK in the panel");
-            auto settle = [] { // the panel's timer tells the buttons where the sequence is
+            // The panel's timer tells the buttons where the sequence is: wait for that, not for a time (a loaded machine is slower)
+            auto settle = [](const std::function<bool()> &ready) {
                 QElapsedTimer t;
                 t.start();
-                while (t.elapsed() < 60) qApp->processEvents();
+                while (!ready() && t.elapsed() < 5000) qApp->processEvents(QEventLoop::AllEvents, 10);
             };
             if (goHere && backHere) {
                 sq.setCurrent(0);
                 sq.setPosition(-1);
                 qApp->processEvents();
-                settle();
+                settle([&] { return goHere->isEnabled(); });
                 check(goHere->isEnabled(), "GO has a next step");
                 goHere->click();
                 check(sq.position() == 0, "GO plays it");
-                settle();
+                settle([&] { return goHere->isEnabled(); });
                 goHere->click();
                 check(sq.position() == 1, "GO plays the next");
-                settle();
+                settle([&] { return backHere->isEnabled(); });
                 backHere->click();
                 check(sq.position() == 0, "GO BACK");
                 sq.stopAll();

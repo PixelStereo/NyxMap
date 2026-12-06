@@ -106,6 +106,7 @@ protected:
     void resizeEvent(QResizeEvent *e) override;     // the library on the left goes where the steps need the room
 
 private:
+    QPoint m_clickPos; // where the last click on the steps was (the viewport's own coordinates), for what a double-click asks of the side or line
     LibraryRail *m_rail = nullptr;
     class QVBoxLayout *m_stepsColumn = nullptr;
     void addFromRail(int kind, quint64 id);

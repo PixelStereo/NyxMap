@@ -1,24 +1,31 @@
-// The Audio FX tab: the FX tab's mechanism (a list with a switch per row, Add, − ▲ ▼, the parameters of the selected FX)
-// for the sound of a layer, each edit one undo step; and the Media Bin's Audio root (Sounds, Generators, Inputs).
+// The Audio FX tab: the effects chain the applications share (a card per FX with its switch, its × and its numbers; the cards
+// reordered by hand) for the sound of a layer, each edit one undo step; and the Media Bin's Audio root (Sounds, Generators, Inputs).
 #include "AudioCapture.h"
 #include "AudioEffects.h"
 #include "Engine.h"
-#include "FxChainPanel.h"
 #include "LayerInspector.h"
 #include "MediaBin.h"
 #include "Widgets.h"
+#include <pxs/ChainCards.h>
+#include <pxs/EffectsView.h>
+#include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFile>
+#include <QLabel>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QUndoStack>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <type_traits>
 
 int runAudioFxUiTests(Engine &engine)
 {
@@ -70,13 +77,36 @@ int runAudioFxUiTests(Engine &engine)
     if (audioTab < 0) return failures;
     tabs->setCurrentIndex(audioTab);
     pump();
-    auto panel = [&]() -> FxChainPanel * {
-        for (auto *p : inspector.findChildren<FxChainPanel *>("audioFXPanel")) return p;
+    // The chain is the shared effects view: a card per FX (its switch, its × and its numbers), the list to reorder, the chain's switch
+    // (the shared widgets are not QObjects with the macro: found by their type)
+    auto find = [](QWidget *root, auto *type) {
+        using T = std::remove_pointer_t<decltype(type)>;
+        T *found = nullptr;
+        for (auto *w : root->findChildren<QWidget *>())
+            if (auto *t = dynamic_cast<T *>(w)) found = t;
+        return found;
+    };
+    auto view = [&]() { return find(&inspector, static_cast<pxs::EffectsView *>(nullptr)); };
+    auto cards = [&]() {
+        QList<QWidget *> out;
+        if (auto *v = view())
+            for (auto *c : v->findChildren<QWidget *>("effectCard")) out << c;
+        std::sort(out.begin(), out.end(), [](QWidget *a, QWidget *b) { return a->mapToGlobal(QPoint()).y() < b->mapToGlobal(QPoint()).y(); });
+        return out;
+    };
+    auto byName = [](QWidget *root, const QString &prefix) -> QAbstractButton * {
+        for (auto *b : root->findChildren<QAbstractButton *>())
+            if (b->accessibleName().startsWith(prefix)) return b;
         return nullptr;
     };
-    FxChainPanel *fx = panel();
-    check(fx && fx->count() == 0 && !fx->removeButton()->isEnabled() && fx->addButton()->isEnabled(), "an empty chain: Add only");
-    check(fx && fx->masterSwitch() && fx->masterSwitch()->isChecked(), "the chain starts on");
+    check(view() && cards().isEmpty(), "an empty chain: no card");
+    auto chainSwitch = [&]() -> QCheckBox * { // made again with the tab: found each time
+        if (view())
+            for (auto *c : view()->findChildren<QCheckBox *>())
+                if (c->text() == "Enable effects") return c;
+        return nullptr;
+    };
+    check(chainSwitch() && chainSwitch()->isChecked(), "the chain starts on");
 
     // The chain, as the engine holds it (what Add… builds)
     auto names = [&] {
@@ -89,43 +119,57 @@ int runAudioFxUiTests(Engine &engine)
           "three FX");
     inspector.rebuild();
     pump();
-    fx = panel();
-    check(fx && fx->count() == 3 && fx->list()->item(0)->text() == "Low-pass filter" && fx->list()->item(1)->text() == "Delay", "the list shows the chain in order");
-    check(fx && fx->selected() == 0 && !fx->upButton()->isEnabled() && fx->downButton()->isEnabled(), "first FX selected: no Up");
+    check(view() && cards().size() == 3, "a card for each FX");
+    {
+        const auto all = cards();
+        check(all.size() == 3 && byName(all[0], "Enable Low-pass filter") && byName(all[1], "Enable Delay"), "the cards show the chain in order");
+    }
 
-    // ▼ : one undo step
-    emit fx->moveRequested(0, 1);
-    pump();
-    check(names() == QStringList({"delay", "lowpass", "reverb"}), "▼ moves the FX later in the chain");
-    undo.undo();
-    pump();
-    check(names() == QStringList({"lowpass", "delay", "reverb"}), "one undo brings it back");
-    undo.redo();
-    pump();
-    check(names() == QStringList({"delay", "lowpass", "reverb"}), "and redo again");
-    undo.undo();
-    pump();
+    // Reorder (what dragging a card does): one undo step
+    if (auto *list = view() ? find(view(), static_cast<pxs::ChainCardList *>(nullptr)) : nullptr) {
+        list->moveCard(0, 1);
+        pump();
+        check(names() == QStringList({"delay", "lowpass", "reverb"}), "moving a card later moves the FX later in the chain");
+        undo.undo();
+        inspector.refreshAfterRecall(); // what the inspector does on its next tick
+        pump();
+        check(names() == QStringList({"lowpass", "delay", "reverb"}), "one undo brings it back");
+        undo.redo();
+        inspector.refreshAfterRecall(); // what the inspector does on its next tick
+        pump();
+        check(names() == QStringList({"delay", "lowpass", "reverb"}), "and redo again");
+        undo.undo();
+        inspector.refreshAfterRecall(); // what the inspector does on its next tick
+        pump();
+    } else {
+        check(false, "the chain's list");
+    }
 
-    // The row's switch bypasses one FX
-    fx = panel();
-    emit fx->toggled(1, false);
-    pump();
-    check(!engine.audioEffects(id)[1]->enabled() && engine.audioEffects(id)[0]->enabled(), "a row's switch bypasses that FX only");
-    undo.undo();
-    pump();
-    check(engine.audioEffects(id)[1]->enabled(), "bypass is undone");
+    // A card's switch bypasses one FX
+    {
+        const auto all = cards();
+        if (all.size() == 3)
+            if (auto *flag = qobject_cast<QCheckBox *>(byName(all[1], "Enable Delay"))) flag->setChecked(false);
+        pump();
+        check(!engine.audioEffects(id)[1]->enabled() && engine.audioEffects(id)[0]->enabled(), "a card's switch bypasses that FX only");
+        undo.undo();
+        inspector.refreshAfterRecall(); // what the inspector does on its next tick
+        pump();
+        check(engine.audioEffects(id)[1]->enabled(), "bypass is undone");
+    }
 
-    // The master switch
-    fx = panel();
-    fx->masterSwitch()->setChecked(false);
+    // The chain's switch
+    if (auto *flag = chainSwitch()) flag->setChecked(false);
+    else check(false, "the chain's switch");
     pump();
     bool chainOn = true;
     {
         Engine::Lock lk(&engine.mutex());
         chainOn = engine.layer(engine.indexOfId(id))->audioEffects->enabled();
     }
-    check(!chainOn, "the master switch turns the chain off");
+    check(!chainOn, "the chain's switch turns the chain off");
     undo.undo();
+    inspector.refreshAfterRecall(); // what the inspector does on its next tick
     pump();
     {
         Engine::Lock lk(&engine.mutex());
@@ -133,23 +177,56 @@ int runAudioFxUiTests(Engine &engine)
     }
     check(chainOn, "and back on with undo");
 
-    // Remove the selected one
-    fx = panel();
-    emit fx->removeRequested(2);
-    pump();
-    check(names() == QStringList({"lowpass", "delay"}), "− removes the FX");
-    undo.undo();
-    pump();
-    check(names() == QStringList({"lowpass", "delay", "reverb"}), "and undo puts it back with its settings");
+    // Remove one
+    {
+        const auto all = cards();
+        if (all.size() == 3)
+            if (auto *x = byName(all[2], "Remove Freeverb")) x->click();
+        pump();
+        check(names() == QStringList({"lowpass", "delay"}), "× removes the FX");
+        undo.undo();
+        inspector.refreshAfterRecall(); // what the inspector does on its next tick
+        pump();
+        check(names() == QStringList({"lowpass", "delay", "reverb"}), "and undo puts it back with its settings");
+    }
 
-    // The parameters of the selected FX are swapped in place; the levels are there
-    fx = panel();
+    // A number of a card is the layer's own number (so it is undoable, animatable and in presets), and each card shows its level
     if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) // pictures of the tab, for a look
         inspector.grab().save(QString::fromLocal8Bit(shots) + "/audio-fx-tab.png");
+    {
+        const auto fxs = engine.audioEffects(id);
+        check(fxs.size() == 3, "the chain is back");
+        bool set = false;
+        if (view() && fxs.size() == 3) {
+            const QString wet = QStringLiteral("audio_fx/") + fxs[0]->id() + QStringLiteral("/wet");
+            set = engine.setParameter(id, wet, 0.25);
+            inspector.refreshAfterRecall();
+            pump();
+        }
+        check(set && std::abs(engine.audioEffects(id)[0]->wet() - 0.25) < 1e-9, "a number of the layer is set by its address");
+    }
+    // A name brings its number back to its default; the chain's switch is the page's title switch, which is animatable
+    {
+        QLabel *name = nullptr;
+        if (view())
+            for (auto *l : view()->findChildren<QLabel *>("caption"))
+                if (l->text().startsWith("Dry / Wet")) { name = l; break; }
+        check(name != nullptr, "a number has its name");
+        if (name) {
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(3, 3), name->mapToGlobal(QPointF(3, 3)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(name, &press);
+            pump();
+        }
+        check(std::abs(engine.audioEffects(id)[0]->wet() - 1.0) < 1e-9, "a click on a name resets the number to its default");
+        check(chainSwitch() && chainSwitch()->isHidden(), "the chain's switch is not shown twice");
+        auto *pageSwitch = inspector.findChild<QWidget *>("inspectorPageSwitch");
+        check(pageSwitch && pageSwitch->property("valuePaths").toStringList().contains("audio_fx/enable"),
+              "the page's switch is where the chain's on / off is animated");
+    }
     check(!inspector.findChildren<LevelMeter *>().isEmpty(), "the tab shows levels");
     int meters = 0;
     for (auto *m : inspector.findChildren<LevelMeter *>()) if (m->isVisible()) ++meters;
-    check(meters >= 3, "source, selected FX and output levels");
+    check(meters >= 2, "source and output levels");
     LevelMeter probe("t");
     probe.setLevels(1.f, .0f);
     check(probe.left() == 1.f && probe.right() == 0.f && LevelMeter::position(0) > LevelMeter::position(-18) &&
