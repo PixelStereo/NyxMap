@@ -1271,12 +1271,12 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         if (col == ColNext) toggleNext(row);
         if (col == ColTime) { // the side clicked: its wait
             const QRect cell = m_steps->visualItemRect(m_steps->item(row, ColTime));
-            openTimeEditor(row, m_steps->viewport()->mapFromGlobal(QCursor::pos()).x() > cell.center().x());
+            openTimeEditor(row, m_clickPos.x() > cell.center().x());
         }
         if (col == ColSnapshot) {
             if (actionOfRow(row) == kHeaderRow) return toggleFolder(row);
             // The second line is the description
-            if (m_steps->viewport()->mapFromGlobal(QCursor::pos()).y() > m_steps->visualItemRect(m_steps->item(row, col)).center().y() + 2)
+            if (m_clickPos.y() > m_steps->visualItemRect(m_steps->item(row, col)).center().y() + 2)
                 return editDescription(row);
             Sequencer::Sequence s = m_engine->sequencer().sequence(m_engine->sequencer().current());
             const Sequencer::Step *st = stepAt(s, row);
@@ -2596,6 +2596,7 @@ bool SequenceWindow::eventFilter(QObject *o, QEvent *e)
         const auto *mouse = static_cast<QMouseEvent *>(e);
         if (mouse->button() == Qt::LeftButton) {
             const QPoint pos = mouse->position().toPoint();
+            if (e->type() != QEvent::MouseButtonRelease) m_clickPos = pos;
             const QModelIndex index = m_steps->indexAt(pos);
             bool disclosure = false;
             if (index.column() == ColSnapshot && index.data(kStepExpandedRole).isValid()) {

@@ -843,8 +843,12 @@ int runVideoTests(Engine &e, const QString &root, const QString &tmp)
         VCHECK(got[0] >= 12 && got[1] >= 12 && got[2] >= 12);
         VCHECK(videoBudget::decodedInUse() > 0);
         for (const auto &d : decs) {
+            // A stream slower than its reader may not have had two frames ahead yet: the reading stopped, it gets there
+            while (d->metrics().budgetHolds == 0 && tm.elapsed() < 16000) QThread::msleep(1);
             const VideoDecoder::Metrics m = d->metrics();
-            VCHECK(m.budgetHolds > 0 && m.queueHighWatermark <= 2 && m.fetchedFrames >= 12);
+            VCHECK(m.budgetHolds > 0);
+            VCHECK(m.queueHighWatermark <= 2);
+            VCHECK(m.fetchedFrames >= 12);
         }
         for (VideoFrame &f : out) f = VideoFrame();
         decs.clear();

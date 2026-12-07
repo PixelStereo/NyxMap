@@ -39,6 +39,7 @@ class ParamAnimPanel;
 class AnimateMenu;
 class QTabWidget;
 class FxChainPanel;
+namespace pxs { class EffectsView; }
 enum class Fx3d;
 class NumberBox;
 class LevelMeter;
@@ -110,15 +111,11 @@ private:
     QString m_layoutKey;
     QWidget *buildSource(const LayerValues &s);    // above the tabs: the drop zone, the transition, the speed
     QWidget *buildAudioEffects();   // the Audio FX tab (the FX tab's mechanism, for the sound)
-    void showAudioEffectParams();  // the parameters of the selected audio FX, swapped without rebuilding the list
-    void editAudioEffects(const QJsonArray &after, const QString &text);
+    bool replaceAudioEffects(const QJsonArray &after, const QString &text); // the chain as one undo step
     void refreshAudioMeters();
-    std::vector<std::pair<QPointer<QWidget>, QString>> m_audioFXFields; // the chain's (master switch)
-    std::vector<std::pair<QPointer<QWidget>, QString>> m_audioFxDetail; // the selected FX's parameters
-    QPointer<FxChainPanel> m_audioChain;
-    int m_selectedAudioFx = 0;
+    QPointer<pxs::EffectsView> m_audioView; // the audio FX chain, shared with the other applications
     QPointer<QLabel> m_sonificationSwatch; // the color a Video Sonification instrument sees
-    QPointer<LevelMeter> m_audioSourceMeter, m_audioOutputMeter, m_audioFxMeter;
+    QPointer<LevelMeter> m_audioSourceMeter, m_audioOutputMeter;
     QWidget *buildSourceTab(const LayerValues &s); // the Source tab
     QWidget *buildViewports(const LayerValues &s); // in the Composite tab: how much of it each viewport shows
     void useLayer(int row, const std::vector<std::pair<quint64, QString>> &candidates); // a layer dropped on the source

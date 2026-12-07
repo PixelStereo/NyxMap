@@ -44,6 +44,8 @@
 #include <QStandardItemModel>
 #include <QTabWidget>
 #include "FxChainPanel.h"
+#include "AudioEffectsHost.h"
+#include <pxs/EffectsView.h>
 #include "ImageFile.h"
 #include <QUrl>
 #include <QDoubleSpinBox>
@@ -1428,6 +1430,8 @@ void LayerInspector::refreshPageHead()
         const QSignalBlocker block(m_pageSwitch);
         m_pageSwitch->setChecked(on);
     }
+    // The page's switch is the chain's on / off number: its right-click animates it and puts it in a preset
+    if (category == QLatin1String("Audio FX")) m_animate->attach(m_pageSwitch, {switchOf(category)});
     m_pageSwitch->setToolTip(QStringLiteral("%1 on / off — every value is kept\n⌥-click (Alt) its icon in the rail to switch it from any page")
                                  .arg(category));
     static const QHash<QString, QString> notes{
@@ -6354,18 +6358,8 @@ void LayerInspector::refreshDynamic()
             field->setValue(m_engine->parameterValue(m_layerId, key).toDouble());
         }
     }
-    for (const auto *fields : {&m_audioFXFields, &m_audioFxDetail})
-        for (const auto &[field, key] : *fields) {
-            if (!field || field->hasFocus())
-                continue;
-            const auto value = m_engine->parameterValue(m_layerId, key);
-            const QSignalBlocker blocker(field);
-            if (auto *slider = qobject_cast<SliderField *>(field.data())) {
-                if (!slider->isDragging())
-                    slider->setValue(value.toDouble());
-            } else if (auto *flag = qobject_cast<QCheckBox *>(field.data()))
-                flag->setChecked(value.toBool());
-        }
+    if (m_audioView)
+        m_audioView->refresh(); // the numbers as they are now (animated, recalled, undone), the cards made again if the chain changed
     refreshAudioMeters();
     if (m_toxStatus) {
         {
@@ -6604,20 +6598,13 @@ QString LayerInspector::layoutKey() const
 // selected FX, the output). Read from the audio thread's atomics, a few times a second.
 void LayerInspector::refreshAudioMeters()
 {
-    if (!m_meter && !m_audioSourceMeter && !m_audioOutputMeter && !m_audioFxMeter && !m_sonificationSwatch)
+    if (!m_meter && !m_audioSourceMeter && !m_audioOutputMeter && !m_sonificationSwatch)
         return;
     std::shared_ptr<AudioStream> stream;
-    std::shared_ptr<AudioEffect> effect;
     {
         Engine::Lock lock(&m_engine->mutex());
         const Layer *l = m_engine->layer(m_engine->indexOfId(m_layerId));
-        if (l) {
-            stream = l->audio;
-            if (l->audioEffects) {
-                const auto effects = l->audioEffects->effects();
-                if (m_selectedAudioFx >= 0 && m_selectedAudioFx < int(effects.size())) effect = effects[size_t(m_selectedAudioFx)];
-            }
-        }
+        if (l) stream = l->audio;
     }
     auto show = [](LevelMeter *meter, const AudioMeter *level) {
         if (meter) meter->setLevels(level ? level->peak(0) : 0.f, level ? level->peak(1) : 0.f);
@@ -6625,7 +6612,6 @@ void LayerInspector::refreshAudioMeters()
     show(m_meter, stream ? &stream->outputMeter() : nullptr);
     show(m_audioSourceMeter, stream ? &stream->sourceMeter() : nullptr);
     show(m_audioOutputMeter, stream ? &stream->outputMeter() : nullptr);
-    show(m_audioFxMeter, effect ? &effect->meter() : nullptr);
     if (m_sonificationSwatch && stream && stream->generator()) {
         const auto rgb = stream->generator()->color();
         const QColor c = QColor::fromRgbF(std::clamp(rgb[0], 0.f, 1.f), std::clamp(rgb[1], 0.f, 1.f), std::clamp(rgb[2], 0.f, 1.f));
@@ -6669,58 +6655,55 @@ public:
     }
 };
 } // namespace
-void LayerInspector::editAudioEffects(const QJsonArray &after, const QString &text)
+bool LayerInspector::replaceAudioEffects(const QJsonArray &after, const QString &text)
 {
     const int index = m_engine->indexOfId(m_layerId);
     if (index < 0)
-        return;
+        return false;
     const auto before = m_engine->audioEffectsJson(index);
     QString error;
     if (!m_engine->setAudioEffectsJson(index, after, &error)) {
         QMessageBox::warning(this, QStringLiteral("Audio FX"), error);
-        return;
+        return false;
     }
     m_undo->push(new SetAudioEffectsCommand(m_engine, m_layerId, before, m_engine->audioEffectsJson(index), text));
-    QTimer::singleShot(0, this, [this] {
-        rebuild();
-        emit layerChanged();
-    });
+    emit layerChanged();
+    return true;
 }
-// The Audio FX tab: the same mechanism as the FX tab of the pictures (a list with a switch on each row, Add…, − ▲ ▼, the
-// parameters of the selected FX below), with the level of the sound where it is worth watching: what comes in (the
-// source), what leaves the selected FX, what leaves the layer (after the chain and its fader).
+
+namespace {
+// What the shared effects view hands over for each number (its label and its field, with the layer's address of it): the layer's own right-click
+// on a number, which animates it and puts it in a preset
+class LayerFieldBinder final : public pxs::FieldBinder {
+    AnimateMenu *menu;
+
+public:
+    explicit LayerFieldBinder(AnimateMenu *m) : menu(m) {}
+    void attach(QWidget *label, QWidget *field, const QString &address) override
+    {
+        menu->attach({label, field}, {address});
+    }
+};
+
+struct AudioFxKeeper final : QObject {
+    using QObject::QObject;
+    std::unique_ptr<AudioEffectsHost> host;
+    std::unique_ptr<LayerFieldBinder> binder;
+};
+} // namespace
+
+// The Audio FX tab: the chain shared with the other applications (pxs::EffectsView: the cards, their numbers, the response of the filters),
+// with the level of the sound where it is worth watching: what comes in (the source) above it, what leaves the layer (after the chain and
+// its fader) below it, and the level of each effect in its card.
 QWidget *LayerInspector::buildAudioEffects()
 {
-    auto *panel = new FxChainPanel(QStringLiteral("Audio FX"));
+    auto *panel = new QWidget;
     panel->setObjectName(QStringLiteral("audioFXPanel"));
-    m_audioChain = panel;
-    m_audioFXFields.clear();
-    m_audioFxDetail.clear();
-    panel->setMaximum(16);
-    panel->setEmptyText(QStringLiteral("No Audio FX. They are applied in list order, before the layer's volume."));
+    auto *column = new QVBoxLayout(panel);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(6);
 
-    bool chainOn = true;
-    std::vector<std::shared_ptr<AudioEffect>> effects;
-    {
-        Engine::Lock lock(&m_engine->mutex());
-        const auto *layer = m_engine->layer(m_engine->indexOfId(m_layerId));
-        if (layer && layer->audioEffects) {
-            effects = layer->audioEffects->effects();
-            chainOn = layer->audioEffects->enabled();
-        }
-    }
-
-    auto *master = panel->masterSwitch();
-    master->hide(); // switched by the page's title (and ⌥-click on its icon)
-    master->setChecked(chainOn);
-    m_animate->attach(master, {QStringLiteral("audio_fx/enable")});
-    m_audioFXFields.push_back({master, QStringLiteral("audio_fx/enable")});
-    connect(master, &QCheckBox::toggled, this, [this](bool on) {
-        setValue(QStringLiteral("audio_fx/enable"), on, QStringLiteral("Enable / Disable Audio FX"));
-        emit layerChanged();
-    });
-
-    auto addMeter = [](QVBoxLayout *into, const QString &name, QPointer<LevelMeter> *keep) {
+    auto addMeter = [column](const QString &name, QPointer<LevelMeter> *keep) {
         auto *row = new QHBoxLayout;
         auto *label = new QLabel(name);
         label->setStyleSheet("color:#8a8a8e;");
@@ -6729,142 +6712,29 @@ QWidget *LayerInspector::buildAudioEffects()
         *keep = meter;
         row->addWidget(label);
         row->addWidget(meter, 1);
-        into->addLayout(row);
+        column->addLayout(row);
     };
-    addMeter(panel->headerLayout(), QStringLiteral("Source"), &m_audioSourceMeter);
-    addMeter(panel->footerLayout(), QStringLiteral("Output"), &m_audioOutputMeter);
-    panel->addButton()->setText(QStringLiteral("Add Audio FX…"));
-    panel->addButton()->setToolTip(QStringLiteral("Search the audio FX (Faust) and add one to the chain"));
+    addMeter(QStringLiteral("Source"), &m_audioSourceMeter);
 
-    std::vector<FxChainPanel::Row> rows;
-    for (const auto &effect : effects) {
-        FxChainPanel::Row row;
-        row.label = effect->name();
-        row.enabled = effect->enabled();
-        row.warning = !effect->error().isEmpty();
-        row.tooltip = effect->error();
-        rows.push_back(row);
-    }
-    m_selectedAudioFx = rows.empty() ? 0 : std::clamp(m_selectedAudioFx, 0, int(rows.size()) - 1);
-    panel->setRows(rows, m_selectedAudioFx, chainOn);
-
-    // The chain as it is saved, to edit: each request builds the next state and goes through one undo step
-    auto state = [this] { return m_engine->audioEffectsJson(m_engine->indexOfId(m_layerId)); };
-    connect(panel, &FxChainPanel::addRequested, this, [this, state](QWidget *anchor) {
-        QList<SearchPicker::Item> items;
-        for (const auto &preset : pxs::faust::models)
-            items.append({QString::fromUtf8(preset.name.data(), qsizetype(preset.name.size())), QStringLiteral("Faust"),
-                          QStringLiteral("Real-time stereo effect, written in Faust"), QStringLiteral("preset:") + QString::fromUtf8(preset.key.data(), qsizetype(preset.key.size()))});
-        items.append({QStringLiteral("Load Faust stereo FX (.dsp)…"), QStringLiteral("File"),
-                      QStringLiteral("Your own Faust program: two inputs, two outputs; its sliders become parameters"),
-                      QStringLiteral("file:")});
-        auto *picker = new SearchPicker(items, this);
-        connect(picker, &SearchPicker::picked, this, [this, state](const QString &what) {
-            if (m_engine->isLocked(m_layer)) return;
-            auto next = state();
-            if (what == QLatin1String("file:")) {
-                const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("Faust Audio FX"), {},
-                                                               QStringLiteral("Faust programs (*.dsp)"));
-                if (path.isEmpty()) return;
-                next.append(QJsonObject{{"kind", "faust"}, {"path", path}});
-                m_selectedAudioFx = next.size() - 1;
-                editAudioEffects(next, QStringLiteral("Load Faust Audio FX"));
-                return;
-            }
-            next.append(QJsonObject{{"kind", what.mid(int(strlen("preset:")))}});
-            m_selectedAudioFx = next.size() - 1;
-            editAudioEffects(next, QStringLiteral("Add Audio FX"));
-        });
-        picker->popup(anchor->mapToGlobal(QPoint(0, anchor->height())));
-    });
-    connect(panel, &FxChainPanel::removeRequested, this, [this, state](int row) {
-        auto next = state();
-        if (row < 0 || row >= next.size()) return;
-        next.removeAt(row);
-        m_selectedAudioFx = std::max(0, std::min(row, int(next.size()) - 1));
-        editAudioEffects(next, QStringLiteral("Remove Audio FX"));
-    });
-    connect(panel, &FxChainPanel::moveRequested, this, [this, state](int from, int to) {
-        auto next = state();
-        if (from < 0 || from >= next.size() || to < 0 || to >= next.size()) return;
-        const auto entry = next.takeAt(from);
-        next.insert(to, entry);
-        m_selectedAudioFx = to;
-        editAudioEffects(next, QStringLiteral("Reorder Audio FX"));
-    });
-    connect(panel, &FxChainPanel::toggled, this, [this](int row, bool on) {
-        const auto effects = m_engine->audioEffects(m_layerId);
-        if (row < 0 || row >= int(effects.size())) return;
-        setValue(QStringLiteral("audio_fx/") + effects[size_t(row)]->id() + QStringLiteral("/enabled"), on,
-                 on ? QStringLiteral("Enable Audio FX") : QStringLiteral("Bypass Audio FX"));
-    });
-    connect(panel, &FxChainPanel::currentChanged, this, [this](int row) {
-        m_selectedAudioFx = row;
-        showAudioEffectParams();
-    });
-    showAudioEffectParams();
+    AudioEffectsHost::Edits edits;
+    edits.locked = [this] { return m_engine->isLocked(m_layer); };
+    edits.state = [this] { return m_engine->audioEffectsJson(m_engine->indexOfId(m_layerId)); };
+    edits.replace = [this](const QJsonArray &after, const QString &text) { return replaceAudioEffects(after, text); };
+    edits.setValue = [this](const QString &address, const QJsonValue &value, const QString &text) {
+        setValue(address, value, text);
+        emit layerChanged();
+    };
+    auto host = std::make_unique<AudioEffectsHost>(m_engine, m_layerId, std::move(edits), this);
+    auto binder = std::make_unique<LayerFieldBinder>(m_animate);
+    auto *view = new pxs::EffectsView(*host);
+    view->setChainSwitchVisible(false); // the page's title switches the chain; its own switch stays the one animated and kept in presets
+    view->setFieldBinder(binder.get());
+    // They are the view's to keep: they go with it
+    auto *keeper = new AudioFxKeeper(view);
+    keeper->host = std::move(host);
+    keeper->binder = std::move(binder);
+    m_audioView = view;
+    column->addWidget(view, 1);
+    addMeter(QStringLiteral("Output"), &m_audioOutputMeter);
     return panel;
-}
-
-// The parameters of the selected audio FX: swapped in place, the list is left alone (see FxChainPanel)
-void LayerInspector::showAudioEffectParams()
-{
-    if (!m_audioChain)
-        return;
-    auto *lay = m_audioChain->detailLayout();
-    clearLayout(lay);
-    m_audioFxDetail.clear();
-    m_audioFxMeter = nullptr;
-    const auto effects = m_engine->audioEffects(m_layerId);
-    if (effects.empty())
-        return;
-    m_selectedAudioFx = std::clamp(m_selectedAudioFx, 0, int(effects.size()) - 1);
-    const auto &effect = effects[size_t(m_selectedAudioFx)];
-    const QString prefix = QStringLiteral("audio_fx/") + effect->id() + QStringLiteral("/");
-
-    lay->addWidget(new QLabel(QStringLiteral("<b>%1</b>").arg(effect->name().toHtmlEscaped())));
-    {
-        auto *row = new QHBoxLayout;
-        auto *label = new QLabel(QStringLiteral("Level"));
-        label->setStyleSheet("color:#8a8a8e;");
-        label->setMinimumWidth(40);
-        auto *meter = new LevelMeter(effect->name());
-        m_audioFxMeter = meter;
-        row->addWidget(label);
-        row->addWidget(meter, 1);
-        lay->addLayout(row);
-    }
-    if (!effect->error().isEmpty())
-        lay->addWidget(errorLabel(effect->error()));
-    lay->addWidget(accentSeparator());
-
-    auto number = [this, lay](const QString &label, const QString &key, double low, double high, double value,
-                              double initial) {
-        auto *row = new QHBoxLayout;
-        auto *field = new SliderField;
-        auto *name = new ResetLabel(label, [this, field, key, initial] {
-            field->setValue(initial);
-            setValue(key, initial, QStringLiteral("Reset Audio FX parameter"));
-        });
-        field->setRange(low, high);
-        field->setDecimals(3);
-        field->setValue(value);
-        row->addWidget(name);
-        row->addWidget(field, 1);
-        lay->addLayout(row);
-        m_audioFxDetail.push_back({field, key});
-        m_animate->attach({name, field}, {key});
-        connect(field, &SliderField::valueEdited, this, [this, key](double v) {
-            setValue(key, v, QStringLiteral("Change Audio FX parameter"));
-            emit layerChanged();
-        });
-    };
-    number(QStringLiteral("Dry / Wet"), prefix + QStringLiteral("wet"), 0, 1, effect->wet(), 1);
-    if (effect->error().isEmpty()) {
-        const auto &controls = effect->parameters();
-        for (size_t i = 0; i < controls.size(); ++i)
-            number(controls[i].label, prefix + controls[i].key, controls[i].low, controls[i].high, effect->value(int(i)),
-                   controls[i].initial);
-    }
-    lockInputs(m_audioChain->detail(), m_locked);
 }

@@ -4,7 +4,7 @@
 #include "SequencePanel.h"
 #include "SnapshotPanel.h"
 #include <QApplication>
-#include <QCursor>
+#include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QMouseEvent>
 #include <QCheckBox>
@@ -313,10 +313,20 @@ int main(int argc, char **argv)
         check(Sequencer::stepToJson(engine.sequencer().sequence(qi).steps[0]).value("closed").toBool(), "folded is saved");
         // A double-click on the first line of the cell (the second one is the description)
         {
+            // The click itself, on the cell's first line: what the panel reads is where it was, not where the pointer is
             const QRect cell = steps->visualItemRect(steps->item(0, 1));
-            QCursor::setPos(steps->viewport()->mapToGlobal(QPoint(cell.center().x(), cell.top() + 3)));
+            const QPointF at(cell.center().x(), cell.top() + 3);
+            QWidget *viewport = steps->viewport();
+            const auto send = [&](QEvent::Type type) {
+                QMouseEvent mouse(type, at, viewport->mapToGlobal(at), Qt::LeftButton,
+                                  type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(viewport, &mouse);
+            };
+            send(QEvent::MouseButtonPress);
+            send(QEvent::MouseButtonRelease);
+            send(QEvent::MouseButtonDblClick);
+            send(QEvent::MouseButtonRelease);
         }
-        emit steps->cellDoubleClicked(0, 1);
         check(steps->rowCount() == 4 && undo.index() == undoAtFold, "a double-click opens it, not an undo step");
         // A step of the group edited in its row
         steps->item(2, 7)->setText("Second inside");
