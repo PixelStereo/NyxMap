@@ -17,7 +17,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          DEPENDENCIES: pxs-qt
+          DEPENDENCIES: pxs-qt pxs-faust
           GH_TOKEN: ${{ github.token }} # the API is read signed in: an anonymous call is rate-limited on shared runners
         run: |
           set -euo pipefail
