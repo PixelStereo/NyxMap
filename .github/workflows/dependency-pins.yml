@@ -17,7 +17,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          DEPENDENCIES: pxs-qt
+          DEPENDENCIES: pxs-qt pxs-faust
         run: |
           set -euo pipefail
           for dependency in $DEPENDENCIES; do
