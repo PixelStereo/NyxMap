@@ -30,6 +30,7 @@
 [submodule "third_party/pxs-qt"]
 	path = third_party/pxs-qt
 	url = https://github.com/PixelStereo/pxs-qt.git
+	branch = main
 [submodule "third_party/pxs-faust"]
 	path = third_party/pxs-faust
 	url = https://github.com/PixelStereo/pxs-faust.git
