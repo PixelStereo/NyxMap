@@ -178,7 +178,7 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
         // point of the wave
         for (size_t k = 0; k < a.tracks.size(); ++k) {
             const AnimTrack &track = a.tracks[k];
-            if (track.event || track.color || track.isPoint()) continue;
+            if (track.flags() || track.color || track.isPoint()) continue;
             // The driven number's range and name (not asked of a value of the show itself: its list is being made). A track with no
             // destination is there too: its value is its own, for an interaction to follow
             double lo = 0, hi = 1;

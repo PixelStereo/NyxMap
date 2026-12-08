@@ -70,8 +70,8 @@ and [ossia component addressing](https://ossia.io/score-docs/in-depth/unit-syste
 |---|---|
 | Snapshot | Recalls scene state, including sources, FX, values, local animation states and interaction settings, subject to inclusion choices. |
 | Preset | Recalls selected values and any stored categories, geometry or local drivers; it does not replace the whole scene. |
-| Layer animation | Drives a layer parameter or RGB color with keys or a waveform. |
-| Timeline | Drives one or more targets using a shared transport. An event track fires an action (Source › Rewind, Show › GO, a snapshot's recall, a shader's event…) or sets a value (a switch such as Source › Play or Layer › Visible, a choice such as Blend Mode, a number a curve does not drive such as Source › Seek To) at each of its flags as the playhead reaches them; seeking does not fire them. |
+| Layer animation | Drives a layer parameter or RGB color with keys (interpolated, steps or flags) or a waveform. |
+| Timeline | Drives one or more targets using a shared transport. A track of keys is [interpolated, held in steps or fired as flags](animations.md#interpolate-and-hold). |
 | Interaction | Passes its source's value through an ordered list of filters (Remap, smoothing, Curve, Math…) and its master level to its target, then applies its takeover mode. |
 
 ## Current rules

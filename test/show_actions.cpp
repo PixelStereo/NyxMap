@@ -189,7 +189,7 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
         Engine::AnimTrack t;
         t.layer = layer;
         t.param = QString::fromLatin1(param);
-        t.event = true;
+        t.interpolate = t.hold = false;
         t.keys = {Engine::AnimKey{at, v, 0}};
         return t;
     };
@@ -211,6 +211,31 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     check(e.blackout(), "a flag sets the show's blackout");
     e.setBlackout(false, 0);
 
+    // Steps hold a switch or a choice where the playhead is, after a seek too; a command takes flags only
+    check(e.trackModes(video, "play").hold && !e.trackModes(video, "play").interpolate, "a switch is held, not interpolated");
+    check(!e.trackModes(video, "seek").hold && !e.trackModes(video, "seek").interpolate, "Seek To takes flags only");
+    check(!e.trackModes(video, "rewind").hold, "an action takes flags only");
+    {
+        auto steps = track(video, "blend_mode", 0, 0);
+        steps.hold = true;
+        steps.keys.push_back(Engine::AnimKey{0.5, 1, 0});
+        Engine::Animation held;
+        held.duration = 1;
+        held.loop = Engine::AnimLoop::Once;
+        held.state = Engine::AnimState::Stopped;
+        held.tracks = {steps};
+        const quint64 heldId = e.animation(e.addAnimation(held)).id;
+        const auto blend = [&] { return e.parameterValue(video, "blend_mode").toString(); };
+        e.controlAnimation(heldId, Engine::AnimAction::Play);
+        check(blend() == blends.value(0), "a step sets its choice at the start");
+        e.controlAnimation(heldId, Engine::AnimAction::Pause);
+        e.controlAnimation(heldId, Engine::AnimAction::Seek, 0.75);
+        check(blend() == blends.value(1), "a seek takes the step's value");
+        e.controlAnimation(heldId, Engine::AnimAction::Seek, 0.25);
+        check(blend() == blends.value(0), "and back");
+        e.removeAnimation(e.indexOfAnimation(heldId));
+    }
+
     // Saved and opened again with their values
     const QString file = tmp + QStringLiteral("/show-actions.nyxmap");
     check(e.saveProject(file, {}, &err), "save the project");
@@ -219,7 +244,7 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     bool kept = false;
     for (int i = 0; i < e.animationCount(); ++i)
         for (const auto &t : e.animation(i).tracks)
-            if (t.event && t.param == QLatin1String("seek") && t.keys.size() == 1 && std::abs(t.keys[0].v - 1.5) < 1e-9)
+            if (t.flags() && t.param == QLatin1String("seek") && t.keys.size() == 1 && std::abs(t.keys[0].v - 1.5) < 1e-9)
                 kept = true;
     check(kept, "a flag's value is saved");
 

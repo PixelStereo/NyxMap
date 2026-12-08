@@ -43,6 +43,7 @@ public:
         m_engine->waveAround(holder, path, center, amplitude);
     }
     bool parameterInfo(quint64 holder, const QString &path, ParamInfo *info) const override { return m_engine->parameterInfo(holder, path, info); }
+    TrackModes trackModes(quint64 holder, const QString &path) const override { return m_engine->trackModes(holder, path); }
     bool animationFilterSignal(quint64 holder, quint64, const QString &key, double *input, std::vector<double> *stages) const override
     {
         // "track/0" is the number itself, "track/0/x" and "track/0/y" a point's axes

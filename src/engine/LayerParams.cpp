@@ -1143,7 +1143,7 @@ const std::vector<Parameter *> &Layer::parameters()
             for (int axis = -1; axis < int(root.axes.size()); ++axis) {
                 if (root.isPoint() && axis < 0) continue;
                 const auto &track = axis < 0 ? root : root.axes[size_t(axis)];
-                if (track.event) continue;
+                if (track.flags()) continue;
                 const QString prefix = animationDriverPrefix(target, axis);
                 const QString title =
                     QStringLiteral("Animation › %1%2 › ").arg(target, axis < 0 ? QString() : (axis ? " Y" : " X"));

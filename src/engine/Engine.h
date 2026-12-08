@@ -639,15 +639,17 @@ public:
     std::vector<AnimParam> animatableParams(quint64 layer) const override;
     std::vector<AnimParam> animatableColors(quint64 layer) const override; // grouped RGB targets, path without /r,g,b
     std::vector<AnimParam> animatablePoints(quint64 layer) const override; // grouped XY targets, components remain addressable
-    std::vector<AnimParam> triggerParams(quint64 layer) const; // the actions an event track can fire (Source › Rewind…)
-    // What an event track can also set at each flag: switches, choices, and the numbers a curve does not drive
+    std::vector<AnimParam> triggerParams(quint64 layer) const; // the actions a track's flags can fire (Source › Rewind…)
+    // What a track's keys can also set, not interpolated: switches, choices, and the numbers a curve does not drive
     // (Seek To, In / Out, a clock's elapsed time…)
     std::vector<AnimParam> settableParams(quint64 layer) const;
-    // What an event track of a holder can drive (TimelineHost): its actions, then what it can set at each flag
-    static bool isEventTarget(const ParamInfo &p); // an action, or a value a flag of an event track sets
+    static bool isEventTarget(const ParamInfo &p); // an action, or a value no curve drives
+    // How a target can be driven by keys (TimelineHost)
+    TrackModes trackModes(quint64 layer, const QString &path) const override;
     // Sets a value as an event does (a timeline's flag, an interaction's Action): fires an action, a switch from 0 / 1,
     // a choice from its index, a number; a locked layer is left alone; release: a fade running on it lets go (lock held)
     bool setEventValue(quint64 layer, const QString &param, double v, bool release);
+    bool setHeldValue(quint64 layer, const QString &param, double v); // a step on a switch or a choice (lock held)
     bool animColorValue(quint64 layer, const QString &path, std::array<double, 3> *value) const override;
     struct AnimationTargetState {
         quint64 layer = 0;

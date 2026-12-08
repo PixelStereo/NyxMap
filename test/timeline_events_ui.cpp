@@ -31,7 +31,7 @@ int main(int argc, char **argv)
     AnimTrack events;
     events.layer = id;
     events.param = "rewind";
-    events.event = true;
+    events.interpolate = events.hold = false;
     events.keys = {AnimKey{1, 0, 0}};
     Animation timeline;
     timeline.name = "Events";
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
         app.processEvents();
         auto k = keys();
         check(k.size() == 2 && std::abs(k[1].t - 3) < .05, "a click adds a flag where it is");
-        check(engine.animation(engine.indexOfAnimation(aid)).tracks.front().event, "the track stays an event track");
+        check(engine.animation(engine.indexOfAnimation(aid)).tracks.front().flags(), "the track stays an event track");
         undo.undo();
         app.processEvents();
         check(keys().size() == 1, "adding a flag is one undo step");
@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     AnimTrack visible;
     visible.layer = id;
     visible.param = "enable";
-    visible.event = true;
+    visible.interpolate = visible.hold = false;
     visible.keys = {AnimKey{1, 0, 0}};
     Animation sets;
     sets.name = "Sets";
@@ -130,7 +130,7 @@ int main(int argc, char **argv)
         auto edited = engine.animation(index);
         auto &target = edited.tracks.front();
         const auto output = InteractionOutput::fromPath(target.param);
-        check(!target.event && target.layer == 0 && output.destination.toULongLong() == deviceId && output.address == "/light/dimmer",
+        check(!target.flags() && target.layer == 0 && output.destination.toULongLong() == deviceId && output.address == "/light/dimmer",
               "selecting a device creates a scalar track with its complete address");
         target.keys = {AnimKey{0, 128, 3}};
         engine.setAnimation(index, edited);
