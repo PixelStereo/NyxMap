@@ -63,7 +63,7 @@ Engine::Animation rewindAt(quint64 layer, std::vector<double> times, Engine::Ani
     Engine::AnimTrack t;
     t.layer = layer;
     t.param = QStringLiteral("rewind");
-    t.event = true;
+    t.interpolate = t.hold = false;
     for (double time : times) t.keys.push_back(Engine::AnimKey{time, 0, 0});
     Engine::Animation a;
     a.name = QStringLiteral("Events");
@@ -127,6 +127,32 @@ int runTimelineEventTests(Engine &e, const QString &root, const QString &tmp)
     n = countRewinds(f, off, 2.0);
     check(n == 0, "a track turned off fires nothing", n);
 
+    // A layer's own animation in flags: its value is set as the clock crosses a key, and not held after
+    {
+        Engine::AnimTrack t;
+        t.layer = f.layer;
+        t.param = QStringLiteral("opacity");
+        t.interpolate = t.hold = false;
+        t.keys = {Engine::AnimKey{0.5, 0.25, 0}};
+        Engine::Animation own;
+        own.duration = 1;
+        own.loop = Engine::AnimLoop::Once;
+        own.tracks = {t};
+        e.setParameter(f.layer, QStringLiteral("opacity"), 1.0);
+        e.setLayerAnim(f.layer, QStringLiteral("opacity"), &own);
+        e.controlLayerAnim(f.layer, QStringLiteral("opacity"), Engine::AnimAction::Stop);
+        e.controlLayerAnim(f.layer, QStringLiteral("opacity"), Engine::AnimAction::Play);
+        const auto opacity = [&] { return e.parameterValue(f.layer, QStringLiteral("opacity")).toDouble(); };
+        for (int frame = 0; frame < 20; ++frame) e.advanceFades(1.0 / 60);
+        check(std::abs(opacity() - 1.0) < 1e-6, "a layer's flag waits for its time");
+        for (int frame = 0; frame < 20; ++frame) e.advanceFades(1.0 / 60);
+        check(std::abs(opacity() - 0.25) < 1e-6, "a layer's flag sets its value");
+        e.setParameter(f.layer, QStringLiteral("opacity"), 1.0);
+        for (int frame = 0; frame < 10; ++frame) e.advanceFades(1.0 / 60);
+        check(std::abs(opacity() - 1.0) < 1e-6, "and does not hold it");
+        e.setLayerAnim(f.layer, QStringLiteral("opacity"), nullptr);
+    }
+
     // Saved and opened again: an event track with its flags (the layer keeps its id)
     e.addAnimation(rewindAt(f.layer, {0.25, 0.75}, Engine::AnimLoop::Loop, 0));
     const QString file = tmp + QStringLiteral("/timeline-events.nyxmap");
@@ -136,7 +162,7 @@ int runTimelineEventTests(Engine &e, const QString &root, const QString &tmp)
     bool found = false;
     for (int i = 0; i < e.animationCount(); ++i)
         for (const auto &t : e.animation(i).tracks)
-            if (t.event && t.param == QLatin1String("rewind") && t.layer == f.layer && t.keys.size() == 2 &&
+            if (t.flags() && t.param == QLatin1String("rewind") && t.layer == f.layer && t.keys.size() == 2 &&
                 std::abs(t.keys[0].t - 0.25) < 1e-9 && std::abs(t.keys[1].t - 0.75) < 1e-9)
                 found = true;
     check(found, "an event track is saved and opened again");

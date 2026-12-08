@@ -83,7 +83,7 @@ void Engine::setAnimation(int i, const Animation &a)
             t.captured = std::numeric_limits<double>::quiet_NaN();
             t.capturedRgb = AnimTrack().capturedRgb;
             for (const AnimTrack &o : old.tracks)
-                if (o.layer == t.layer && o.param == t.param && o.color == t.color && o.event == t.event) {
+                if (o.layer == t.layer && o.param == t.param && o.color == t.color) {
                     t.captured = o.captured;
                     t.capturedRgb = o.capturedRgb;
                     if (t.isPoint() && o.isPoint()) for (int c = 0; c < 2; ++c)
@@ -131,13 +131,19 @@ public:
     explicit TimelineSink(Engine &engine) : m_e(engine) {}
     bool setNumber(quint64 holder, const QString &path, double value) override
     {
+        // Steps on a switch or a choice
+        if (const Parameter *p = m_e.findParameter(holder, path); p && !p->isNumber()) return m_e.setHeldValue(holder, path, value);
         if (!m_e.setAnimParam(holder, path, value)) return false;
         if (holder) m_e.releaseFromFades(holder, path); // a fade running on it lets go
         return true;
     }
     bool setColor(quint64 holder, const QString &path, const std::array<double, 3> &rgb) override { return m_e.setAnimColor(holder, path, rgb); }
     bool setPoint(quint64 holder, const QString &path, double x, double y) override { return m_e.setAnimPoint(holder, path, x, y); }
-    bool setEvent(quint64 holder, const QString &path, const pxs::core::timeline::Key &key) override { return m_e.setEventValue(holder, path, key.v, false); }
+    bool setEvent(quint64 holder, const QString &path, const pxs::core::timeline::Key &key) override
+    {
+        if (!holder && path.startsWith(QLatin1String("output/device/"))) return m_e.setAnimParam(holder, path, key.v);
+        return m_e.setEventValue(holder, path, key.v, true); // a fade running on it lets go
+    }
     bool currentNumber(quint64 holder, const QString &path, double *value) const override { return m_e.animParamValue(holder, path, value); }
     bool currentColor(quint64 holder, const QString &path, std::array<double, 3> *rgb) const override { return m_e.animColorValue(holder, path, rgb); }
     void eventFired(quint64 timeline, quint64, const QString &path) override
@@ -157,7 +163,7 @@ void Engine::controlLocked(Animation *a, AnimAction action, double time, AnimLoo
         m_player.control(*a, action, time, loop, repeat, sink, &m_trackValues[a->id]);
         return;
     }
-    // A layer's own animation: its values are set on the layer, and it fires no events
+    // A layer's own animation: its values are set on the layer, its flags fire as a timeline's do
     if (action == AnimAction::Rewind || action == AnimAction::Stop || action == AnimAction::Seek ||
         (action == AnimAction::Play && a->state == AnimState::Stopped))
         m_player.clearHistory(owner->id, 0);
@@ -166,10 +172,12 @@ void Engine::controlLocked(Animation *a, AnimAction action, double time, AnimLoo
     case AnimAction::Play:
         if (fresh) m_player.capture(*a, sink); // the "current value" keys read now
         applyLayerAnim(*owner, *a);
+        if (fresh) m_player.fireEvents(*a, 0, 0, true, sink); // the flags at the start
         break;
     case AnimAction::Rewind:
         m_player.capture(*a, sink);
         applyLayerAnim(*owner, *a);
+        if (a->state == AnimState::Playing) m_player.fireEvents(*a, 0, 0, true, sink);
         break;
     case AnimAction::Seek:
         if (fresh) m_player.capture(*a, sink);
@@ -203,6 +211,7 @@ void Engine::stepAnimations(double dt)
         }
     }
     // The layers' own numbers first: a timeline playing the same number wins
+    TimelineSink sink(*this);
     for (auto &lp : m_layers) {
         Layer &l = *lp;
         // Modulators run before the animations they control, including nested amplitudes.
@@ -224,8 +233,10 @@ void Engine::stepAnimations(double dt)
         for (Animation *entry : ordered) {
             Animation &a = *entry;
             if (a.state != AnimState::Playing || a.tracks.empty() || !a.tracks.front().enabled) continue;
+            const double from = a.clock;
             const bool going = a.advance(dt);
             applyLayerAnim(l, a, dt);
+            m_player.fireEvents(a, from, a.clock, false, sink);
             if (!going) { // over: its last values stay
                 a.state = AnimState::Stopped;
                 a.clock = 0;
@@ -234,7 +245,6 @@ void Engine::stepAnimations(double dt)
             }
         }
     }
-    TimelineSink sink(*this);
     // A timeline not playing holds; each track's value after its filters is kept (its address: timeline/<id>/track/<n>/value)
     for (Animation &a : m_animations)
         if (a.state == AnimState::Playing) m_player.advance(a, dt, sink, &m_trackValues[a.id]);
@@ -417,6 +427,34 @@ std::vector<Engine::AnimParam> Engine::triggerParams(quint64 layer) const
     return out;
 }
 
+// What a key's number means at a target: a switch, a choice from its index, a number; none for an action
+static QVariant eventVariant(const ParamInfo &info, double v)
+{
+    if (info.type == ParamInfo::Type::Bool) return v >= 0.5;
+    if (info.type == ParamInfo::Type::Choice)
+        return info.choices.value(std::clamp(int(std::lround(v)), 0, std::max(0, int(info.choices.size()) - 1)));
+    if (info.isNumber()) return v;
+    return {};
+}
+
+bool Engine::setHeldValue(quint64 layer, const QString &param, double v)
+{
+    const Parameter *p = findParameter(layer, param);
+    // Written only when it differs: a step is read every frame
+    if (!p || p->value() == eventVariant(p->info(), v)) return false;
+    return setEventValue(layer, param, v, true);
+}
+
+TrackModes Engine::trackModes(quint64 layer, const QString &path) const
+{
+    ParamInfo info;
+    // A command (Seek To, In, Out…: a number no curve drives, or a value that cannot be read back) is sent by flags only
+    if (!path.isEmpty() && parameterInfo(layer, path, &info) &&
+        (!(info.access & ParamInfo::Read) || (info.isNumber() && !info.animatable)))
+        return {false, false};
+    return TimelineHost::trackModes(layer, path);
+}
+
 bool Engine::setEventValue(quint64 layer, const QString &param, double v, bool release)
 {
     if (layer && std::any_of(m_layers.begin(), m_layers.end(), [&](const auto &l) { return l->id == layer && l->locked; }))
@@ -425,12 +463,7 @@ bool Engine::setEventValue(quint64 layer, const QString &param, double v, bool r
     if (!p) return false;
     const ParamInfo info = p->info();
     if (!(info.access & ParamInfo::Write) || info.type == ParamInfo::Type::Text) return false;
-    QVariant value; // an action: none
-    if (info.type == ParamInfo::Type::Bool) value = v >= 0.5;
-    else if (info.type == ParamInfo::Type::Choice)
-        value = info.choices.value(std::clamp(int(std::lround(v)), 0, std::max(0, int(info.choices.size()) - 1)));
-    else if (info.isNumber()) value = v;
-    const bool wrote = p->setValue(value);
+    const bool wrote = p->setValue(eventVariant(info, v));
     if (wrote && release && layer) releaseFromFades(layer, param); // a fade running on it lets go
     return wrote;
 }
@@ -688,12 +721,13 @@ void Engine::applyLayerAnim(Layer &l, Animation &a, double dt)
         std::array<double, 2> v{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
         for (int c = 0; c < 2; ++c) {
             const AnimTrack &axis = t.axes[size_t(c)];
-            if (axis.enabled) v[size_t(c)] = m_player.filter(t.layer, 0, t.param + (c ? "/y" : "/x"), axis.filters,
+            if (axis.enabled && !axis.flags()) v[size_t(c)] = m_player.filter(t.layer, 0, t.param + (c ? "/y" : "/x"), axis.filters,
                                                              axis.valueAt(a.position(), a.played()), dt, a.played());
         }
-        setAnimPoint(t.layer, t.param, v[0], v[1]);
+        if (!(t.axes[0].flags() && t.axes[1].flags())) setAnimPoint(t.layer, t.param, v[0], v[1]);
         return;
     }
+    if (t.flags()) return; // fired as the clock crosses them, not held
     if (t.color) {
         auto rgb = t.colorAt(a.position());
         for (int c = 0; c < 3; ++c)

@@ -194,7 +194,7 @@ void TimelineTrackRow::buildHeader(QGridLayout *g)
 {
     m_param = new QPushButton;
     m_param->setObjectName(QStringLiteral("timelineParameter"));
-    m_param->setToolTip(QStringLiteral("Choose a point (XY), color (RGB), individual numeric parameter, or an event (an action fired at each flag)"));
+    m_param->setToolTip(QStringLiteral("Choose a point (XY), color (RGB), individual numeric parameter, an action (fired by flags), or a switch or value to set"));
     m_param->setMenu(new QMenu(m_param));
     m_param->setStyleSheet(QStringLiteral("QPushButton { text-align:left; padding-left:6px; }"));
     g->addWidget(m_param, g->rowCount(), 0, 1, 4);
@@ -216,7 +216,8 @@ void TimelineTrackRow::fillParams()
             auto &t = track();
             t.layer = 0;
             t.param = output.path();
-            t.event = t.color = false;
+            t.color = false;
+            t.interpolate = t.hold = true;
             t.axes.clear();
             t.center = (p.lo + p.hi) / 2;
             t.amplitude = (p.hi - p.lo) / 2;
@@ -242,21 +243,21 @@ void TimelineTrackRow::fillOwner(QMenu *menu, const showmenu::Owner &owner)
     const auto events = mine(m_e->triggerParams(layer));
     if (!events.empty()) {
         // A sequence's actions (GO, GO Back, Launch Step, Load as Next) are its own entries, not a submenu
-        QMenu *eventMenu = owner.kind == showmenu::Owner::Kind::Sequence ? menu : menu->addMenu(QStringLiteral("Events (actions)"));
+        QMenu *eventMenu = owner.kind == showmenu::Owner::Kind::Sequence ? menu : menu->addMenu(QStringLiteral("Actions"));
         addParamMenu(eventMenu, events, [&](QMenu *into, const Engine::AnimParam &p, const QString &text) {
             auto *a = into->addAction(text, this, [this, choose, path = p.path] { choose([this](const QString &x) { selectEvent(x); }, path); });
             a->setCheckable(true);
-            a->setChecked(here && track().event && p.path == track().param);
+            a->setChecked(here && !track().interpolate && p.path == track().param);
         });
     }
-    // Flags that set a switch, a choice or a number a curve does not drive (Play, Blend Mode, Seek To…)
+    // Keys that set a switch, a choice or a number a curve does not drive (Play, Blend Mode, Seek To…)
     const auto settable = mine(m_e->settableParams(layer));
     if (!settable.empty()) {
-        auto *setMenu = menu->addMenu(QStringLiteral("Events (set a value)"));
+        auto *setMenu = menu->addMenu(QStringLiteral("Set a Value"));
         addParamMenu(setMenu, settable, [&](QMenu *into, const Engine::AnimParam &p, const QString &text) {
             auto *a = into->addAction(text, this, [this, choose, path = p.path] { choose([this](const QString &x) { selectEvent(x); }, path); });
             a->setCheckable(true);
-            a->setChecked(here && track().event && p.path == track().param);
+            a->setChecked(here && !track().interpolate && p.path == track().param);
         });
     }
     const auto points = mine(m_e->animatablePoints(layer));
@@ -293,7 +294,7 @@ void TimelineTrackRow::fillOwner(QMenu *menu, const showmenu::Owner &owner)
 void TimelineTrackRow::selectParam(const QString &path)
 {
     track().color = false;
-    track().event = false;
+    track().interpolate = track().hold = true;
     track().axes.clear();
     track().param = path;
     track().keys = {initialKey(currentValue(), 3)};
@@ -307,7 +308,7 @@ void TimelineTrackRow::selectColor(const QString &path)
     auto &t = track();
     t.param = path;
     t.color = true;
-    t.event = false;
+    t.interpolate = t.hold = true;
     t.axes.clear();
     t.oscillator = false;
     AnimKey key;
@@ -331,17 +332,19 @@ void TimelineTrackRow::selectPoint(const QString &path)
 void TimelineTrackRow::selectEvent(const QString &path)
 {
     auto &t = track();
-    const bool wasEvent = t.event;
+    const bool wasDiscrete = !t.interpolate && !t.oscillator && !t.color && !t.isPoint();
     ParamInfo before, after;
-    const bool hadTarget = wasEvent && m_e->parameterInfo(t.layer, t.param, &before);
+    const bool hadTarget = wasDiscrete && m_e->parameterInfo(t.layer, t.param, &before);
     m_e->parameterInfo(t.layer, path, &after);
     t.param = path;
-    t.event = true;
+    // Flags at first; a track already not interpolated stays in steps where the target allows it
+    t.hold = wasDiscrete && t.hold && m_e->trackModes(t.layer, path).hold;
+    t.interpolate = false;
     t.color = t.oscillator = false;
     t.axes.clear();
     // What a flag sets at first: a switch on, the first choice, nothing else (a number: 0, as the lane adds one)
     const double first = after.type == ParamInfo::Type::Bool ? 1 : 0;
-    if (!wasEvent) t.keys = {initialKey(first, 0)}; // one flag at the start
+    if (!wasDiscrete) t.keys = {initialKey(first, 0)}; // one flag at the start
     else if (!hadTarget || before.type != after.type || before.choices != after.choices) {
         // Another kind of value: the flags keep their times, not values that would mean something else here
         for (size_t k = 0; k < t.keys.size(); ++k)
@@ -361,7 +364,7 @@ void TimelineTrackRow::fill()
         const auto name = m_e->devices().nameOf(output.destination.toULongLong());
         label = QStringLiteral("%1 › %2").arg(name.isEmpty() ? QStringLiteral("Unknown device") : name, output.address);
     }
-    if (t.event && !t.param.isEmpty()) label = QStringLiteral("⚑ ") + label;
+    if (t.flags() && !t.param.isEmpty()) label = QStringLiteral("⚑ ") + label;
     m_param->setText(label);
     m_filling = false;
     TrackRow::fill();
@@ -379,7 +382,7 @@ TimelineEditor::TimelineEditor(Engine *engine, QUndoStack *undo, QWidget *parent
     bottom->addWidget(m_addTrack);
     auto *how = new QLabel(QStringLiteral("Color lane: click to add · drag to move · double-click to edit color · right-click for transitions.\n"
                                           "Curve lane: click or draw keys · double-click to delete · right-click for curve and value.\n"
-                                          "Event lane: click to add a flag (its action fires as the playhead reaches it) · drag to move · double-click to delete."));
+                                          "Flags (Interpolate and Hold unchecked): click to add one (sent as the playhead reaches it) · drag to move · double-click to delete."));
     how->setWordWrap(true);
     how->setStyleSheet("color:#8a8a90; font-size:11px;");
     bottom->addWidget(how, 1);

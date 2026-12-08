@@ -52,7 +52,7 @@ A control is a value of the show, `control/<name>` (a color: `control/<name>/r`,
   interactions drives several things at once, each with its own filters (a Remap to invert, an Envelope, a Curve);
 * an **interaction drives it** (a key, a MIDI fader, an audio band, a hit as the source; the control as the target), so
   several gestures meet in one value;
-* a **timeline animates it** (sliders and colors), an event track sets a switch;
+* a **timeline animates it** (sliders and colors), its steps or flags set a switch;
 * **OSC** reads and sets it: `/control/<name>` (a slider: float in its range; a toggle or a button: 0 / 1; a selector: 1 is the
   first choice; a color: three floats 0..1), and OSCQuery lists it;
 * the **remote** moves it.
