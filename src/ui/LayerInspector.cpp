@@ -4565,7 +4565,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         }
     }
 
-    // Position (center, composition pixels) and scale (% of the composition) of the whole mapped layer
+    // Position (its center, from the composition's) and size of the whole mapped layer, in composition pixels
     {
         const QSize comp = m_engine->compositionSize();
         auto *grid = new QGridLayout;
@@ -4586,18 +4586,17 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         };
         m_posX = spinOf(QStringLiteral("position/x"), QStringLiteral(" px"), 1);
         m_posY = spinOf(QStringLiteral("position/y"), QStringLiteral(" px"), 1);
-        m_sizePx = s.isViewport;
-        m_scaleX = m_sizePx ? spinOf(QStringLiteral("width"), QStringLiteral(" px"), 1)
-                            : spinOf(QStringLiteral("scale/x"), QStringLiteral(" %"), 2);
-        m_scaleY = m_sizePx ? spinOf(QStringLiteral("height"), QStringLiteral(" px"), 1)
-                            : spinOf(QStringLiteral("scale/y"), QStringLiteral(" %"), 2);
+        const QString sx = s.isViewport ? QStringLiteral("width") : QStringLiteral("size/x");
+        const QString sy = s.isViewport ? QStringLiteral("height") : QStringLiteral("size/y");
+        m_scaleX = spinOf(sx, QStringLiteral(" px"), 1);
+        m_scaleY = spinOf(sy, QStringLiteral(" px"), 1);
         m_rotation = spin(-360, 360, QStringLiteral("°"), 1);
-        m_posX->setToolTip(QStringLiteral("Horizontal position of the layer's center, in composition pixels"));
-        m_posY->setToolTip(QStringLiteral("Vertical position of the layer's center, in composition pixels"));
-        m_scaleX->setToolTip(m_sizePx ? QStringLiteral("Width of the region this viewport shows, in composition pixels")
-                                      : QStringLiteral("Width of the layer, in % of the composition width"));
-        m_scaleY->setToolTip(m_sizePx ? QStringLiteral("Height of the region this viewport shows, in composition pixels")
-                                      : QStringLiteral("Height of the layer, in % of the composition height"));
+        m_posX->setToolTip(QStringLiteral("Horizontal position of the layer's center, in pixels from the composition's center"));
+        m_posY->setToolTip(QStringLiteral("Vertical position of the layer's center, in pixels from the composition's center (downwards)"));
+        m_scaleX->setToolTip(s.isViewport ? QStringLiteral("Width of the region this viewport shows, in composition pixels")
+                                          : QStringLiteral("Width of the layer, in composition pixels"));
+        m_scaleY->setToolTip(s.isViewport ? QStringLiteral("Height of the region this viewport shows, in composition pixels")
+                                          : QStringLiteral("Height of the layer, in composition pixels"));
         m_rotation->setToolTip(QStringLiteral("Rotation of the layer, in degrees"));
         auto *link = new QToolButton;
         link->setCheckable(true);
@@ -4606,15 +4605,16 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         link->setToolTip(QStringLiteral("Linked: width and height keep the aspect ratio. Click to unlink them."));
         link->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; }")
                                 .arg(theme::css(), theme::onAccent().name()));
-        auto *posLabel = new ResetLabel(QStringLiteral("Position"), [this, comp] {
-            m_posX->setValue(comp.width() / 2.0); // centered
-            m_posY->setValue(comp.height() / 2.0);
+        auto *posLabel = new ResetLabel(QStringLiteral("Position"), [this] {
+            m_posX->setValue(0); // centered
+            m_posY->setValue(0);
         });
-        auto *scaleLabel = new ResetLabel(m_sizePx ? QStringLiteral("Size") : QStringLiteral("Scale"), [this, comp] {
+        auto *scaleLabel = new ResetLabel(QStringLiteral("Size"), [this] {
+            const QSize comp = m_engine->compositionSize();
             const bool linked = m_scaleLinked;
             m_scaleLinked = false;
-            m_scaleX->setValue(m_sizePx ? comp.width() : 100.0); // the whole composition
-            m_scaleY->setValue(m_sizePx ? comp.height() : 100.0);
+            m_scaleX->setValue(comp.width()); // the whole composition
+            m_scaleY->setValue(comp.height());
             m_scaleLinked = linked;
         });
         grid->addWidget(posLabel, 0, 0);
@@ -4623,10 +4623,10 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         grid->addWidget(axisLabel(QStringLiteral("Y")), 0, 4);
         grid->addWidget(m_posY, 0, 5);
         grid->addWidget(scaleLabel, 1, 0);
-        grid->addWidget(axisLabel(m_sizePx ? QStringLiteral("W") : QStringLiteral("X")), 1, 1);
+        grid->addWidget(axisLabel(QStringLiteral("W")), 1, 1);
         grid->addWidget(m_scaleX, 1, 2);
         grid->addWidget(link, 1, 3);
-        grid->addWidget(axisLabel(m_sizePx ? QStringLiteral("H") : QStringLiteral("Y")), 1, 4);
+        grid->addWidget(axisLabel(QStringLiteral("H")), 1, 4);
         grid->addWidget(m_scaleY, 1, 5);
         {
             m_rotation->setWrapping(true);
@@ -4653,8 +4653,6 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         grid->addWidget(axisLabel(QStringLiteral("Y")), 3, 4);
         grid->addWidget(m_pivotY, 3, 5);
         {
-            const QString sx = m_sizePx ? QStringLiteral("width") : QStringLiteral("scale/x");
-            const QString sy = m_sizePx ? QStringLiteral("height") : QStringLiteral("scale/y");
             m_animate->attach(posLabel, {"position/x", "position/y"});
             m_animate->attach(m_posX, {"position/x"});
             m_animate->attach(m_posY, {"position/y"});
@@ -4691,19 +4689,19 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         };
         connect(m_pivotX, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [setPivot](double v) { setPivot(true, v); });
         connect(m_pivotY, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [setPivot](double v) { setPivot(false, v); });
-        auto setPosition = [this, comp](bool x, double v) {
+        auto setPosition = [this](bool x, double v) {
+            const QSize comp = m_engine->compositionSize();
             editMapping(QStringLiteral("Position"), [&](Mapping &m) {
-                (x ? m.position.rx() : m.position.ry()) = v / (x ? comp.width() : comp.height());
+                (x ? m.position.rx() : m.position.ry()) = 0.5 + v / (x ? comp.width() : comp.height());
                 ++m.revision;
             }, true);
         };
         connect(m_posX, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [setPosition](double v) { setPosition(true, v); });
         connect(m_posY, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [setPosition](double v) { setPosition(false, v); });
-        auto scale = [this, comp](double sx, double sy, bool fromX) {
-            // in the composition's units: a fraction of its width / height
-            const double unitX = m_sizePx ? comp.width() : 100.0, unitY = m_sizePx ? comp.height() : 100.0;
-            editMapping(m_sizePx ? QStringLiteral("Size") : QStringLiteral("Scale"), [&](Mapping &m) {
-                double w = sx / unitX, h = sy / unitY;
+        auto scale = [this](double sx, double sy, bool fromX) {
+            const QSize comp = m_engine->compositionSize(); // the mapping holds fractions of it
+            editMapping(QStringLiteral("Size"), [&](Mapping &m) {
+                double w = sx / comp.width(), h = sy / comp.height();
                 const QSizeF was = m.size;
                 if (m_scaleLinked) { // the other side follows, keeping the aspect ratio
                     if (fromX && std::abs(was.width()) > 1e-12) h = was.height() * w / was.width();
@@ -4713,7 +4711,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
                 } else {
                     w = was.width();
                 }
-                const double least = m_sizePx ? 1.0 / std::max(1, std::min(comp.width(), comp.height())) : 0.001;
+                const double least = 1.0 / std::max(1, std::min(comp.width(), comp.height()));
                 m.size = QSizeF(std::max(least, w), std::max(least, h));
                 ++m.revision;
             }, true);
@@ -5503,10 +5501,9 @@ void LayerInspector::refreshSpatial()
             }
         }
     }
-    const double unitX = m_sizePx ? comp.width() : 100.0, unitY = m_sizePx ? comp.height() : 100.0;
     QDoubleSpinBox *boxes[7] = {m_posX, m_posY, m_scaleX, m_scaleY, m_pivotX, m_pivotY, m_rotation};
-    const double all[7] = {m.position.x() * comp.width(), m.position.y() * comp.height(), m.size.width() * unitX,
-                           m.size.height() * unitY, m.pivot.x() * 100.0, m.pivot.y() * 100.0, std::remainder(m.rotation, 360.0)};
+    const double all[7] = {(m.position.x() - 0.5) * comp.width(), (m.position.y() - 0.5) * comp.height(),
+                           m.size.width() * comp.width(), m.size.height() * comp.height(), m.pivot.x() * 100.0, m.pivot.y() * 100.0, std::remainder(m.rotation, 360.0)};
     for (int k = 0; k < 7; ++k) {
         if (!boxes[k] || boxes[k]->hasFocus()) continue; // being edited
         if (std::abs(boxes[k]->value() - all[k]) < 1e-6) continue;

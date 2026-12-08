@@ -238,6 +238,9 @@ bool SetMapping::mergeWith(const QUndoCommand *other)
     return true;
 }
 
+void ResizeComposition::undo() { m_e->resizeComposition(m_before); }
+void ResizeComposition::redo() { m_e->resizeComposition(m_after); }
+
 SetMasks::SetMasks(Engine *e, quint64 layer, const std::vector<Mask> &before, const std::vector<Mask> &after, const QString &text)
     : m_e(e), m_layer(layer), m_before(before), m_after(after)
 {

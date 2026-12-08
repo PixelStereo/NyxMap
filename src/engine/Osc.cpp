@@ -99,7 +99,7 @@ static ArgRange vals(const QStringList &v)
 static QString oscPath(const QString &param)
 {
     static const QHash<QString, QString> tab = {
-        {"position", "spatial"}, {"scale", "spatial"}, {"rotation", "spatial"}, {"pivot", "spatial"}, {"corner", "spatial"},
+        {"position", "spatial"}, {"size", "spatial"}, {"rotation", "spatial"}, {"pivot", "spatial"}, {"corner", "spatial"},
         {"flip", "spatial"},     {"soft_edge", "spatial"}, {"warp", "spatial"}, {"width", "spatial"}, {"height", "spatial"},
         {"temp", "color"},       {"tint", "color"},        {"add", "color"},    {"remove", "color"},  {"mask", "color"},
         {"speed", "source"},     {"play_mode", "source"},  {"in", "source"},    {"out", "source"},    {"play", "source"},
@@ -373,7 +373,7 @@ void OscNamespace::build()
             const int v = int(std::lround(num(a[0])));
             if (axis) s.setHeight(v);
             else s.setWidth(v);
-            e->setCompositionSize(s);
+            e->resizeComposition(s);
             return true;
         });
     }

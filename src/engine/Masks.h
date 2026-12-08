@@ -52,8 +52,10 @@ struct Mask {
     static Mask triangle(const QRectF &r);
     static Mask ellipse(const QRectF &r);
 
-    QJsonObject toJson() const;
-    static Mask fromJson(const QJsonObject &o);
+    // Saved: a mask of the composition has its points and its feather in pixels (of `comp`), from its center, so that
+    // what holds it (a project, a snapshot, a preset) keeps its place when the composition is resized
+    QJsonObject toJson(QSize comp) const;
+    static Mask fromJson(const QJsonObject &o, QSize comp);
 };
 
 namespace masks {
@@ -66,8 +68,8 @@ bool splitSegment(Mask &mask, int segment, double t);
 enum class AlignEdge { Left = 0, Right, Top, Bottom };
 bool alignNodes(Mask &mask, const std::vector<int> &selected, AlignEdge edge);
 
-QJsonArray toJson(const std::vector<Mask> &m);
-std::vector<Mask> fromJson(const QJsonArray &a);
+QJsonArray toJson(const std::vector<Mask> &m, QSize comp);
+std::vector<Mask> fromJson(const QJsonArray &a, QSize comp);
 QString uniqueName(const std::vector<Mask> &m, const QString &base = QStringLiteral("Mask")); // "Mask-1", "Mask-2"…
 
 // The alpha the masks drawn in `attach` give over a frame of `size` pixels: Grayscale8, top row first, 255 where the

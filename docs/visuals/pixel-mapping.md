@@ -20,7 +20,7 @@ the fixture inspector is on the right, and DMX outputs are in the **Composition*
   - type, and for a one-pixel type (Dimmer, RGB, RGBW, Dimmer RGB…) its own grid of pixels (columns × rows) with the
     pixel order (rows or columns, start corner, snake);
   - editable channel roles and fixed values, output, universe, address and the channels used;
-  - center, size and rotation in composition pixels;
+  - center (from the composition's center), size and rotation in composition pixels;
   - intensity, gamma and white. The same channel editor is used when creating a fixture type, importing GDTF and
     editing a fixture.
 - **Composition tab**: the DMX outputs (protocol, destination, interface, rate, live state).

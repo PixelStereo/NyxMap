@@ -111,27 +111,34 @@ static Mask::Mode modeFromKey(const QString &k)
     return Mask::Mode::Add;
 }
 
-QJsonObject Mask::toJson() const
+QJsonObject Mask::toJson(QSize comp) const
 {
+    const bool placed = attach == Attach::Composition;
+    const double w = placed ? comp.width() : 1, h = placed ? comp.height() : 1, c = placed ? 0.5 : 0;
     QJsonObject o;
     o["name"] = name;
     o["shape"] = shapeKey(shape);
     QJsonArray pts;
     for (const MaskNode &k : nodes)
-        pts.append(QJsonArray{k.p.x(), k.p.y(), k.in.x(), k.in.y(), k.out.x(), k.out.y()});
+        pts.append(QJsonArray{(k.p.x() - c) * w, (k.p.y() - c) * h, (k.in.x() - c) * w, (k.in.y() - c) * h,
+                              (k.out.x() - c) * w, (k.out.y() - c) * h});
     o["nodes"] = pts;
     o["enabled"] = enabled;
     o["invert"] = invert;
     o["mode"] = modeKey(mode);
-    o["feather"] = feather;
+    o["feather"] = placed ? feather * std::min(w, h) : feather;
     o["feather_mode"] = featherKey(featherMode);
     o["attach"] = attachKey(attach);
     return o;
 }
 
-Mask Mask::fromJson(const QJsonObject &o)
+Mask Mask::fromJson(const QJsonObject &o, QSize comp)
 {
     Mask m;
+    m.attach = o.value("attach").toString() == "composition" ? Attach::Composition : Attach::Surface;
+    const bool placed = m.attach == Attach::Composition;
+    const double w = placed ? std::max(1, comp.width()) : 1, h = placed ? std::max(1, comp.height()) : 1, c = placed ? 0.5 : 0;
+    const auto point = [&](const QJsonArray &a, int i) { return QPointF(c + a.at(i).toDouble() / w, c + a.at(i + 1).toDouble() / h); };
     m.name = o.value("name").toString();
     const QString s = o.value("shape").toString();
     m.shape = s == "rectangle" ? Shape::Rectangle : s == "triangle" ? Shape::Triangle : s == "ellipse" ? Shape::Ellipse : Shape::Path;
@@ -139,18 +146,17 @@ Mask Mask::fromJson(const QJsonObject &o)
         const QJsonArray a = v.toArray();
         if (a.size() < 2) continue;
         MaskNode k;
-        k.p = QPointF(a.at(0).toDouble(), a.at(1).toDouble());
-        k.in = a.size() >= 4 ? QPointF(a.at(2).toDouble(), a.at(3).toDouble()) : k.p;
-        k.out = a.size() >= 6 ? QPointF(a.at(4).toDouble(), a.at(5).toDouble()) : k.p;
+        k.p = point(a, 0);
+        k.in = a.size() >= 4 ? point(a, 2) : k.p;
+        k.out = a.size() >= 6 ? point(a, 4) : k.p;
         m.nodes.push_back(k);
     }
     m.enabled = o.value("enabled").toBool(true);
     m.invert = o.value("invert").toBool(false);
     m.mode = modeFromKey(o.value("mode").toString());
-    m.feather = std::clamp(o.value("feather").toDouble(0), 0.0, 1.0);
+    m.feather = std::clamp(o.value("feather").toDouble(0) / (placed ? std::min(w, h) : 1), 0.0, 1.0);
     const QString f = o.value("feather_mode").toString();
     m.featherMode = f == "inner" ? Feather::Inner : f == "outer" ? Feather::Outer : Feather::Centered;
-    m.attach = o.value("attach").toString() == "composition" ? Attach::Composition : Attach::Surface;
     return m;
 }
 
@@ -184,17 +190,17 @@ bool alignNodes(Mask &mask, const std::vector<int> &selected, AlignEdge edge)
     return modified;
 }
 
-QJsonArray toJson(const std::vector<Mask> &m)
+QJsonArray toJson(const std::vector<Mask> &m, QSize comp)
 {
     QJsonArray a;
-    for (const Mask &k : m) a.append(k.toJson());
+    for (const Mask &k : m) a.append(k.toJson(comp));
     return a;
 }
 
-std::vector<Mask> fromJson(const QJsonArray &a)
+std::vector<Mask> fromJson(const QJsonArray &a, QSize comp)
 {
     std::vector<Mask> out;
-    for (const QJsonValue &v : a) out.push_back(Mask::fromJson(v.toObject()));
+    for (const QJsonValue &v : a) out.push_back(Mask::fromJson(v.toObject(), comp));
     return out;
 }
 

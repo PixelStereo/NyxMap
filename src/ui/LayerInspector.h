@@ -282,5 +282,4 @@ private:
     QPointer<QDoubleSpinBox> m_softBlack;
     QPointer<QToolButton> m_flipX, m_flipY;                              // and its flip / flop
     bool m_scaleLinked = true;
-    bool m_sizePx = false; // a viewport: width and height in composition pixels (a layer: scale in %)
 };

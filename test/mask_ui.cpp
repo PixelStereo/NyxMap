@@ -52,8 +52,8 @@ int main(int argc, char **argv)
         check(picked == 0, "Mask mode picks a mask directly without prior inspector selection");
         auto *x = view.findChild<QDoubleSpinBox *>("mappingCoordX");
         auto *y = view.findChild<QDoubleSpinBox *>("mappingCoordY");
-        check(x && y && x->isVisible() && close(x->value(), 25), "numeric coordinates follow picked node");
-        x->setValue(35);
+        check(x && y && x->isVisible() && close(x->value(), -25), "numeric coordinates follow picked node");
+        x->setValue(-15);
         check(close(engine.layer(index)->masks[0].nodes[0].p.x(), .35), "typed X updates normalized node coordinate");
         undo.undo(); check(close(engine.layer(index)->masks[0].nodes[0].p.x(), .25), "numeric edit undo");
         undo.redo(); check(close(engine.layer(index)->masks[0].nodes[0].p.x(), .35), "numeric edit redo");

@@ -1455,7 +1455,7 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
             }
         }
         // Its masks (none when the snapshot has none): the same shapes move there, others are set at once
-        const std::vector<Mask> masksTo = masks::fromJson(o.value("masks").toArray());
+        const std::vector<Mask> masksTo = masks::fromJson(o.value("masks").toArray(), m_compSize);
         if (o.contains("masks") && masksTo != l->masks)
             fadeMasks(*job, *l, l->masks, masksTo, timeOf(timing, QStringLiteral("masks"), fade), easingOf(easing, QStringLiteral("masks")));
         // A whole snapshot that holds no masks switches the layer's masks off: they stay, ready to be switched on again, and

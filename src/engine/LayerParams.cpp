@@ -127,8 +127,8 @@ const std::vector<Parameter *> &Layer::parameters()
                       [self](const QVariant &v) { self->blend = blendModeFromKey(v.toString()); });
 
         // Where it is (Mapping.h): the center of its rectangle, its size, its rotation about its pivot, the pins of its
-        // corners — each one a value of its own, as the mapping stores it; a viewport's size is in pixels, a layer's in %
-        // of the composition. The pivot and the pins are in % of the layer: they move with it
+        // corners — each one a value of its own. Position (from the composition's center) and size are in pixels; the
+        // pivot and the pins are in % of the layer: they move with it
         Mapping *m = &mapping;
         auto touch = [m] { ++m->revision; };
         num("rotation", "Spatial › Rotation (°)", -180, 180, 0.0, [m] { return m->rotation; },
@@ -153,12 +153,14 @@ const std::vector<Parameter *> &Layer::parameters()
         for (int axis = 0; axis < 2; ++axis) {
             const bool x = axis == 0;
             const double size = x ? C().width() : C().height();
-            num(x ? "position/x" : "position/y", x ? "Spatial › Position X" : "Spatial › Position Y", -4 * size, 5 * size, size / 2,
-                [m, C, x] { return x ? m->position.x() * C().width() : m->position.y() * C().height(); },
+            // Pixels from the composition's center: what holds a value keeps its place when the composition is resized
+            num(x ? "position/x" : "position/y", x ? "Spatial › Position X" : "Spatial › Position Y", -4.5 * size, 4.5 * size, 0.0,
+                [m, C, x] { return ((x ? m->position.x() : m->position.y()) - 0.5) * (x ? C().width() : C().height()); },
                 [m, C, x, touch](double v) {
-                    (x ? m->position.rx() : m->position.ry()) = v / (x ? C().width() : C().height());
+                    (x ? m->position.rx() : m->position.ry()) = 0.5 + v / (x ? C().width() : C().height());
                     touch();
                 })
+                .limits(-1e6, 1e6) // the range is the sliders': a place outside it (a smaller composition) is kept
                 .step(1).pointComponent(axis);
         }
         for (int axis = 0; axis < 2; ++axis) {
@@ -175,11 +177,14 @@ const std::vector<Parameter *> &Layer::parameters()
                     [put, C, x](double v) { put(v / (x ? C().width() : C().height())); })
                     .limits(1, 100000)
                     .step(1);
-            else // its size, in % of the composition
-                num(x ? "scale/x" : "scale/y", x ? "Spatial › Scale X (%)" : "Spatial › Scale Y (%)", 0.1, 400, 100.0,
-                    [get] { return get() * 100.0; }, [put](double v) { put(v / 100.0); })
-                    .limits(0.1, 2000)
-                    .step(0.1).pointComponent(axis);
+            else { // its size, in pixels of the composition
+                const double whole = x ? C().width() : C().height();
+                num(x ? "size/x" : "size/y", x ? "Spatial › Width" : "Spatial › Height", 1, 4 * whole, whole,
+                    [get, C, x] { return get() * (x ? C().width() : C().height()); },
+                    [put, C, x](double v) { put(v / (x ? C().width() : C().height())); })
+                    .limits(1, 100000)
+                    .step(1).pointComponent(axis);
+            }
         }
         if (!isViewport) { // a viewport is a rectangle: no pins, no mesh
             static const char *const kCorners[] = {"top_left", "top_right", "bottom_right", "bottom_left"};

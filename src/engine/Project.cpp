@@ -256,7 +256,7 @@ QJsonObject Engine::layerToJson(Layer &l, const QString &projectDir) const
     o["name"] = l.name;
     o["enable"] = l.enabled;
     o["locked"] = l.locked;
-    if (!l.masks.empty()) o["masks"] = masks::toJson(l.masks);
+    if (!l.masks.empty()) o["masks"] = masks::toJson(l.masks, l.compSize ? *l.compSize : QSize(1920, 1080));
     if (l.matte.layer) o["matte"] = l.matte.toJson();
     if (l.color.maskLayer) o["mask"] = QString::number(l.color.maskLayer);
 
@@ -395,7 +395,7 @@ void Engine::layerFromJson(int index, const QJsonObject &stored, const QString &
         l->name = o.value("name").toString(l->name);
         l->enabled = o.value("enable").toBool(true);
         l->locked = o.value("locked").toBool(false);
-        l->masks = masks::fromJson(o.value("masks").toArray());
+        l->masks = masks::fromJson(o.value("masks").toArray(), m_compSize);
         ++l->masksRevision;
         l->matte = LayerMatte::fromJson(o.value("matte").toObject());
         l->isMappingZone = o.value("is_mapping_zone").toBool(false);

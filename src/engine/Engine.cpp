@@ -513,6 +513,39 @@ void Engine::setCompositionSize(QSize s)
     emit compositionSizeChanged(s);
 }
 
+void Engine::resizeComposition(QSize s)
+{
+    s = s.expandedTo(QSize(16, 16)).boundedTo(QSize(16384, 16384));
+    {
+        Lock lk(&m_mutex);
+        if (s == m_compSize) return;
+        const double fx = double(m_compSize.width()) / s.width(), fy = double(m_compSize.height()) / s.height();
+        const double fShort = double(std::min(m_compSize.width(), m_compSize.height())) / std::min(s.width(), s.height());
+        const auto at = [fx, fy](QPointF p) { return QPointF(0.5 + (p.x() - 0.5) * fx, 0.5 + (p.y() - 0.5) * fy); };
+        const auto sized = [fx, fy](QSizeF z) { return QSizeF(z.width() * fx, z.height() * fy); };
+        for (auto &l : m_layers) {
+            l->mapping.position = at(l->mapping.position);
+            l->mapping.size = sized(l->mapping.size);
+            ++l->mapping.revision;
+            if (l->isViewport) continue; // its masks are in its own picture
+            for (Mask &k : l->masks) {
+                if (k.attach != Mask::Attach::Composition) continue;
+                for (MaskNode &n : k.nodes) n = {at(n.p), at(n.in), at(n.out)};
+                k.feather *= fShort;
+                ++l->masksRevision;
+            }
+        }
+        for (Fixture &f : m_fixtures.fixtures) {
+            f.center = at(f.center);
+            f.size = sized(f.size);
+            for (QPointF &p : f.path) p = at(p);
+        }
+        ++m_fixturesVersion;
+    }
+    setCompositionSize(s);
+    emit fixturesChanged();
+}
+
 void Engine::updateTimeScale() { timeScale() = paused() ? 0.0 : m_compositionSpeed.load(); }
 
 void Engine::setCompositionSpeed(double speed)

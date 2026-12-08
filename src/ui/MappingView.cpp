@@ -101,7 +101,7 @@ MappingView::MappingView(Engine *engine, QWidget *parent) : QRhiWidget(parent), 
         b->setSuffix(QStringLiteral(" px"));
         b->setKeyboardTracking(false);
         b->setFixedWidth(96);
-        b->setToolTip(QStringLiteral("Position of the point in the composition, in pixels (0, 0: top left). "
+        b->setToolTip(QStringLiteral("Position of the point in the composition, in pixels (0, 0: its center). "
                                      "The other selected points move with it."));
         c->addWidget(label);
         c->addWidget(b);
@@ -235,7 +235,7 @@ void MappingView::refreshCoordinateBar()
             if (show) {
                 const QSize comp = m_engine->compositionSize();
                 const QPointF n = outOf(m_layer, handlePos(m_primary));
-                out = QPointF(n.x() * comp.width(), n.y() * comp.height());
+                out = QPointF((n.x() - 0.5) * comp.width(), (n.y() - 0.5) * comp.height()); // from its center
                 static const char *corners[4] = {"Top left", "Top right", "Bottom right", "Bottom left"};
                 name = m_primary.kind == 0 ? QString::fromLatin1(corners[m_primary.i & 3])
                                            : QStringLiteral("Point %1, %2").arg(m_primary.i + 1).arg(m_primary.j + 1);
@@ -253,7 +253,7 @@ void MappingView::refreshCoordinateBar()
     }
     for (QDoubleSpinBox *box : {m_coordX, m_coordY})
         box->setToolTip(mask ? QStringLiteral("Mask-node coordinate in pixels of the attached frame")
-                             : QStringLiteral("Layer point in composition pixels"));
+                             : QStringLiteral("Layer point in composition pixels, from its center"));
     m_coordBar->adjustSize();
     m_coordBar->move(8, height() - m_coordBar->height() - 8);
 }
@@ -270,7 +270,7 @@ void MappingView::typeCoordinate()
         Mapping *m = mapping();
         if (!m || !m_primary.valid() || mappingLocked()) return;
         const QSize comp = m_engine->compositionSize();
-        const QPointF target = canvasOf(m_layer, QPointF(m_coordX->value() / comp.width(), m_coordY->value() / comp.height()));
+        const QPointF target = canvasOf(m_layer, QPointF(0.5 + m_coordX->value() / comp.width(), 0.5 + m_coordY->value() / comp.height()));
         before = *m;
         if (!isSelected(m_primary)) m_selection = {m_primary};
         moveSelection(target - handlePos(m_primary));

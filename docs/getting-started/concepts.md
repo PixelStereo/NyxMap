@@ -16,6 +16,10 @@ A project holds a **composition**: the picture sent to the outputs. It is a stac
 
 Layers can be grouped, and a layer can reuse another layer's picture before or after its effects.
 
+### Positions and sizes
+
+Everything placed on the composition (layers, groups, viewports, fixtures, composition masks) is positioned in **pixels from the composition's center**, X to the right and Y downwards, and sized in pixels. Resizing the composition keeps those pixels: what is placed stays where it is around the center, and the composition gains or loses room at its edges. Snapshots, presets and animations hold the same pixels, so they stay valid. A layer that filled the composition keeps its size: resize it if it has to fill the new one.
+
 ## Everything is a parameter
 
 Every setting of a layer, of the composition or of an interaction is a **parameter** with an address such as `/layer/Background/opacity`. The same address is used by:
