@@ -240,6 +240,7 @@ inputs. Discover it instead of guessing shader names or hard-coding FX slots.
 /layer/<name>/spatial/position        <x> <y>
 /layer/<name>/spatial/position/x      <x>
 /layer/<name>/spatial/position/y      <y>
+/layer/<name>/spatial/size            <width> <height>
 /layer/<name>/color/tint              <value>
 /layer/<name>/color/tint/enable       <on|off>
 /layer/<group>/layer/<name>/…
@@ -247,9 +248,13 @@ inputs. Discover it instead of guessing shader names or hard-coding FX slots.
 /interaction/<name>/…
 ```
 
+`spatial/position` is the center of the layer in pixels from the composition's center (Y downwards); `spatial/size` is
+its width and height in pixels (a viewport: `spatial/width` and `spatial/height`). Writing `/composition/width` or
+`/composition/height` keeps those pixels.
+
 Right-click a parameter in NyxMap and choose **Copy OSC address**. The namespace
 publishes each node's type, range, access, default and description. It follows the
-tabs of the layer inspector: `spatial` (position, scale, rotation, pivot, corners, flip,
+tabs of the layer inspector: `spatial` (position, size, rotation, pivot, corners, flip,
 soft edge, warp), `color` (enable, temp, tint, add, remove, mask), `source` (file, speed,
 play, rewind, in, out, volume, mute, and the ISF values under `source/param`), `roi`, `fx`,
 `output` and `viewport`; the layer's own switches (`enable`, `solo`, `locked`, `opacity`,
@@ -305,7 +310,7 @@ per argument, independent of `VALUE`), and a client resets the parameter by writ
 ```text
 GET /show/layer/by-id/<id>/opacity           → "DEFAULT_VALUE": [1]
 /show/layer/by-id/<id>/opacity       1.0     ← the reset
-/show/layer/by-id/<id>/spatial/position       ← read its DEFAULT_VALUE first: it follows the composition (its center)
+/show/layer/by-id/<id>/spatial/size           ← read its DEFAULT_VALUE first: it follows the composition (its size)
 ```
 
 `DEFAULT_VALUE` comes from NyxMap's parameter registry, including ISF inputs, and is read live: it resolves the current source,

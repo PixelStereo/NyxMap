@@ -950,17 +950,16 @@ void Engine::waveAround(quint64 layer, const QString &param, double *center, dou
         Lock lk(&m_mutex);
         comp = m_compSize;
     }
-    const bool horizontal = param.endsWith("/x") || param.endsWith("/width");
+    const bool horizontal = param.endsWith("/x") || param == "width";
     *center = v;
     ParamInfo info;
     parameterInfo(layer, param, &info);
     if (info.ramp == ParamInfo::Ramp::Angle) {
         *center = 0; // a saw turns round and round, a sine swings
         *amplitude = 180;
-    } else if (param.startsWith("position/") || param.startsWith("pivot/") || param == "width" || param == "height") {
+    } else if (param.startsWith("position/") || param.startsWith("size/") || param.startsWith("pivot/") || param == "width" ||
+               param == "height") {
         *amplitude = 0.1 * (horizontal ? comp.width() : comp.height()); // pixels: a tenth of the composition
-    } else if (param.startsWith("scale/")) {
-        *amplitude = 25;
     } else {
         *amplitude = std::min(v - lo, hi - v); // as far as it can go both ways…
         if (*amplitude < 0.1 * (hi - lo) / 2) { // …or, at a bound, the whole range

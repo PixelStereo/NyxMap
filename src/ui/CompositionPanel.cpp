@@ -1,4 +1,5 @@
 #include "CompositionPanel.h"
+#include "Commands.h"
 #include "SettingsPanel.h"
 #include "Widgets.h"
 #include "Engine.h"
@@ -292,7 +293,7 @@ QWidget *CompositionPanel::buildComposition()
                  m_rate);
     form->addRow(note(QStringLiteral("The pixel space every layer lives in. Each viewport shows a part of it, "
                                      "placed by its Spatial tab: three 1920 × 1080 projectors side by side "
-                                     "make a 5760 × 1080 composition. The spatial placement is relative: it follows size changes.")));
+                                     "make a 5760 × 1080 composition. Resizing it keeps every position and size in pixels, from its center.")));
 
 
     connect(m_preset, qOverload<int>(&QComboBox::activated), this, [this](int i) {
@@ -412,7 +413,9 @@ void CompositionPanel::applyComposition()
     if (m_syncing) return;
     const QSize s(m_width->value(), m_height->value());
     if (s == m_engine->compositionSize()) return;
-    m_engine->setCompositionSize(s);
+    // Undoable, so that what was edited before is undone at the size it was made in
+    if (m_undo) m_undo->push(new cmd::ResizeComposition(m_engine, m_engine->compositionSize(), s));
+    else m_engine->resizeComposition(s);
     emit compositionEdited();
 }
 

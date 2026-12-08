@@ -133,6 +133,21 @@ private:
     qint64 m_time;
 };
 
+class ResizeComposition : public QUndoCommand
+{
+public:
+    ResizeComposition(Engine *e, QSize before, QSize after)
+        : QUndoCommand(QStringLiteral("Composition Size")), m_e(e), m_before(before), m_after(after)
+    {
+    }
+    void undo() override;
+    void redo() override;
+
+private:
+    Engine *m_e;
+    QSize m_before, m_after;
+};
+
 // A layer's masks (by its id): drawn, moved, edited
 class SetMasks : public QUndoCommand
 {

@@ -1,5 +1,7 @@
 #include "Engine.h"
 #include "Osc.h"
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <algorithm>
 #include <cmath>
@@ -50,7 +52,7 @@ int runShowControlTests(Engine &e)
     const auto top = layerTree.value("CONTENTS").toObject();
     const auto spatial = top.value("spatial").toObject().value("CONTENTS").toObject();
     const auto color = top.value("color").toObject().value("CONTENTS").toObject();
-    check(spatial.contains("position") && spatial.contains("scale") && spatial.contains("rotation") && !top.contains("position") &&
+    check(spatial.contains("position") && spatial.contains("size") && spatial.contains("rotation") && !top.contains("position") &&
               color.contains("tint") && color.contains("add") && color.contains("enable") && !top.contains("tint"),
           "the layer parameters are under the node of their tab");
     const auto tint = color.value("tint").toObject();
@@ -59,17 +61,15 @@ int runShowControlTests(Engine &e)
           "a value holds its enable switch: color/tint is a parameter and a node");
     e.setParameter(layer, "position/x", 100); e.setParameter(layer, "position/y", 200);
     e.setCompositionSize(QSize(1280, 720));
-    const auto positionDefaults = spatial.value("position").toObject().value("DEFAULT_VALUE").toArray();
-    int positionStatus = 0;
-    const auto livePosition = QJsonDocument::fromJson(server.httpGet(layerPath + "/spatial/position", &positionStatus)).object()
-                                  .value("DEFAULT_VALUE").toArray();
-    check(livePosition.size() == 2 && livePosition[0].toDouble() == 640 && livePosition[1].toDouble() == 360 &&
-              server.handleMessage({layerPath + "/spatial/position", "ff", {livePosition[0].toDouble(), livePosition[1].toDouble()}}) &&
-              e.parameterValue(layer, "position/x").toDouble() == 640 && e.parameterValue(layer, "position/y").toDouble() == 360,
+    int sizeStatus = 0;
+    const auto liveSize = QJsonDocument::fromJson(server.httpGet(layerPath + "/spatial/size", &sizeStatus)).object()
+                              .value("DEFAULT_VALUE").toArray();
+    check(liveSize.size() == 2 && liveSize[0].toDouble() == 1280 && liveSize[1].toDouble() == 720 &&
+              server.handleMessage({layerPath + "/spatial/size", "ff", {liveSize[0].toDouble(), liveSize[1].toDouble()}}) &&
+              e.parameterValue(layer, "size/x").toDouble() == 1280 && e.parameterValue(layer, "size/y").toDouble() == 720,
           "a tuple's default follows the current composition, read live, and writing it resets");
-    (void)positionDefaults;
     e.setParameter(layer, "add/r", .3); e.setParameter(layer, "add/g", .4); e.setParameter(layer, "add/b", .5);
-    const auto addDefaults = QJsonDocument::fromJson(server.httpGet(layerPath + "/color/add", &positionStatus)).object()
+    const auto addDefaults = QJsonDocument::fromJson(server.httpGet(layerPath + "/color/add", &sizeStatus)).object()
                                  .value("DEFAULT_VALUE").toArray();
     check(addDefaults.size() == 3 &&
               server.handleMessage({layerPath + "/color/add", "fff", {addDefaults[0].toDouble(), addDefaults[1].toDouble(), addDefaults[2].toDouble()}}) &&
@@ -163,6 +163,53 @@ int runShowControlTests(Engine &e)
     check(!server.handleMessage({layerPath + "/opacity", "f", {.1}}) &&
           std::abs(e.parameterValue(replacement, "opacity").toDouble() - .9) < 1e-6,
           "a deleted layer ID cannot write to a surviving layer");
+    // Resizing the composition keeps every pixel, from its center; so does what was stored before
+    {
+        e.newProject();
+        const auto near = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+        const quint64 id = e.layerId(e.addLayer("Placed"));
+        e.setParameter(id, "position/x", 100); e.setParameter(id, "position/y", -50);
+        e.setParameter(id, "size/x", 400); e.setParameter(id, "size/y", 200);
+        Mask mask = Mask::rectangle(QRectF(0.25, 0.25, 0.5, 0.5)); // -480..480 x -270..270 px
+        mask.attach = Mask::Attach::Composition;
+        e.setLayerMasks(id, {mask});
+        FixturePatch patch;
+        Fixture f;
+        f.id = 1;
+        f.center = {0.75, 0.5};
+        f.size = {0.1, 0.1};
+        f.path = {{0.5, 0.5}, {0.75, 0.75}};
+        patch.fixtures.push_back(f);
+        e.setFixturePatch(patch);
+        const int stored = e.addSnapshot(e.captureSnapshot());
+        const auto placed = [&](int w, int h, const char *why) {
+            const Layer *l = e.layer(e.indexOfId(id));
+            const Fixture now = e.fixturePatch().fixtures.at(0);
+            const QPointF node = l->masks.at(0).nodes.at(0).p;
+            check(near(e.parameterValue(id, "position/x").toDouble(), 100) && near(e.parameterValue(id, "position/y").toDouble(), -50) &&
+                      near(e.parameterValue(id, "size/x").toDouble(), 400) && near(e.parameterValue(id, "size/y").toDouble(), 200) &&
+                      near((l->mapping.position.x() - 0.5) * w, 100) && near(l->mapping.size.height() * h, 200) &&
+                      near((node.x() - 0.5) * w, -480) && near((node.y() - 0.5) * h, -270) &&
+                      near((now.center.x() - 0.5) * w, 480) && near(now.size.width() * w, 192) &&
+                      near((now.path.at(1).x() - 0.5) * w, 480) && near((now.path.at(1).y() - 0.5) * h, 270),
+                  why);
+        };
+        placed(1920, 1080, "placed in pixels from the composition's center");
+        e.resizeComposition({3840, 1200});
+        placed(3840, 1200, "a resized composition keeps every pixel: layer, its mask, fixture and its path");
+        e.setParameter(id, "position/x", 0);
+        e.setLayerMasks(id, {});
+        e.recallSnapshot(stored, 0);
+        e.advanceFades(1);
+        placed(3840, 1200, "a snapshot stored at another size recalls to the same pixels");
+        const QString path = QDir::temp().filePath("nyxmap_resize_test.nyxmap");
+        QString error;
+        check(e.saveProject(path, {}, &error), "the resized show is saved");
+        e.newProject();
+        check(e.loadProject(path, nullptr, &error) && e.compositionSize() == QSize(3840, 1200), "and opened");
+        placed(3840, 1200, "a project keeps every pixel");
+        QFile::remove(path);
+    }
     e.newProject();
     return failures;
 }

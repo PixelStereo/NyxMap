@@ -27,7 +27,7 @@ int main()
                     : cubic(split.nodes[size_t(segment)+1], split.nodes[(size_t(segment)+2)%split.nodes.size()], (t-at)/(1-at));
                 check(QLineF(actual, cubic(a,b,t)).length() < 1e-12, "split preserves cubic including closing segment");
             }
-            check(Mask::fromJson(split.toJson()) == split, "edited geometry survives project serialization");
+            check(Mask::fromJson(split.toJson({1920, 1080}), {1920, 1080}) == split, "edited geometry survives project serialization");
         }
         Mask invalid=original;
         check(!masks::splitSegment(invalid,-1,.5) && !masks::splitSegment(invalid,0,0) && !masks::splitSegment(invalid,0,1), "invalid split refused");

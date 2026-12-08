@@ -105,7 +105,9 @@ public:
 
     // --- Composition (take Lock to access Layer objects)
     QSize compositionSize() const;
-    void setCompositionSize(QSize s);
+    void setCompositionSize(QSize s); // as it is: what is placed keeps its fraction of it (a project being opened)
+    // The size changed in a show: layers, viewports, fixtures and the composition's masks keep their pixels, from its center
+    void resizeComposition(QSize s);
 
     int layerCount() const;
     Layer *layer(int i);

@@ -1629,7 +1629,7 @@ int runScene3dTests(Engine &engine)
             engine.setFadesManual(true);
             engine.recallPreset(engine.addPreset(open));
             engine.advanceFades(1);
-            check(std::abs(engine.effectiveMapping(*at(a)).position.x() * engine.compositionSize().width() - 210) < .01,
+            check(std::abs((engine.effectiveMapping(*at(a)).position.x() - 0.5) * engine.compositionSize().width() - 210) < .01,
                   "a preset interpolates the shared zone pose");
             engine.advanceFades(1);
             const QString project = dir.filePath("mapping-zones.nyxmap");

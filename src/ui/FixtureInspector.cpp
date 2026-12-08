@@ -233,8 +233,8 @@ FixtureInspector::FixtureInspector(Engine *engine, QUndoStack *undo, QWidget *pa
             });
         });
     };
-    placeEdit(m_x, "x", [](Fixture &f, double v, QSize c) { f.center.setX(v / std::max(1, c.width())); });
-    placeEdit(m_y, "y", [](Fixture &f, double v, QSize c) { f.center.setY(v / std::max(1, c.height())); });
+    placeEdit(m_x, "x", [](Fixture &f, double v, QSize c) { f.center.setX(0.5 + v / std::max(1, c.width())); });
+    placeEdit(m_y, "y", [](Fixture &f, double v, QSize c) { f.center.setY(0.5 + v / std::max(1, c.height())); });
     placeEdit(m_w, "w", [](Fixture &f, double v, QSize c) { f.size.setWidth(v / std::max(1, c.width())); });
     placeEdit(m_h, "h", [](Fixture &f, double v, QSize c) { f.size.setHeight(v / std::max(1, c.height())); });
     placeEdit(m_rotation, "rotation", [](Fixture &f, double v, QSize) { f.rotation = v; });
@@ -321,8 +321,8 @@ void FixtureInspector::refresh()
     m_address->setValue(f.address);
     m_dmx->setText(fixtureview::address(p, f));
 
-    m_x->setValue(f.center.x() * comp.width());
-    m_y->setValue(f.center.y() * comp.height());
+    m_x->setValue((f.center.x() - 0.5) * comp.width()); // from the composition's center
+    m_y->setValue((f.center.y() - 0.5) * comp.height());
     m_w->setValue(f.size.width() * comp.width());
     m_h->setValue(f.size.height() * comp.height());
     m_rotation->setValue(f.rotation);

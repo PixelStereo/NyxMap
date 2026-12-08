@@ -28,7 +28,7 @@ def main():
                     quarter_size(layer["source"])
                 quarter_size(layer.get("output", {}))
                 params = layer.get("params", {})
-                for key in ("position/x", "position/y", "width", "height"):
+                for key in ("position/x", "position/y", "size/x", "size/y", "width", "height"):
                     if key in params:
                         params[key] /= 4
         fixture.write_text(json.dumps(project), encoding="utf-8")

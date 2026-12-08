@@ -525,7 +525,9 @@ bool MaskEditor::nodePixels(QPointF *pixels, QString *name) const
     if (!k || m_node < 0 || m_node >= int(k->nodes.size()) || m_engine->isLocked(m_engine->indexOfId(m_host->maskLayerId()))) return false;
     const QSize frame = m_host->maskFrameSize(*k);
     const QPointF p = k->nodes[size_t(m_node)].p;
-    *pixels = QPointF(p.x() * frame.width(), p.y() * frame.height());
+    // A mask of the composition reads from its center, as the layers; one of a picture from its top left
+    const double c = k->attach == Mask::Attach::Composition ? 0.5 : 0;
+    *pixels = QPointF((p.x() - c) * frame.width(), (p.y() - c) * frame.height());
     *name = QStringLiteral("Mask node %1").arg(m_node + 1);
     return true;
 }
@@ -544,7 +546,8 @@ bool MaskEditor::moveNodeToPixels(QPointF pixels)
         const QSize frame = m_host->maskFrameSize(*k);
         if (frame.width() <= 0 || frame.height() <= 0) return false;
         MaskNode &n = after[size_t(m_index)].nodes[size_t(m_node)];
-        const QPointF delta(pixels.x() / frame.width() - n.p.x(), pixels.y() / frame.height() - n.p.y());
+        const double c = k->attach == Mask::Attach::Composition ? 0.5 : 0;
+        const QPointF delta(c + pixels.x() / frame.width() - n.p.x(), c + pixels.y() / frame.height() - n.p.y());
         n.p += delta;
         n.in += delta;
         n.out += delta;

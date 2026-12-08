@@ -147,7 +147,8 @@ int main(int argc, char **argv)
     // --- The inspector: the place, the grid of pixels, the address
     panel.selectFixture(first);
     emit panel.fixtureSelected(first);
-    inspector.findChild<QDoubleSpinBox *>("fixtureX")->setValue(30);
+    // From the composition's center: 30 % of its width
+    inspector.findChild<QDoubleSpinBox *>("fixtureX")->setValue(-0.2 * engine.compositionSize().width());
     check(std::abs(engine.fixturePatch().fixtures[0].center.x() - 0.3) < 1e-9, "a position typed in the inspector");
     const double width = engine.fixturePatch().fixtures[0].size.width();
     inspector.findChild<QSpinBox *>("fixtureCols")->setValue(4);

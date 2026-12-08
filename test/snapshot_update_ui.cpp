@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     for (auto *action : category.findChildren<QAction *>()) if (action->text() == "Update in Selected Snapshot (Cue A)") categoryUpdate = action;
     check(categoryUpdate, "category menu has snapshot update");
     if (categoryUpdate) categoryUpdate->trigger();
-    check(engine.snapshot(index).layers[0].toObject().value("masks") == masks::toJson({mask}), "Masks tab captures geometry");
+    check(engine.snapshot(index).layers[0].toObject().value("masks") == masks::toJson({mask}, engine.compositionSize()), "Masks tab captures geometry");
     undo.undo(); check(!engine.snapshot(index).layers[0].toObject().contains("masks"), "category update undo");
     engine.setParameter(0, "opacity", .63);
     editor.updateSnapshot(target, 0, {"opacity"});

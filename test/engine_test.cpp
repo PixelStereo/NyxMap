@@ -1957,11 +1957,11 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             const int vi = e.indexOfId(e.mainViewportId());
             const QString VP = "/viewport/" + osc::safeName(e.layer(vi)->name);
             CHECK(server.handleMessage({VP + "/spatial/width", "f", {32}}) && server.handleMessage({VP + "/spatial/height", "f", {16}}));
-            CHECK(server.handleMessage({VP + "/spatial/position/x", "f", {10}}) && server.handleMessage({VP + "/spatial/position/y", "f", {8}}));
+            CHECK(server.handleMessage({VP + "/spatial/position/x", "f", {-22}}) && server.handleMessage({VP + "/spatial/position/y", "f", {-8}}));
             const QRectF bb = e.layer(vi)->mapping.bounds();
             CHECK(std::abs(bb.width() * 64 - 32) < 1e-6 && std::abs(bb.height() * 32 - 16) < 1e-6);
             CHECK(std::abs(bb.center().x() * 64 - 10) < 1e-6 && std::abs(bb.center().y() * 32 - 8) < 1e-6);
-            CHECK(!server.handleMessage({VP + "/spatial/scale", "ff", {50, 50}}));
+            CHECK(!server.handleMessage({VP + "/spatial/size", "ff", {50, 50}}));
             // The pivot in % of the layer: its top left corner, (-6, 0) px; turning about it leaves it there
             CHECK(server.handleMessage({VP + "/spatial/pivot", "ff", {0, 0}}));
             CHECK(server.handleMessage({VP + "/spatial/rotation", "f", {90}}));
@@ -1973,7 +1973,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             QStringList paths;
             for (const auto &p : e.animatableParams(e.layerId(vi))) paths << p.path;
             CHECK(paths.contains("width") && paths.contains("height") && paths.contains("position/x") &&
-                  !paths.contains("scale/x") && paths.contains("rotation") &&
+                  !paths.contains("size/x") && paths.contains("rotation") &&
                   paths.contains("pivot/x") && paths.contains("pivot/y"));
             e.layer(vi)->mapping.resetCorners();
         }
@@ -3837,7 +3837,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         rot.time = 0; // a cut
         p.values.push_back(rot);
         p.values.push_back(e.presetValue(lid, "blend_mode"));
-        CHECK(p.values[0].value.toDouble() == 0.5 && p.indexOf(lid, "rotation") == 1 && p.indexOf(lid, "scale/x") < 0);
+        CHECK(p.values[0].value.toDouble() == 0.5 && p.indexOf(lid, "rotation") == 1 && p.indexOf(lid, "size/x") < 0);
         const int pi = e.addPreset(p);
         CHECK(pi == 0 && e.presetCount() == 1 && e.preset(0).id);
         e.layer(l)->opacity = 1.0f;
@@ -4163,7 +4163,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // JSON and names
         soft.name = "Soft";
         soft.mode = Mask::Mode::Difference;
-        const std::vector<Mask> back = masks::fromJson(masks::toJson({r, soft, e2}));
+        const std::vector<Mask> back = masks::fromJson(masks::toJson({r, soft, e2}, {1920, 1080}), {1920, 1080});
         CHECK(back.size() == 3 && back[0] == r && back[1] == soft && back[2] == e2);
         CHECK(masks::uniqueName({r}) == "Mask-1");
         Mask named = r;
@@ -4248,7 +4248,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             e.advanceFades(0.5);
             CHECK(M()[0].nodes[0].p.x() > 0.05 && M()[0].nodes[0].p.x() < 0.45 && M()[0].feather > 0.01 && M()[0].feather < 0.19);
             e.advanceFades(0.6);
-            CHECK(M()[0] == masks::fromJson(before.value("masks").toArray())[0] && !e.isFading());
+            CHECK(M()[0] == masks::fromJson(before.value("masks").toArray(), e.compositionSize())[0] && !e.isFading());
             CHECK(px(0.25, 0.5).red() > 250 && px(0.75, 0.5).red() < 5);
             // Its own time (a cut here)
             QJsonObject cut = before;
@@ -4281,7 +4281,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             e.setLayerMasks(lid, {moved});
             e.advanceFades(1.0);
             CHECK(std::abs(M()[0].nodes[0].p.x() - 0.5) < 1e-9);
-            e.setLayerMasks(lid, masks::fromJson(before.value("masks").toArray()));
+            e.setLayerMasks(lid, masks::fromJson(before.value("masks").toArray(), e.compositionSize()));
         }
         e.setLayerMasks(lid, {});
         CHECK(px(0.5, 0.5).red() > 250 && !e.layerJson(e.indexOfId(lid)).contains("masks"));

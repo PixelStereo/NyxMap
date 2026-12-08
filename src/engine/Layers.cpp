@@ -1235,7 +1235,7 @@ int Engine::partOf(const QString &path)
         path == "remove" || under("add/") || under("remove/") || path == "mask/invert")
         return PartColor;
     if (path == "rotation" || path == "width" || path == "height" || under("pivot/") || under("position/") ||
-        under("scale/") || under("corner/"))
+        under("size/") || under("corner/"))
         return PartSpatial;
     if (path == "spatial/enable") return PartSpatial;
     if (path == "masks/enable") return PartMasks;
@@ -1303,7 +1303,7 @@ bool Engine::applyLayerParts(int i, const QJsonObject &o, int parts)
         if (parts & PartColor) l->color.maskLayer = o.value("mask").toString().toULongLong();
         if ((parts & PartSpatial) && o.contains("mesh") && !l->isViewport) l->mapping.setMeshJson(o.value("mesh").toObject());
         if (parts & PartMasks) {
-            l->masks = masks::fromJson(o.value("masks").toArray());
+            l->masks = masks::fromJson(o.value("masks").toArray(), m_compSize);
             ++l->masksRevision; // drawn again
             l->matte = LayerMatte::fromJson(o.value("matte").toObject());
         }
