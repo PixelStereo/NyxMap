@@ -534,6 +534,11 @@ struct Layer {
 
     Mapping mapping;
     bool isMappingZone = false;
+    // A zone is geometry only, until its fill is on: then it projects a flat color (and its name) through its mapping,
+    // to line a screen up
+    bool zoneFill = false;
+    QColor zoneColor = QColor(255, 255, 255);
+    bool zoneShowName = true;
     quint64 mappingZone = 0; // stable layer id of a geometry-only Zone in the same canvas
     // Animations of its own numbers (one track each, on this layer): the Anim tab (see Engine::setLayerAnims)
     std::vector<Animation> anims;

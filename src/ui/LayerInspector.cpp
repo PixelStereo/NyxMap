@@ -88,7 +88,8 @@
 struct LayerValues {
     bool valid = false;
     quint64 id = 0;
-    bool isGroup = false, isViewport = false, locked = false, lockedByGroup = false, merge3d = false;
+    bool isGroup = false, isViewport = false, isMappingZone = false, zoneFill = false, zoneShowName = true, locked = false, lockedByGroup = false, merge3d = false;
+    QColor zoneColor;
     int members = 0;
     QSize vpSize;
     // Routing: an item at the top of the list chooses its viewports; inside a group, its top group does
@@ -163,6 +164,10 @@ struct LayerValues {
         s.isGroup = l->isGroup;
         s.merge3d = l->merge3d;
         s.isViewport = l->isViewport;
+        s.isMappingZone = l->isMappingZone;
+        s.zoneFill = l->zoneFill;
+        s.zoneShowName = l->zoneShowName;
+        s.zoneColor = l->zoneColor;
         s.vpSize = l->viewportSize();
         s.locked = l->locked;
         s.solo = l->solo;
@@ -1092,7 +1097,7 @@ void LayerInspector::rebuild()
             tabs->setTabToolTip(t, QStringLiteral("3D FX: Follow Path moves it along a Path of its scene"));
         }
     }
-    const bool hasSource = !s.isGroup && !s.isViewport && (!object3d || s.type == SourceType::Model);
+    const bool hasSource = !s.isGroup && !s.isViewport && !s.isMappingZone && (!object3d || s.type == SourceType::Model);
     // What it is without a Source tab (a viewport, a group, a 3D object): above the tabs
     QWidget *about = nullptr;
     if (!hasSource) {
@@ -1108,7 +1113,7 @@ void LayerInspector::rebuild()
         sv->addWidget(instanceOf ? buildInstanceSource() : buildSourceTab(s));
         tabs->addTab(page(source), QStringLiteral("Source"));
     }
-    if (hasPicture && !s.isViewport) { // a viewport is drawn onto nothing: its opacity (above) is all
+    if (hasPicture && !s.isViewport && !s.isMappingZone) { // a viewport is drawn onto nothing: its opacity (above) is all
         const int t = tabs->addTab(page(buildCompositing(s)), QStringLiteral("Composite"));
         tabs->setTabToolTip(t, QStringLiteral("How it lands on the layers below: blend mode, track matte, the viewports it appears in"));
     }
@@ -1665,6 +1670,46 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
                 else t.routes.removeAll(route);
                 m_engine->setTimecodeOutput(t);
             }
+        });
+        return g;
+    }
+    if (s.isMappingZone) {
+        auto *info = new QLabel(QStringLiteral("<b>Mapping Zone</b><br><span style='font-size:11px; color:#999'>"
+                                               "A shared geometry: the layers bound to it (Layer › Zones) take its mapping. "
+                                               "Turn the fill on to project a flat color through it and line the screen up.</span>"));
+        info->setWordWrap(true);
+        v->addWidget(info);
+        auto *fill = new QCheckBox(QStringLiteral("Fill"));
+        fill->setChecked(s.zoneFill);
+        fill->setToolTip(QStringLiteral("Projects the color below through this zone's mapping, over the layers under it in the list"));
+        auto *name = new QCheckBox(QStringLiteral("Show name"));
+        name->setChecked(s.zoneShowName);
+        name->setToolTip(QStringLiteral("Writes the zone's name in the middle of its fill, to tell the screens apart"));
+        auto *color = new QPushButton(QStringLiteral("Color"));
+        auto paint = [color](const QColor &c) {
+            color->setStyleSheet(QStringLiteral("QPushButton { background:%1; color:%2; padding:4px 14px; }")
+                                     .arg(c.name(), c.lightnessF() > 0.5 ? QStringLiteral("black") : QStringLiteral("white")));
+        };
+        paint(s.zoneColor);
+        auto *row = new QHBoxLayout;
+        row->addWidget(fill);
+        row->addWidget(name);
+        row->addWidget(color);
+        row->addStretch();
+        v->addLayout(row);
+        const auto edit = [this](const QString &text, const std::function<void(Layer &)> &set) {
+            editSource(text, [this, set] {
+                Engine::Lock lk(&m_engine->mutex());
+                if (Layer *l = m_engine->layer(m_layer)) set(*l);
+            });
+        };
+        connect(fill, &QCheckBox::toggled, this, [edit](bool on) { edit(QStringLiteral("Zone Fill"), [on](Layer &l) { l.zoneFill = on; }); });
+        connect(name, &QCheckBox::toggled, this, [edit](bool on) { edit(QStringLiteral("Zone Name"), [on](Layer &l) { l.zoneShowName = on; }); });
+        connect(color, &QPushButton::clicked, this, [this, edit, paint, was = s.zoneColor] {
+            const QColor picked = QColorDialog::getColor(was, this, QStringLiteral("Zone color"));
+            if (!picked.isValid()) return;
+            edit(QStringLiteral("Zone Color"), [picked](Layer &l) { l.zoneColor = picked; });
+            paint(picked);
         });
         return g;
     }
