@@ -42,7 +42,7 @@
 #include "FixturePanel.h"
 #include "FixtureInspector.h"
 #include <pxs/devicemanager/Context.h>
-#include <pxs/devicemanager/DmxOutputsPage.h>
+#include <pxs/devicemanager/DmxPage.h>
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
 #include <pxs/devicemanager/RailIcons.h>
@@ -491,7 +491,24 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         deviceManager->addPage({tr("MIDI"), tr("Devices, the ports they are on, and what comes in"), icons::midi,
                                 new pxs::devicemanager::MidiPage(*m_deviceContext), Kind::Midi,
                                 tr("Nothing is sent to MIDI and no input is heard. The ports stay declared."), count(Kind::Midi), online(Kind::Midi)});
-        deviceManager->addPage({tr("DMX"), tr("Art-Net and sACN outputs"), icons::dmx, new pxs::devicemanager::DmxOutputsPage(*m_deviceContext), std::nullopt,
+        // The DMX page without a sender: the engine sends its own DMX, so the outputs are the devices' and the grid only shows the network. The two
+        // inputs (Art-Net, sACN) are the machine's, not the project's: kept in the settings, and off until they are switched on
+        auto *dmxPage = new pxs::devicemanager::DmxPage(*m_deviceContext);
+        {
+            QList<pxs::devicemanager::DmxInput> inputs{pxs::devicemanager::DmxInput::fromJson({}, false), pxs::devicemanager::DmxInput::fromJson({}, true)};
+            for (auto &in : inputs) in.enabled = false;
+            const QJsonDocument saved = QJsonDocument::fromJson(QSettings().value(QStringLiteral("deviceManager/dmxInputs")).toByteArray());
+            if (saved.isArray() && saved.array().size() == 2)
+                inputs = {pxs::devicemanager::DmxInput::fromJson(saved.array().at(0).toObject(), false),
+                          pxs::devicemanager::DmxInput::fromJson(saved.array().at(1).toObject(), true)};
+            dmxPage->setInputs(inputs);
+            connect(dmxPage, &pxs::devicemanager::DmxPage::inputsEdited, this, [dmxPage] {
+                QJsonArray list;
+                for (const auto &in : dmxPage->inputs()) list.append(in.toJson());
+                QSettings().setValue(QStringLiteral("deviceManager/dmxInputs"), QJsonDocument(list).toJson(QJsonDocument::Compact));
+            });
+        }
+        deviceManager->addPage({tr("DMX"), tr("Art-Net and sACN outputs and inputs, and the network monitor"), icons::dmx, dmxPage, std::nullopt,
                                 QString(), // the engine sends its own DMX: the rail cannot mute it
                                 [&devices] { return int(devices.dmxOutputs().size()); },
                                 [&devices] {

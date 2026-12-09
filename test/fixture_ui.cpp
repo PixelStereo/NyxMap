@@ -6,7 +6,7 @@
 #include "FixtureOverlay.h"
 #include <pxs/Devices.h>
 #include <pxs/devicemanager/Context.h>
-#include <pxs/devicemanager/DmxOutputsPage.h>
+#include <pxs/devicemanager/DmxPage.h>
 #include "FixtureInspector.h"
 #include "FixturePanel.h"
 #include "Widgets.h"
@@ -73,7 +73,7 @@ int main(int argc, char **argv)
     FixtureInspector inspector(&engine, &undo);
     pxs::devicemanager::Context deviceContext(engine.devices(), QStringLiteral("NyxMap"));
     deviceContext.history.setStack(&undo); // the application's: one undo for everything
-    pxs::devicemanager::DmxOutputsPage outputs(deviceContext); // the DMX outputs, on the DMX page of the Device Manager
+    pxs::devicemanager::DmxPage outputs(deviceContext); // the DMX outputs, on the DMX page of the Device Manager (no sender: the engine sends)
     MappingView view(&engine);
     view.setUndoStack(&undo);
     QObject::connect(&panel, &FixturePanel::fixtureSelected, &view, &MappingView::setFixture);
@@ -106,7 +106,7 @@ int main(int argc, char **argv)
         outs[0].enabled = false; // nothing on the network
         engine.devices().setDmxOutputs(outs);
     }
-    outputs.select(engine.dmxOutputs()[0].id);
+    outputs.selectOutput(engine.dmxOutputs()[0].id);
     wait(100);
     auto *outputList = outputs.findChild<QListWidget *>("dmxOutputs");
     check(outputList && outputList->count() == 2 && outputList->currentRow() == 0, "the outputs, on the DMX page");
