@@ -2022,6 +2022,7 @@ void MainWindow::refreshLayerListFromEngine(bool wait)
             }
             r.category = l->scene3d || l->merge3d ? 2
                          : l->isGroup ? 0
+                         : l->isMappingZone ? 4
                          : l->type == SourceType::Audio ? 3
                          : l->type == SourceType::Isf ? 5
                          : l->type == SourceType::Model || l->type == SourceType::Light || l->type == SourceType::Path || l->type == SourceType::Camera ? 2
@@ -2096,10 +2097,15 @@ void MainWindow::refreshLayerListFromEngine(bool wait)
                                                                     : QStringLiteral("(empty)");
             }
             if (l->isMappingZone) {
-                r.source = QStringLiteral("Mapping Zone");
+                int bound = 0;
+                for (int k = 0; k < m_engine->layerCount(); ++k)
+                    if (const Layer *other = m_engine->layer(k); other && m_engine->mappingZoneFor(*other) == l) ++bound;
+                r.source = bound == 0 ? QStringLiteral("Mapping Zone · no layer bound")
+                           : bound == 1 ? QStringLiteral("Mapping Zone · 1 layer bound")
+                                        : QStringLiteral("Mapping Zone · %1 layers bound").arg(bound);
                 r.noPicture = true; // no opacity or blend controls for the geometry row
             } else if (const auto *zone = m_engine->mappingZoneFor(*l)) {
-                r.source += QStringLiteral("  ·  ◈ %1").arg(zone->name);
+                r.zone = zone->name;
             }
             QStringList fx;
             for (const auto &e : l->effects) fx << (e->enabled ? e->name() : QStringLiteral("(") + e->name() + QStringLiteral(")"));

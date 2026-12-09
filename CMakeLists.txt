@@ -377,6 +377,7 @@ set(UI_SOURCES
   src/ui/FxChainPanel.cpp
   src/ui/AudioEffectsHost.cpp
   src/ui/LayerInspector.cpp
+  src/ui/AppStyle.cpp
   src/ui/ParamPanel.cpp
   src/ui/PresetEditor.cpp
   src/ui/MappingView.cpp src/ui/MappingViewLines.cpp src/ui/MaskEditor.cpp

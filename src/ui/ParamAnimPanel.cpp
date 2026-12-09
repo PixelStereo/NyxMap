@@ -142,7 +142,7 @@ public:
         m_on = new FlagBox(QStringLiteral("On"));
         m_on->setToolTip(QStringLiteral("On: it plays and drives its number; off: the number stays where it is"));
         m_title = new QLabel;
-        m_title->setStyleSheet("font-weight:bold;");
+        theme::setRole(m_title, "strong");
         head->addWidget(m_on);
         head->addWidget(m_title, 1);
         v->addLayout(head);
@@ -154,7 +154,7 @@ public:
                                QStringLiteral("Lane: click: a key · drag a key: move it (Shift: one axis) · drag elsewhere: draw · "
                                               "double-click a key: delete · right-click: curve (Bézier…), value · "
                                               "⌘/Ctrl+wheel: zoom time · Alt+wheel: zoom values"));
-        how->setStyleSheet("color:#8a8a90; font-size:11px;");
+        theme::setRole(how, "hint");
         v->addWidget(how);
         if (undo) { // undo / redo from this window too: the main window's, which refresh the whole UI afterwards
             QAction *u = nullptr, *r = nullptr;
@@ -501,7 +501,6 @@ public:
         QUndoStack *undo = panel->m_undo;
         const quint64 layer = panel->m_layer;
         setObjectName("animCard");
-        setStyleSheet("#animCard { background:#27272e; border:1px solid #62626e; border-radius:4px; }");
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(6, 4, 6, 6);
         v->setSpacing(4);
@@ -513,18 +512,18 @@ public:
         m_on = new FlagBox;
         m_on->setToolTip(QStringLiteral("On: it plays and drives its number; off: the number stays where it is"));
         m_title = new QLabel(paramanim::label(e, layer, m_param));
-        m_title->setStyleSheet("font-weight:bold;");
+        theme::setRole(m_title, "strong");
         m_title->setToolTip(m_param);
         m_title->setCursor(Qt::PointingHandCursor);
         m_title->installEventFilter(this);
         m_summary = new QLabel;
-        m_summary->setStyleSheet("color:#9a9aa0; font-size:11px;");
+        theme::setRole(m_summary, "hint");
         auto *pin = new QToolButton;
         pin->setText(QStringLiteral("Pin"));
         pin->setCheckable(true);
         pin->setChecked(m_pinned);
         pin->setToolTip(QStringLiteral("Pinned: stays at the top of the tab, above the ones that scroll"));
-        pin->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; }").arg(theme::css(), theme::onAccent().name()));
+        theme::setRole(pin, "toggle");
         auto *window = new QToolButton;
         window->setText(QStringLiteral("↗"));
         window->setToolTip(QStringLiteral("Open in a window (bigger, in front)"));
@@ -669,7 +668,7 @@ ParamAnimPanel::ParamAnimPanel(Engine *engine, QUndoStack *undo, quint64 layer, 
     m_empty = new QLabel(QStringLiteral("No animation yet. Right-click a parameter (Opacity, Rotation, a shader's "
                                         "parameter…) › Animate, and choose a wave or keys — or use + Animate."));
     m_empty->setWordWrap(true);
-    m_empty->setStyleSheet("color:#8a8a90;");
+    theme::setRole(m_empty, "secondary");
     v->addWidget(m_empty);
     // The pinned cards above, the others below: each part scrolls, the line between them is dragged
     auto scrolled = [](QVBoxLayout **list) {

@@ -224,7 +224,7 @@ static void applyLook(QApplication &app)
 {
     auto palette = pxs::graphite();
     palette.fill = palette.link = accent();
-    pxs::apply(app, palette);
+    pxs::apply(app, palette, applicationStyleSheet());
 }
 
 void applyToApplication(QApplication &app)
@@ -234,6 +234,47 @@ void applyToApplication(QApplication &app)
     QObject::connect(notifier(), &Notifier::changed, &app, [&app] { applyLook(app); });
 }
 } // namespace theme
+
+// ---------------------------------------------------------------------------
+// SwatchButton, SwatchLabel
+// ---------------------------------------------------------------------------
+
+static void paintSwatch(QWidget *w, const QColor &color, const QString &text, bool hover, bool down)
+{
+    QPainter p(w);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QRectF box = QRectF(w->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QColor fill = color.isValid() ? color : QColor(Qt::transparent);
+    if (down) fill = fill.darker(115);
+    else if (hover) fill = fill.lighter(108);
+    if (!w->isEnabled()) p.setOpacity(0.5);
+    p.setPen(QPen(pxs::current().border, 1));
+    p.setBrush(fill);
+    p.drawRoundedRect(box, 3, 3);
+    if (!text.isEmpty()) {
+        p.setPen(fill.lightnessF() > 0.5 ? QColor(Qt::black) : QColor(Qt::white));
+        p.drawText(w->rect(), Qt::AlignCenter, text);
+    }
+}
+
+void SwatchButton::setSwatch(const QColor &c)
+{
+    if (m_color == c) return;
+    m_color = c;
+    setProperty("color", c); // the editors read it back
+    update();
+}
+
+void SwatchButton::paintEvent(QPaintEvent *) { paintSwatch(this, m_color, text(), underMouse(), isDown()); }
+
+void SwatchLabel::setSwatch(const QColor &c)
+{
+    if (m_color == c) return;
+    m_color = c;
+    update();
+}
+
+void SwatchLabel::paintEvent(QPaintEvent *) { paintSwatch(this, m_color, QString(), false, false); }
 
 // ---------------------------------------------------------------------------
 // ResetLabel
@@ -259,13 +300,13 @@ void ResetLabel::mousePressEvent(QMouseEvent *e)
 
 void ResetLabel::enterEvent(QEnterEvent *e)
 {
-    if (isEnabled()) setStyleSheet(QStringLiteral("color:%1; text-decoration:underline;").arg(theme::css()));
+    if (isEnabled()) theme::setState(this, "hover");
     QLabel::enterEvent(e);
 }
 
 void ResetLabel::leaveEvent(QEvent *e)
 {
-    setStyleSheet(QString());
+    theme::setState(this, nullptr);
     QLabel::leaveEvent(e);
 }
 
@@ -627,7 +668,7 @@ void ColorEditor::build(const QString &title)
     connect(m_switch, &QCheckBox::toggled, this, &ColorEditor::switchToggled);
     auto *name = new ResetLabel(QStringLiteral("<b>%1</b>").arg(title), [this] { apply(m_default, true); });
     name->setToolTip(QStringLiteral("Click to reset the color"));
-    m_swatch = new QLabel;
+    m_swatch = new SwatchLabel;
     m_swatch->setFixedSize(36, 16);
     m_hex = new QLineEdit;
     m_hex->setMaximumWidth(72);
@@ -690,8 +731,7 @@ void ColorEditor::setColor(const QColor &c)
 
 void ColorEditor::sync()
 {
-    m_swatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid #555; border-radius:3px;")
-                                .arg(m_color.name()));
+    m_swatch->setSwatch(m_color);
     if (!m_hex->hasFocus()) m_hex->setText(m_color.name().toUpper());
     if (m_picker) m_picker->setColor(m_color);
 }
@@ -717,7 +757,7 @@ QIcon padlockIcon(bool locked, bool inherited)
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor c = locked ? QColor(235, 70, 60) : inherited ? QColor(170, 90, 80) : QColor(110, 110, 116);
+    const QColor c = locked ? QColor(224, 164, 88) : inherited ? QColor(170, 125, 80) : QColor(150, 150, 158);
     // Dark outline: readable on the selection too
     for (int pass = 0; pass < 2; ++pass) {
         const QColor col = pass == 0 ? QColor(20, 20, 22, locked || inherited ? 200 : 0) : c;

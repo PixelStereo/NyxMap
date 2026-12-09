@@ -50,6 +50,11 @@ signals:
 };
 Notifier *notifier();
 void applyToApplication(class QApplication &app); // palette and global stylesheet (called again on a change)
+// The one style sheet of the application's own roles (tokens resolved with the palette: @muted, @warn, @focus…). No widget carries a
+// sheet of its own: it takes a role, and a state when it has one (a drop zone hovered, a value modified), and nothing else
+QString applicationStyleSheet();
+void setRole(class QWidget *widget, const char *role, const char *state = nullptr);
+void setState(class QWidget *widget, const char *state); // null or empty: no state; the widget is polished again
 QColor accent();
 QColor defaultAccent();
 void setAccent(const QColor &c); // saved, then everything using it is restyled
@@ -60,6 +65,38 @@ QString css(int alpha = 255);    // "#rrggbb", or "rgba(r, g, b, a)" when alpha 
 enum class CueKind { Snapshot, Preset, Timeline, Group, Sequence };
 QColor cueColor(CueKind kind);
 } // namespace theme
+
+// A colour that belongs to one widget (a text colour, a viewport's guide, the average colour a sonification instrument hears) is painted by the
+// widget itself, never put in a style sheet: the sheet of the application is the only one. A button's text takes black or white, whichever reads
+class SwatchButton : public QPushButton
+{
+    Q_OBJECT
+public:
+    explicit SwatchButton(QWidget *parent = nullptr) : QPushButton(parent) {}
+    explicit SwatchButton(const QString &text, QWidget *parent = nullptr) : QPushButton(text, parent) {}
+    void setSwatch(const QColor &c);
+    QColor swatch() const { return m_color; }
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    QColor m_color;
+};
+
+class SwatchLabel : public QLabel
+{
+    Q_OBJECT
+public:
+    explicit SwatchLabel(QWidget *parent = nullptr) : QLabel(parent) {}
+    void setSwatch(const QColor &c);
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+
+private:
+    QColor m_color;
+};
 
 // Magnetism: points and frames dragged in the preview are caught by the edges, centers and corners around
 // them, and the bars by their notable values. On or off for the session (button next to the zoom); the state
@@ -258,7 +295,7 @@ private:
 
     QColor m_color, m_default;
     QCheckBox *m_switch = nullptr;
-    QLabel *m_swatch = nullptr;
+    class SwatchLabel *m_swatch = nullptr;
     QLineEdit *m_hex = nullptr;
     ColorPicker *m_picker = nullptr;
 };

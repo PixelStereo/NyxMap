@@ -313,19 +313,26 @@ static QWidget *separator()
 {
     auto *line = new QFrame;
     line->setFrameShape(QFrame::NoFrame);
-    line->setStyleSheet("background:#62626e;");
+    theme::setRole(line, "rule");
     line->setFixedHeight(1);
     return line;
 }
 
-// Thin rule in the interface's accent color
-static QWidget *accentSeparator()
+// A block of information: its title (a line of rich text), then what it does, in the small secondary text
+static QWidget *infoBlock(const QString &title, const QString &hint)
 {
-    auto *line = new QFrame;
-    line->setFrameShape(QFrame::NoFrame);
-    line->setFixedHeight(1);
-    line->setStyleSheet(QStringLiteral("background:%1;").arg(theme::css()));
-    return line;
+    auto *block = new QWidget;
+    auto *v = new QVBoxLayout(block);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(2);
+    auto *head = new QLabel(title);
+    head->setWordWrap(true);
+    auto *text = new QLabel(hint);
+    text->setWordWrap(true);
+    theme::setRole(text, "hint");
+    v->addWidget(head);
+    v->addWidget(text);
+    return block;
 }
 
 static QLabel *errorLabel(const QString &text)
@@ -333,7 +340,7 @@ static QLabel *errorLabel(const QString &text)
     auto *l = new QLabel(text);
     l->setWordWrap(true);
     l->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    l->setStyleSheet("color:#ff6b5b; font-family:monospace; font-size:11px;");
+    theme::setRole(l, "error");
     return l;
 }
 
@@ -392,20 +399,7 @@ public:
 protected:
     void setHover(bool on)
     {
-        if (on)
-            setStyleSheet(QStringLiteral("QLabel { border:2px dashed %1; border-radius:6px; background:%2;"
-                                         " color:%3; padding:8px; }")
-                              .arg(theme::css(), theme::css(40), theme::accent().lighter(130).name()));
-        else if (m_missing)
-            setStyleSheet(QStringLiteral("QLabel { border:2px solid #b4483c; border-radius:6px; background:#3a2422;"
-                                         " color:#ffb4a8; padding:8px; }"));
-        else if (m_loaded)
-            setStyleSheet(QStringLiteral("QLabel { border:2px solid %1; border-radius:6px; background:%2;"
-                                         " color:#f4f4f6; padding:8px; }")
-                              .arg(theme::css(), theme::css(55)));
-        else
-            setStyleSheet(QStringLiteral("QLabel { border:2px dashed #55555c; border-radius:6px; "
-                                         "color:#9a9aa0; padding:8px; }"));
+        theme::setRole(this, "dropZone", on ? "hover" : m_missing ? "missing" : m_loaded ? "loaded" : nullptr);
     }
     bool m_loaded = false, m_missing = false;
     static int layerRow(const QMimeData *m)
@@ -492,7 +486,7 @@ void setFoldSummary(pxs::FoldBox *box, const QString &text)
         label->setObjectName(QStringLiteral("foldSummary"));
         label->setAttribute(Qt::WA_TransparentForMouseEvents);
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        label->setStyleSheet(QStringLiteral("color:#a4a4ad; font-weight:normal; background:transparent;"));
+        theme::setRole(label, "foldSummary");
         new FoldSummary(box, label);
     }
     label->setProperty("summary", text);
@@ -559,20 +553,11 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
     m_multiNote = new QLabel;
     m_multiNote->setObjectName(QStringLiteral("multiSelectionNote"));
     m_multiNote->setWordWrap(true);
-    m_multiNote->setStyleSheet("background:#3a3320; color:#f0d890; border-radius:3px; padding:4px 6px;");
+    theme::setRole(m_multiNote, "note");
     m_multiNote->hide();
     m_pinnedLayout->addWidget(m_multiNote);
     // The mockup's dark header: the layer's picture, its name and what it is, then "Search a parameter"
-    m_pinned->setStyleSheet(QStringLiteral(
-        "#layerInspectorHeader { background:#1f1f23; border-bottom:1px solid #34343b; }"
-        "#layerHeadName { background:transparent; border:1px solid transparent; border-radius:4px; color:#e6e6ea;"
-        " font-weight:bold; font-size:14px; padding:0 2px; }"
-        "#layerHeadName:hover { border-color:#34343b; } #layerHeadName:focus { border-color:#5ad1e0; background:#17171a; }"
-        "#layerHeadSubtitle { color:#a4a4ad; font-size:11px; padding-left:3px; }"
-        "#layerHeadPicture { border:1px solid #34343b; border-radius:4px; background:#17171a; }"
-        "#inspectorSearchBox { background:#17171a; border:1px solid #34343b; border-radius:6px; }"
-        "#inspectorSearch { background:transparent; border:0; color:#e6e6ea; font-size:12px; }"
-        "#inspectorSearchHint { color:#a4a4ad; border:1px solid #4a4a52; border-radius:4px; padding:0 5px; font-size:10px; }"));
+
     m_searchBox = new QWidget;
     m_searchBox->setObjectName(QStringLiteral("inspectorSearchBox"));
     m_searchBox->setAttribute(Qt::WA_StyledBackground);
@@ -908,9 +893,7 @@ static QLabel *axisLabel(const QString &axis)
     l->setAlignment(Qt::AlignCenter);
     l->setFixedSize(18, 22);
     const bool x = axis == QLatin1String("X") || axis == QLatin1String("W"), y = axis == QLatin1String("Y") || axis == QLatin1String("H");
-    l->setStyleSheet(x   ? QStringLiteral("color:#ff8f82; background:#2e2226; border-radius:4px; font-size:10px; font-weight:600;")
-                     : y ? QStringLiteral("color:#62ad80; background:#1f2b24; border-radius:4px; font-size:10px; font-weight:600;")
-                         : QStringLiteral("color:#7ba2d8; background:#1f2530; border-radius:4px; font-size:10px; font-weight:600;"));
+    theme::setRole(l, "axis", x ? "x" : y ? "y" : "z");
     return l;
 }
 
@@ -960,7 +943,7 @@ void LayerInspector::rebuild()
         auto *empty = new QLabel(QStringLiteral("No layer selected.\n\nCreate a layer with the + button,\n"
                                                 "then drop a video, image, sound\nor ISF generator onto it."));
         empty->setAlignment(Qt::AlignCenter);
-        empty->setStyleSheet("color:#888;");
+        theme::setRole(empty, "hint");
         v->addWidget(empty);
         v->addStretch();
         return;
@@ -1014,7 +997,7 @@ void LayerInspector::rebuild()
     lock->setIcon(padlockIcon(s.locked, s.lockedByGroup));
     lock->setIconSize(QSize(18, 18));
     lock->setToolTip(s.lockedByGroup ? QStringLiteral("Locked by its group") : QStringLiteral("Lock: no edit allowed on this layer (Ctrl+L)"));
-    lock->setStyleSheet("QToolButton:checked { background:#c62828; border:1px solid #ff6f60; border-radius:3px; }");
+    theme::setRole(lock, "lock");
     lock->setProperty("allowLocked", true);
     lock->setEnabled(!s.lockedByGroup);
     // Solo: only the soloed layers are drawn (a setup aid: not undone, not saved)
@@ -1023,7 +1006,7 @@ void LayerInspector::rebuild()
     solo->setCheckable(true);
     solo->setChecked(s.solo);
     solo->setToolTip(QStringLiteral("Solo: draw only this layer (and the other soloed ones)"));
-    solo->setStyleSheet("QToolButton { font-weight:bold; min-width:22px; } QToolButton:checked { background:#5a4a1a; color:#ffd65a; }");
+    theme::setRole(solo, "solo");
     solo->setProperty("allowLocked", true);
     solo->setVisible(!s.isViewport);
     if (PresetEditor *preset = PresetEditor::instance()) {
@@ -1051,7 +1034,7 @@ void LayerInspector::rebuild()
     if (m_locked) {
         auto *banner = new QLabel(s.lockedByGroup ? QStringLiteral("Locked by its group — unlock the group to edit")
                                                   : QStringLiteral("Locked — unlock (padlock) to edit; the transport stays available"));
-        banner->setStyleSheet("background:#3a2422; color:#ffb4a8; padding:4px 8px; border-radius:4px;");
+        theme::setRole(banner, "notice", "bad");
         v->addWidget(banner);
     }
     connect(name, &QLineEdit::textEdited, this, [this](const QString &t) {
@@ -1265,8 +1248,7 @@ void LayerInspector::rebuild()
         m_offBanner = new QWidget;
         m_offBanner->setObjectName(QStringLiteral("inspectorOffBanner"));
         m_offBanner->setAttribute(Qt::WA_StyledBackground);
-        m_offBanner->setStyleSheet(QStringLiteral("#inspectorOffBanner { background:#2a2226; border-radius:5px; } QLabel { color:#ffb4a8; }"
-                                                  " QToolButton { color:#ffb4a8; border:0; text-decoration:underline; background:transparent; }"));
+        theme::setRole(m_offBanner, "banner");
         auto *bh = new QHBoxLayout(m_offBanner);
         bh->setContentsMargins(8, 5, 8, 5);
         m_offNote = new QLabel;
@@ -1447,8 +1429,7 @@ void LayerInspector::refreshPageHead()
     bool has = false;
     const bool on = categoryOn(category, &has);
     m_pageTitle->setText(category);
-    m_pageTitle->setStyleSheet(on ? QStringLiteral("font-size:15px; font-weight:600; color:#ececf0;")
-                                  : QStringLiteral("font-size:15px; font-weight:600; color:#8a8a90;"));
+    theme::setRole(m_pageTitle, "sectionTitle", on ? nullptr : "off");;
     m_pageSwitch->setVisible(has);
     {
         const QSignalBlocker block(m_pageSwitch);
@@ -1655,14 +1636,10 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
     v->setContentsMargins(0, 0, 0, 0);
 
     if (s.isViewport) {
-        auto *info = new QLabel(QStringLiteral("<b>Viewport</b> %1 × %2<br><span style='font-size:11px; color:#999'>"
-                                               "A window onto the composition: it shows the region set in Spatial, "
-                                               "at its own size (Output). The layers at the top of the list choose "
-                                               "the viewports they appear in (below their opacity).</span>")
-                                    .arg(s.vpSize.width())
-                                    .arg(s.vpSize.height()));
-        info->setWordWrap(true);
-        v->addWidget(info);
+        v->addWidget(infoBlock(QStringLiteral("<b>Viewport</b> %1 × %2").arg(s.vpSize.width()).arg(s.vpSize.height()),
+                               QStringLiteral("A window onto the composition: it shows the region set in Spatial, "
+                                              "at its own size (Output). The layers at the top of the list choose "
+                                              "the viewports they appear in (below their opacity).")));
         // The timecode it sends (ATC, in its NDI and DeckLink pictures): one timecode device at most
         auto *atc = new QComboBox;
         atc->addItem(QStringLiteral("None"), QVariant::fromValue<quint64>(0));
@@ -1693,22 +1670,17 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
         return g;
     }
     if (s.isMappingZone) {
-        auto *info = new QLabel(QStringLiteral("<b>Mapping Zone</b><br><span style='font-size:11px; color:#999'>"
-                                               "A shared geometry: the layers bound to it (Layer › Zones) take its mapping. "
-                                               "Turn the fill on to project a flat color through it and line the screen up.</span>"));
-        info->setWordWrap(true);
-        v->addWidget(info);
+        v->addWidget(infoBlock(QStringLiteral("<b>Mapping Zone</b>"),
+                               QStringLiteral("A shared geometry: the layers bound to it (Layer › Zones) take its mapping. "
+                                              "Turn the fill on to project a flat color through it and line the screen up.")));
         auto *fill = new QCheckBox(QStringLiteral("Fill"));
         fill->setChecked(s.zoneFill);
         fill->setToolTip(QStringLiteral("Projects the color below through this zone's mapping, over the layers under it in the list"));
         auto *name = new QCheckBox(QStringLiteral("Show name"));
         name->setChecked(s.zoneShowName);
         name->setToolTip(QStringLiteral("Writes the zone's name in the middle of its fill, to tell the screens apart"));
-        auto *color = new QPushButton(QStringLiteral("Color"));
-        auto paint = [color](const QColor &c) {
-            color->setStyleSheet(QStringLiteral("QPushButton { background:%1; color:%2; padding:4px 14px; }")
-                                     .arg(c.name(), c.lightnessF() > 0.5 ? QStringLiteral("black") : QStringLiteral("white")));
-        };
+        auto *color = new SwatchButton(QStringLiteral("Color"));
+        auto paint = [color](const QColor &c) { color->setSwatch(c); };
         paint(s.zoneColor);
         auto *row = new QHBoxLayout;
         row->addWidget(fill);
@@ -1738,21 +1710,16 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
             Engine::Lock lk(&m_engine->mutex());
             if (const Layer *l = m_engine->layer(m_layer)) scene = l->scene3d;
         }
-        auto *info = new QLabel(
-            s.merge3d ? QStringLiteral("<b>Merge 3D</b> of %1 object(s)<br><span style='font-size:11px; color:#999'>"
-                                       "No picture of its own: its scene draws what it holds, moved, turned and scaled by its "
-                                       "transform (3D tab) and those above it. Drag 3D objects and other Merge 3Ds onto it.</span>")
-                                        .arg(s.members) :
-            scene ? QStringLiteral("<b>3D Scene</b> of %1 object(s)<br><span style='font-size:11px; color:#999'>"
-                                   "Its picture is its models seen by its camera (Scene tab), under its lights. Drop an "
-                                   "FBX, glTF or OBJ onto it to add a model; Layer › Add Light to 3D Scene.</span>")
-                                    .arg(s.members)
-                  : QStringLiteral("<b>Group</b> of %1 layer(s)<br><span style='font-size:11px; color:#999'>"
-                                   "Its picture is the composite of its layers. Drag layers onto it in the "
-                                   "layer list to add them.</span>")
-                                    .arg(s.members));
-        info->setWordWrap(true);
-        v->addWidget(info);
+        v->addWidget(s.merge3d
+            ? infoBlock(QStringLiteral("<b>Merge 3D</b> of %1 object(s)").arg(s.members),
+                        QStringLiteral("No picture of its own: its scene draws what it holds, moved, turned and scaled by its "
+                                       "transform (3D tab) and those above it. Drag 3D objects and other Merge 3Ds onto it."))
+            : scene ? infoBlock(QStringLiteral("<b>3D Scene</b> of %1 object(s)").arg(s.members),
+                                QStringLiteral("Its picture is its models seen by its camera (Scene tab), under its lights. Drop an "
+                                               "FBX, glTF or OBJ onto it to add a model; Layer › Add Light to 3D Scene."))
+                    : infoBlock(QStringLiteral("<b>Group</b> of %1 layer(s)").arg(s.members),
+                                QStringLiteral("Its picture is the composite of its layers. Drag layers onto it in the "
+                                               "layer list to add them.")));
         if (scene) { // what it costs, as it goes
             auto *count = new QLabel;
             count->setObjectName(QStringLiteral("sceneTriangles"));
@@ -1902,12 +1869,12 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
     details = d.join(QStringLiteral(" · "));
     const bool loaded = !kind.isEmpty();
     auto *zoneRow = new QHBoxLayout;
-    auto *zone = new DropZone(loaded ? QStringLiteral("<span style='font-size:11px; letter-spacing:1px'>%1</span><br>"
-                                                      "<b style='font-size:14px'>%2</b><br>"
-                                                      "<span style='font-size:11px'>%3</span>")
+    auto *zone = new DropZone(loaded ? QStringLiteral("<small>%1</small><br>"
+                                                      "<big><b>%2</b></big><br>"
+                                                      "<small>%3</small>")
                                            .arg(kind.toUpper().toHtmlEscaped(), name.toHtmlEscaped(), details.toHtmlEscaped())
-                                     : QStringLiteral("<b>Empty layer</b><br><span style='font-size:11px'>Drop a video, image, "
-                                                      "sound or ISF generator here (Media Bin, Finder), or a layer from the list</span>"));
+                                     : QStringLiteral("<b>Empty layer</b><br><small>Drop a video, image, "
+                                                      "sound or ISF generator here (Media Bin, Finder), or a layer from the list</small>"));
     zone->setTextFormat(Qt::RichText);
     zone->setLoaded(loaded, s.type == SourceType::None && loaded); // a missing file: in red
     zone->setToolTip(s.sourcePath.isEmpty() ? QStringLiteral("Drop a file, or a layer from the list (its picture becomes this one's)")
@@ -1953,7 +1920,7 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
         status->setObjectName(QStringLiteral("sourceColorStatus"));
         status->setWordWrap(true);
         status->setTextFormat(Qt::PlainText);
-        status->setStyleSheet(QStringLiteral("color:#8d939b; font-size:11px;"));
+        theme::setRole(status, "hint");
         v->addWidget(status);
         connect(pick, &QComboBox::activated, this, [this, pick](int i) {
             setValue("source/color_space", pick->itemData(i).toString(), "Change Source Color Space");
@@ -2659,17 +2626,14 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             live(label, [this, fn] { m_engine->editLayerText(m_layer, fn); });
         };
         using ColorSet = std::function<void(Layer &, const QColor &)>;
-        auto paint = [](QPushButton *b, const QColor &x) {
-            b->setProperty("color", x);
-            b->setStyleSheet(QStringLiteral("background-color: %1; border: 1px solid #666; border-radius: 2px;").arg(x.name()));
-        };
+        auto paint = [](SwatchButton *b, const QColor &x) { b->setSwatch(x); };
         // A color of the text set from its button (picked, or put back by the name of its row)
-        auto applyColor = [style, paint](QPushButton *b, const QColor &x, const QString &label, ColorSet set) {
+        auto applyColor = [style, paint](SwatchButton *b, const QColor &x, const QString &label, ColorSet set) {
             paint(b, x);
             style(label, [set, x](Layer &l) { set(l, x); });
         };
         auto colorButton = [this, paint, applyColor](const QColor &c, const QString &label, ColorSet set) {
-            auto *b = new QPushButton;
+            auto *b = new SwatchButton;
             b->setFixedWidth(48);
             b->setEnabled(!m_locked);
             paint(b, c);
@@ -2854,12 +2818,11 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                         text->clearFocus();
                     });
                 } else if (cs.atZero == ClockSettings::AtZero::Overtime) {
-                    auto *color = new QPushButton;
+                    auto *color = new SwatchButton;
                     color->setFixedWidth(48);
                     color->setEnabled(!m_locked);
                     color->setToolTip(QStringLiteral("The color of the text in overtime"));
-                    color->setStyleSheet(QStringLiteral("background-color: %1; border: 1px solid #666; border-radius: 2px;")
-                                             .arg(cs.overtimeColor.name()));
+                    color->setSwatch(cs.overtimeColor);
                     auto *row = new QHBoxLayout;
                     row->addWidget(color);
                     row->addStretch();
@@ -2926,10 +2889,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                     b->setCheckable(checkable);
                     b->setAutoRaise(true);
                     b->setProperty("allowLocked", true); // the transport stays available on a locked layer, as a media's
-                    b->setStyleSheet(QStringLiteral("QToolButton { padding:3px 7px; border-radius:3px; }"
-                                                    "QToolButton:checked { background:%1; }"
-                                                    "QToolButton:hover { background:#3a3a3f; }")
-                                         .arg(theme::css()));
+                    theme::setRole(b, "transport");
                     return b;
                 };
                 auto *row = new QHBoxLayout;
@@ -2970,7 +2930,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             }
             auto *status = new QLabel;
             status->setWordWrap(true);
-            status->setStyleSheet("color:#9ad;");
+            theme::setRole(status, "status");
             cf->addRow(QString(), status);
             m_clockUi->status = status;
             refreshClock();
@@ -3123,10 +3083,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                     b->setCheckable(checkable);
                     b->setAutoRaise(true);
                     b->setProperty("allowLocked", true); // the transport stays available on a locked layer, as a media's
-                    b->setStyleSheet(QStringLiteral("QToolButton { padding:3px 7px; border-radius:3px; }"
-                                                    "QToolButton:checked { background:%1; }"
-                                                    "QToolButton:hover { background:#3a3a3f; }")
-                                         .arg(theme::css()));
+                    theme::setRole(b, "transport");
                     return b;
                 };
                 auto *playRow = new QHBoxLayout;
@@ -3249,7 +3206,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
 
             auto *status = new QLabel;
             status->setWordWrap(true);
-            status->setStyleSheet("color:#9ad;");
+            theme::setRole(status, "status");
             status->setText(m_engine->layerTimecodeStatus(m_layer));
             tf->addRow(QString(), status);
             m_timecodeStatus = status;
@@ -3396,7 +3353,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         auto *colorRow = new QHBoxLayout;
         colorRow->addWidget(size);
         const ColorSet setTextColor = [](Layer &l, const QColor &c) { l.text.color = c; };
-        QPushButton *textColor = colorButton(s.text.color, QStringLiteral("Text Color"), setTextColor);
+        SwatchButton *textColor = colorButton(s.text.color, QStringLiteral("Text Color"), setTextColor);
         colorRow->addWidget(textColor);
         colorRow->addStretch();
         fmt->addRow(new ResetLabel(QStringLiteral("Size / color"), [size, textColor, def, applyColor, setTextColor] {
@@ -3498,7 +3455,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         auto *outlineRow = new QHBoxLayout;
         outlineRow->addWidget(outline);
         const ColorSet setOutlineColor = [](Layer &l, const QColor &c) { l.text.outlineColor = c; };
-        QPushButton *outlineColor = colorButton(s.text.outlineColor, QStringLiteral("Outline Color"), setOutlineColor);
+        SwatchButton *outlineColor = colorButton(s.text.outlineColor, QStringLiteral("Outline Color"), setOutlineColor);
         outlineRow->addWidget(outlineColor);
         outlineRow->addStretch();
         fmt->addRow(new ResetLabel(QStringLiteral("Outline"), [outline, outlineColor, def, applyColor, setOutlineColor] {
@@ -3530,7 +3487,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         auto *shadowRow = new QHBoxLayout;
         shadowRow->addWidget(shadow);
         const ColorSet setShadowColor = [](Layer &l, const QColor &c) { l.text.shadowColor = c; };
-        QPushButton *shadowColor = colorButton(s.text.shadowColor, QStringLiteral("Shadow Color"), setShadowColor);
+        SwatchButton *shadowColor = colorButton(s.text.shadowColor, QStringLiteral("Shadow Color"), setShadowColor);
         shadowRow->addWidget(shadowColor);
         const auto sxl = limitsOf(QStringLiteral("text/shadow/x"), -2000, 2000);
         const auto syl = limitsOf(QStringLiteral("text/shadow/y"), -2000, 2000);
@@ -3573,7 +3530,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             facts->setContentsMargins(0, 2, 0, 2);
             facts->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
             auto *k = new QLabel(QStringLiteral("Picture"));
-            k->setStyleSheet("color:#8a8a8e;");
+            theme::setRole(k, "secondary");
             m_pictureFact = new QLabel(QStringLiteral("…"));
             m_pictureFact->setTextInteractionFlags(Qt::TextSelectableByMouse);
             m_pictureFact->setToolTip(QStringLiteral("How the decoded frames reach the GPU. A pixel layout (yuv420p, nv12, "
@@ -3588,7 +3545,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         grid->setColumnStretch(1, 1);
         auto rowLabel = [&](int row, const QString &text, std::function<void()> reset = {}) {
             QLabel *l = reset ? static_cast<QLabel *>(new ResetLabel(text, std::move(reset))) : new QLabel(text);
-            l->setStyleSheet("color:#8a8a8e;");
+            theme::setRole(l, "secondary");
             l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             grid->addWidget(l, row, 0);
             return l;
@@ -3600,10 +3557,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             b->setToolTip(tip);
             b->setCheckable(checkable);
             b->setAutoRaise(true);
-            b->setStyleSheet(QStringLiteral("QToolButton { padding:3px 7px; border-radius:3px; }"
-                                            "QToolButton:checked { background:%1; }"
-                                            "QToolButton:hover { background:#3a3a3f; }")
-                                 .arg(theme::css()));
+            theme::setRole(b, "transport");
             return b;
         };
 
@@ -3702,7 +3656,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         bars->setColumnStretch(1, 1);
         auto barLabel = [&](int row, const QString &text, std::function<void()> reset) {
             auto *l = new ResetLabel(text, std::move(reset));
-            l->setStyleSheet("color:#8a8a8e;");
+            theme::setRole(l, "secondary");
             l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             bars->addWidget(l, row, 0);
             return l;
@@ -3880,7 +3834,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                 pick->setEnabled(!m_locked);
                 pick->setToolTip(QStringLiteral("The viewport whose picture this instrument listens to: its average color, as the "
                                                 "viewport outputs it (its own size, opacity and color space)."));
-                auto *swatch = new QLabel;
+                auto *swatch = new SwatchLabel;
                 swatch->setObjectName(QStringLiteral("sonificationColor"));
                 swatch->setFixedSize(28, 18);
                 swatch->setToolTip(QStringLiteral("The average color of that viewport, as the instrument hears it"));
@@ -3914,7 +3868,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
         m_volume = vol;
         vol->setToolTip(QStringLiteral("Layer volume (100% = original level). Hiding the layer also silences it."));
         auto *icon = new ResetLabel(QStringLiteral("Volume"), [vol] { vol->setValue(100); emit vol->valueEdited(100); });
-        icon->setStyleSheet("color:#8a8a8e;");
+        theme::setRole(icon, "secondary");
         icon->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         auto *mute = new FlagBox(QStringLiteral("Mute"));
         m_animate->attach(mute, {QStringLiteral("mute")});
@@ -4057,7 +4011,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
     }
     if (s.type == SourceType::None) {
         auto *hint = new QLabel(QStringLiteral("Nothing to set: the layer is empty."));
-        hint->setStyleSheet("color:#888;");
+        theme::setRole(hint, "secondary");
         v->addWidget(hint);
     }
     return g;
@@ -4151,7 +4105,7 @@ QWidget *LayerInspector::buildRoi(const LayerValues &s)
             bar->setValues(0, 100);
             emit bar->editingFinished();
         });
-        name->setStyleSheet("color:#8a8a8e;");
+        theme::setRole(name, "secondary");
         name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(name, k, 0);
         grid->addWidget(bar, k, 1);
@@ -4210,7 +4164,6 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
     auto *colorOn = new FlagBox(QStringLiteral("Color"));
     m_animate->attach(colorOn, {QStringLiteral("color/enable")});
     colorOn->setChecked(s.color.enabled);
-    colorOn->setStyleSheet("font-weight:bold;");
     colorOn->hide(); // switched by the page's title (and ⌥-click on its icon)
     colorOn->setToolTip(QStringLiteral("Apply the color of this layer.\nOff: every value is kept, the picture is left alone."));
     outer->addWidget(colorOn);
@@ -4368,12 +4321,7 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
 // names in every form. Applied to the pages each time they are made (a panel's own style, set after, still wins)
 static void polishPages(QWidget *root)
 {
-    root->setStyleSheet(QStringLiteral(
-        "QGroupBox { font-weight:600; border:0; border-top:1px solid #2a2a31; border-radius:0; margin-top:26px; padding-top:4px; }"
-        "QGroupBox::title { subcontrol-origin:margin; subcontrol-position:top left; left:0px; top:7px; padding:0; color:#ececf0; }"
-        "QGroupBox[title=\"\"] { margin-top:4px; border-top:0; padding-top:0; }"
-        "QTabWidget::pane { border:0; top:0; }"
-        "QLabel[resetLabel=\"true\"] { color:#a4a4ae; }"));
+    theme::setRole(root, "pages");
     for (QFormLayout *form : root->findChildren<QFormLayout *>()) {
         form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -4427,10 +4375,7 @@ static QToolButton *stripChip(const QString &objectName, const QString &tip)
     chip->setIconSize(QSize(20, 12));
     chip->setCursor(Qt::PointingHandCursor);
     chip->setProperty("allowLocked", true); // it only opens a tab
-    chip->setStyleSheet(QStringLiteral("QToolButton { border:1px solid #3a3d42; border-radius:10px; padding:1px 8px; "
-                                       "background:#26282c; color:#d6dade; font-size:11px; }"
-                                       "QToolButton:hover { border-color:#2fa8b6; }"
-                                       "QToolButton[active=\"true\"] { border-color:#2fa8b6; color:#bfeef3; }"));
+    theme::setRole(chip, "chip");
     return chip;
 }
 
@@ -4440,7 +4385,6 @@ QWidget *LayerInspector::buildStrip(const LayerValues &s)
 {
     auto *strip = new QFrame;
     strip->setObjectName(QStringLiteral("compositeStrip"));
-    strip->setStyleSheet(QStringLiteral("#compositeStrip { background:#16161b; border:1px solid #2a2a31; border-radius:6px; }"));
     auto *v = new QVBoxLayout(strip);
     v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(5);
@@ -4572,9 +4516,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
         b->setCheckable(true);
         b->setChecked(m == s.blend);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        b->setStyleSheet(QStringLiteral("QToolButton { border:1px solid #34373c; border-radius:5px; padding:3px 6px; background:#222428; "
-                                        "color:#c9ced4; text-align:left; }"
-                                        "QToolButton:checked { background:#0b5c69; border-color:#2fa8b6; color:white; }"));
+        theme::setRole(b, "choice");
         m_blendButtons->addButton(b, int(m));
         gl->addWidget(b, k / 3, k % 3);
         ++k;
@@ -4624,11 +4566,11 @@ QWidget *LayerInspector::buildViewports(const LayerValues &s)
     rv->setSpacing(4);
     auto *intro = new QLabel(QStringLiteral("How much of it each viewport shows (0 hides it). A click on a name shows it fully."));
     intro->setWordWrap(true);
-    intro->setStyleSheet("color:#888; font-size:11px;");
+    theme::setRole(intro, "hint");
     rv->addWidget(intro);
     if (!s.routedBy.isEmpty()) {
         auto *note = new QLabel(QStringLiteral("Routed by its group “%1”.").arg(s.routedBy.toHtmlEscaped()));
-        note->setStyleSheet("color:#999;");
+        theme::setRole(note, "secondary");
         note->setWordWrap(true);
         rv->addWidget(note);
     }
@@ -4730,8 +4672,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         link->setChecked(m_scaleLinked);
         link->setText(QStringLiteral("⛓"));
         link->setToolTip(QStringLiteral("Linked: width and height keep the aspect ratio. Click to unlink them."));
-        link->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; }")
-                                .arg(theme::css(), theme::onAccent().name()));
+        theme::setRole(link, "toggle");
         auto *posLabel = new ResetLabel(QStringLiteral("Position"), [this] {
             m_posX->setValue(0); // centered
             m_posY->setValue(0);
@@ -4864,7 +4805,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         auto *hint = new QLabel(QStringLiteral("The region of the composition this viewport shows. "
                                                "In the preview, drag its frame to move it."));
         hint->setWordWrap(true);
-        hint->setStyleSheet("color:#888; font-size:11px;");
+        theme::setRole(hint, "hint");
         v->addWidget(hint);
         const QSize vs = s.vpSize;
         connect(pixels, &QPushButton::clicked, this, [this, vs] {
@@ -4891,8 +4832,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
             b->setToolTip(tip);
             b->setCheckable(true);
             b->setChecked(on);
-            b->setStyleSheet(QStringLiteral("QToolButton:checked { background:%1; color:%2; }")
-                                 .arg(theme::css(), theme::onAccent().name()));
+            theme::setRole(b, "toggle");
             m_animate->attach(b, {path});
             connect(b, &QToolButton::toggled, this, [this, path, text](bool checked) {
                 cmd::setValue(m_undo, m_engine, m_layerId, path, checked, text);
@@ -4964,7 +4904,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
         auto *whint = new QLabel(QStringLiteral("In a view of this viewport: drag a point. The ✛ Cross over the views shows on the "
                                                 "output where the pointer is."));
         whint->setWordWrap(true);
-        whint->setStyleSheet("color:#888; font-size:11px;");
+        theme::setRole(whint, "hint");
         wl->addWidget(whint);
         v->addWidget(warp);
         connect(wgroup, &QButtonGroup::idClicked, this, [this, warpSummary, wcols, wrows](int id) {
@@ -5051,12 +4991,11 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
                                                "Pattern: the overlap in this viewport's color, a grid, the ends of the ramps, the diagonals: where two "
                                                "projectors line up their colors make one white band and the grid runs through both.\n"
                                                "White, Grey, Black: uniform fields to judge the curve, the gamma and the black level."));
-        auto *guideColor = new QPushButton(QStringLiteral("Color"));
+        auto *guideColor = new SwatchButton(QStringLiteral("Color"));
         guideColor->setToolTip(QStringLiteral("This viewport's color in the Pattern: give neighbours colors that complete each other (red and cyan)"));
         auto paintColor = [guideColor](double r, double g, double b) {
             const QColor c = QColor::fromRgbF(r, g, b);
-            guideColor->setStyleSheet(QStringLiteral("QPushButton { background:%1; color:%2; }")
-                                          .arg(c.name(), c.lightnessF() > 0.55 ? QStringLiteral("#000") : QStringLiteral("#fff")));
+            guideColor->setSwatch(c);
         };
         m_guideOnly = new QCheckBox(QStringLiteral("Overlap only"));
         m_guideOnly->setToolTip(QStringLiteral("Black everywhere but the overlap: set one projector at a time"));
@@ -5144,7 +5083,7 @@ QWidget *LayerInspector::buildMapping(const LayerValues &s)
     hint->setAlignment(Qt::AlignCenter);
     hint->setFixedSize(18, 18);
     hint->setCursor(Qt::WhatsThisCursor);
-    hint->setStyleSheet("color:#a4a4ae; border:1px solid #4a4a52; border-radius:9px; font-size:10px;");
+    theme::setRole(hint, "helpBadge");
     hint->setToolTip(QStringLiteral("Drag: move · Shift: fine · Arrows: 1 px (Shift: 10 px) · Tab: next handle · Esc: deselect\n"
                                     "Several points: Ctrl/⌘+click to add, Ctrl/⌘+drag a rectangle, Ctrl/⌘+A for all; "
                                     "they move together.\n"
@@ -5391,7 +5330,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
     animated->setText(QStringLiteral("∿"));
     animated->setAutoRaise(true);
     // The amber of the animations (their current-value badge), readable on a selected row as on the others
-    animated->setStyleSheet(QStringLiteral("QToolButton { color:#e0a030; font-size:15px; font-weight:bold; padding:0 2px; border:none; }"));
+    theme::setRole(animated, "animated");
     animated->setToolTip(QStringLiteral("Animated: %1\nClick to open its animation (its speed is set there)")
                              .arg(driven.join(QStringLiteral(", "))));
     connect(animated, &QToolButton::clicked, this, [this, localPath, timeline] {
@@ -5416,7 +5355,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
         speed->setValue(m_engine->parameterValue(m_layerId, path).toDouble(1.0));
         speed->setToolTip(QStringLiteral("Speed of the FX's time (1 = normal, 0 = stopped): drag sideways"));
         auto tint = [speed] {
-            speed->setStyleSheet(std::abs(speed->value() - 1) > 1e-6 ? QStringLiteral("color:#ffd27a;") : QString());
+            theme::setState(speed, std::abs(speed->value() - 1) > 1e-6 ? "modified" : nullptr);
         };
         tint();
         connect(speed, &QDoubleSpinBox::valueChanged, this, [this, path, tint](double x) {
@@ -5446,7 +5385,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
         mix->setPrefix(QStringLiteral("Mix "));
         mix->setValue(m_engine->parameterValue(m_layerId, path).toDouble(1.0));
         mix->setToolTip(QStringLiteral("How much of the FX goes on: 1 = all of it, 0 = the picture it was given (drag sideways)"));
-        auto tint = [mix] { mix->setStyleSheet(mix->value() < 1 - 1e-6 ? QStringLiteral("color:#ffd27a;") : QString()); };
+        auto tint = [mix] { theme::setState(mix, mix->value() < 1 - 1e-6 ? "modified" : nullptr); };
         tint();
         connect(mix, &QDoubleSpinBox::valueChanged, this, [this, path, tint](double x) {
             setValue(path, x, QStringLiteral("Change FX Mix"));
@@ -5471,12 +5410,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
                        : QStringLiteral("FX Mask · %1").arg(name);
         mask->setAccessibleName(status);
         mask->setToolTip(status + QStringLiteral("\nChoose where this effect applies. White reveals the effect."));
-        mask->setStyleSheet(QStringLiteral(
-            "QToolButton { color:#f4f4f6; background:#25252a; border:1px solid %1; border-radius:4px; padding:0 5px; }"
-            "QToolButton:hover, QToolButton:focus { background:#38383f; border-color:#d2d2da; }"
-            "QToolButton:pressed { background:#18181d; }"
-            "QToolButton:disabled { color:#81818b; border-color:#4c4c55; }")
-            .arg(assigned ? theme::accent().name() : QStringLiteral("#62626e")));
+        theme::setRole(mask, "mask", assigned ? "assigned" : nullptr);
     };
     label(maskName, invert);
     h->addWidget(mask);
@@ -5560,7 +5494,6 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
 
     // Channels: the ones it changes (all by default); a channel off keeps the picture the effect was given
     if (valid) {
-        static const QColor kTints[] = {QColor(230, 70, 70), QColor(80, 200, 90), QColor(80, 140, 240), QColor(200, 200, 205)};
         auto *channels = new QHBoxLayout;
         channels->setSpacing(2);
         for (int c = 0; c < 4; ++c) {
@@ -5573,9 +5506,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
             b->setFixedSize(18, 20);
             b->setToolTip(QStringLiteral("%1: changed by this FX (off: it keeps the picture the FX was given)")
                               .arg(QStringLiteral("Red,Green,Blue,Alpha").split(',')[c]));
-            b->setStyleSheet(QStringLiteral("QToolButton { font-size:10px; font-weight:bold; color:#666; padding:0; } "
-                                            "QToolButton:checked { background:%1; color:%2; border-radius:2px; }")
-                                 .arg(kTints[c].name(), c == 3 ? QStringLiteral("#222") : QStringLiteral("white")));
+            theme::setRole(b, "channel", c == 0 ? "red" : c == 1 ? "green" : c == 2 ? "blue" : "alpha");
             connect(b, &QToolButton::toggled, this, [this, path](bool on) { setValue(path, on, QStringLiteral("FX Channel")); });
             m_animate->attach(b, {path});
             channels->addWidget(b);
@@ -5682,10 +5613,12 @@ void LayerInspector::refreshClock()
     if (u->shown) {
         const QString shown = c->display();
         if (u->shown->text() != shown) u->shown->setText(shown);
-        const QString css = c->overtime() ? QStringLiteral("color:%1;").arg(c->settings().overtimeColor.name()) : QString();
-        if (u->shown->property("css").toString() != css) {
-            u->shown->setProperty("css", css);
-            u->shown->setStyleSheet(QStringLiteral("font-family:monospace; font-size:16px; font-weight:bold; ") + css);
+        const QColor overtime = c->overtime() ? c->settings().overtimeColor : QColor();
+        if (u->shown->property("overtime").value<QColor>() != overtime) {
+            u->shown->setProperty("overtime", overtime);
+            QPalette pal; // the application's: the clock keeps its role's font, and takes the colour its settings give to the overtime
+            if (overtime.isValid()) pal.setColor(QPalette::WindowText, overtime);
+            u->shown->setPalette(pal);
         }
     }
     if (u->status) u->status->setText(c->status());
@@ -6069,7 +6002,7 @@ QWidget *LayerInspector::build3dFxChain()
         auto *note = new QLabel(QStringLiteral("Shape FX (Displace, Bend, Twist, Taper, Wave, Noise) move the points of the mesh in list "
                                                "order; then Follow Path, Duplicate and Transform 3D place it, in list order."));
         note->setWordWrap(true);
-        note->setStyleSheet(QStringLiteral("color:#888;"));
+        theme::setRole(note, "secondary");
         panel->footerLayout()->addWidget(note);
     }
     if (!count) return panel;
@@ -6536,8 +6469,7 @@ void LayerInspector::refreshDynamic()
         if (!m_engine->animColorValue(m_layerId, path, &rgb)) continue;
         const QColor color = QColor::fromRgbF(rgb[0], rgb[1], rgb[2], m_engine->parameterValue(m_layerId, path + "/a").toDouble(1));
         if (button->property("color").value<QColor>() == color) continue;
-        button->setProperty("color", color);
-        button->setStyleSheet(QStringLiteral("background-color: %1; border: 1px solid #666; border-radius: 2px;").arg(color.name()));
+        button->setSwatch(color);
     }
     if (follow) refreshSpatial();
     if (m_streamState) { // a live stream's state, as its decoder reports it
@@ -6739,7 +6671,7 @@ void LayerInspector::refreshAudioMeters()
     if (m_sonificationSwatch && stream && stream->generator()) {
         const auto rgb = stream->generator()->color();
         const QColor c = QColor::fromRgbF(std::clamp(rgb[0], 0.f, 1.f), std::clamp(rgb[1], 0.f, 1.f), std::clamp(rgb[2], 0.f, 1.f));
-        m_sonificationSwatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid #555;").arg(c.name()));
+        m_sonificationSwatch->setSwatch(c);
     }
 }
 
@@ -6830,7 +6762,7 @@ QWidget *LayerInspector::buildAudioEffects()
     auto addMeter = [column](const QString &name, QPointer<LevelMeter> *keep) {
         auto *row = new QHBoxLayout;
         auto *label = new QLabel(name);
-        label->setStyleSheet("color:#8a8a8e;");
+        theme::setRole(label, "secondary");
         label->setMinimumWidth(40);
         auto *meter = new LevelMeter(name);
         *keep = meter;

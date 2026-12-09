@@ -20,6 +20,8 @@ class QVBoxLayout;
 class QSlider;
 class QLabel;
 class QPushButton;
+class SwatchButton;
+class SwatchLabel;
 class QListWidget;
 class QProgressBar;
 class QDoubleSpinBox;
@@ -114,7 +116,7 @@ private:
     bool replaceAudioEffects(const QJsonArray &after, const QString &text); // the chain as one undo step
     void refreshAudioMeters();
     QPointer<pxs::EffectsView> m_audioView; // the audio FX chain, shared with the other applications
-    QPointer<QLabel> m_sonificationSwatch; // the color a Video Sonification instrument sees
+    QPointer<SwatchLabel> m_sonificationSwatch; // the color a Video Sonification instrument sees
     QPointer<LevelMeter> m_audioSourceMeter, m_audioOutputMeter;
     QWidget *buildSourceTab(const LayerValues &s); // the Source tab
     QWidget *buildViewports(const LayerValues &s); // in the Composite tab: how much of it each viewport shows
@@ -214,7 +216,7 @@ private:
     QPointer<QCheckBox> m_roiKeep;
     QPointer<RoiEditor> m_roi;
     QPointer<ColorEditor> m_colorAdd, m_colorRemove;
-    std::vector<std::pair<QPointer<QPushButton>, QString>> m_textColors;
+    std::vector<std::pair<QPointer<SwatchButton>, QString>> m_textColors;
     QPointer<SliderField> m_temp, m_tint;
     // Followed while a snapshot fades them (as temp / tint)
     QPointer<SliderField> m_opacity, m_volume;

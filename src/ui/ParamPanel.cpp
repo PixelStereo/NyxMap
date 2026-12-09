@@ -77,7 +77,7 @@ ParamPanel::ParamPanel(Engine *engine, QUndoStack *undo, int layer, int slot, in
     if (!description.isEmpty()) {
         auto *d = new QLabel(description);
         d->setWordWrap(true);
-        d->setStyleSheet("color:#999; font-size:11px;");
+        theme::setRole(d, "hint");
         form->addRow(d);
     }
 
@@ -241,7 +241,7 @@ ParamPanel::ParamPanel(Engine *engine, QUndoStack *undo, int layer, int slot, in
             };
             auto *name = new QLabel(in.imageLayer ? layerName(in.imageLayer)
                                     : in.imagePath.isEmpty() ? QStringLiteral("(none)") : QFileInfo(in.imagePath).fileName());
-            name->setStyleSheet("color:#bbb;");
+            theme::setRole(name, "secondary");
             auto *pick = new QPushButton(QStringLiteral("Image…"));
             auto *fromLayer = new QToolButton;
             fromLayer->setObjectName(QStringLiteral("imageLayer_") + in.name);
@@ -354,7 +354,7 @@ ParamPanel::ParamPanel(Engine *engine, QUndoStack *undo, int layer, int slot, in
     if (!(options & NoReset)) {
         auto *reset = new QPushButton(QStringLiteral("Reset to Defaults"));
         reset->setFlat(true);
-        reset->setStyleSheet("color:#aaa; text-align:left;");
+        theme::setRole(reset, "plain");
         connect(reset, &QPushButton::clicked, this, &ParamPanel::resetToDefaults);
         form->addRow(reset);
     }

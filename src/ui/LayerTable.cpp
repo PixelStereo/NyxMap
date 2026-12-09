@@ -36,7 +36,7 @@
 #include <tuple>
 
 enum Col { ColHandle, ColVisible, ColLock, ColSolo, ColName, ColBlend, ColOpacity, ColAudio, ColCount };
-enum NameRole { RoleMeta = Qt::UserRole + 1, RoleDepth, RoleArrow, RoleTag, RoleThumb, RoleMetaHead, RolePlayback, RoleMetaTail };
+enum NameRole { RoleMeta = Qt::UserRole + 1, RoleDepth, RoleArrow, RoleTag, RoleThumb, RoleMetaHead, RolePlayback, RoleMetaTail, RoleZone, RoleSolo };
 
 static const char *const kRowsMime = kLayerRowsMime;
 static constexpr int kArrowZone = 22;  // px at the left of a group's name: fold / unfold
@@ -50,6 +50,30 @@ class SoloDelegate : public QStyledItemDelegate
 {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &ix) const override
+    {
+        QStyleOptionViewItem o = opt;
+        initStyleOption(&o, ix);
+        const QString letter = o.text;
+        o.text.clear();
+        QStyle *st = o.widget ? o.widget->style() : QApplication::style();
+        st->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
+        if (letter.isEmpty()) return;
+        const bool on = ix.data(RoleSolo).toBool();
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        const QRectF box(QRectF(opt.rect).center().x() - 10, QRectF(opt.rect).center().y() - 10, 20, 20);
+        p->setPen(on ? Qt::NoPen : QPen(QColor(84, 84, 92), 1));
+        p->setBrush(on ? QColor(224, 164, 88) : Qt::NoBrush);
+        p->drawRoundedRect(box, 5, 5);
+        QFont f = opt.font;
+        f.setBold(true);
+        f.setPointSizeF(std::max(8.0, f.pointSizeF() - 1.5));
+        p->setFont(f);
+        p->setPen(on ? QColor(42, 28, 5) : QColor(168, 168, 174));
+        p->drawText(box, Qt::AlignCenter, letter);
+        p->restore();
+    }
 
 protected:
     void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
@@ -58,6 +82,42 @@ protected:
         const QBrush own = index.data(Qt::ForegroundRole).value<QBrush>();
         if (own.style() != Qt::NoBrush) option->palette.setBrush(QPalette::HighlightedText, own);
     }
+};
+
+// Visibility: an eye, open when the layer is drawn (the check state stays the model, a click on it toggles it)
+class EyeDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &ix) const override
+    {
+        QStyleOptionViewItem o = opt;
+        initStyleOption(&o, ix);
+        o.features &= ~QStyleOptionViewItem::HasCheckIndicator;
+        o.text.clear();
+        QStyle *st = o.widget ? o.widget->style() : QApplication::style();
+        st->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
+        const bool on = ix.data(Qt::CheckStateRole).toInt() == Qt::Checked;
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        const QPointF c = QRectF(opt.rect).center();
+        const QColor col = on ? QColor(232, 232, 238) : QColor(190, 120, 110); // masked: warm, and as bright as the open eye
+        p->setPen(QPen(col, on ? 1.5 : 1.9, Qt::SolidLine, Qt::RoundCap));
+        p->setBrush(Qt::NoBrush);
+        QPainterPath lid;
+        lid.moveTo(c.x() - 8, c.y());
+        lid.quadTo(c.x(), c.y() - 8, c.x() + 8, c.y());
+        lid.quadTo(c.x(), c.y() + 8, c.x() - 8, c.y());
+        p->drawPath(lid);
+        if (on) {
+            p->setBrush(col);
+            p->drawEllipse(c, 2.6, 2.6);
+        } else {
+            p->drawLine(QPointF(c.x() - 8, c.y() + 8), QPointF(c.x() + 8, c.y() - 8));
+        }
+        p->restore();
+    }
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return QSize(28, 44); }
 };
 
 class NameDelegate : public QStyledItemDelegate
@@ -108,7 +168,20 @@ public:
         QFontMetrics gm(g);
         p->setFont(g);
         p->setPen(QColor(140, 140, 150));
-        const QRect metaLine(textBox.left(), textBox.top() + 6 + fm.height(), textBox.width(), gm.height());
+        QRect metaLine(textBox.left(), textBox.top() + 6 + fm.height(), textBox.width(), gm.height());
+        const QString zone = ix.data(RoleZone).toString();
+        if (!zone.isEmpty()) { // the mapping zone it is bound to: a green pill at the end of the line
+            const QString label = gm.elidedText(zone, Qt::ElideRight, std::min(120, textBox.width() / 3));
+            const int w = gm.horizontalAdvance(label) + 14;
+            const QRect pill(textBox.right() - w, metaLine.top() - 1, w, gm.height() + 2);
+            p->setPen(Qt::NoPen);
+            p->setBrush(QColor(42, 58, 53));
+            p->drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0);
+            p->setPen(QColor(143, 208, 180));
+            p->drawText(pill, Qt::AlignCenter, label);
+            metaLine.setRight(pill.left() - 8);
+            p->setPen(QColor(140, 140, 150));
+        }
         const QString head = ix.data(RoleMetaHead).toString(), tail = ix.data(RoleMetaTail).toString();
         const QStringList playback = ix.data(RolePlayback).toString().split(QLatin1Char('\x1f'));
         if (playback.size() != 4) { // nothing that runs: one line of text
@@ -564,6 +637,66 @@ static QToolButton *barButton(const QString &text, const QString &tip)
     return b;
 }
 
+
+// The symbol of a filter: drawn in its colour when off, dark on its colour when on
+static QIcon filterIcon(int id, const QColor &colour)
+{
+    auto draw = [&](const QColor &c) {
+        const qreal ratio = 2.0;
+        QPixmap pm(int(20 * ratio), int(20 * ratio));
+        pm.setDevicePixelRatio(ratio);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(c, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        switch (id) {
+        case 0: // All: four tiles
+            for (int i = 0; i < 4; ++i) p.drawRoundedRect(QRectF(3 + (i % 2) * 7.5, 3 + (i / 2) * 7.5, 6.5, 6.5), 1.5, 1.5);
+            break;
+        case 1: // Video: a frame with its play mark
+            p.drawRoundedRect(QRectF(2.5, 4.5, 15, 11), 2, 2);
+            p.setBrush(c);
+            p.drawPolygon(QPolygonF{QPointF(8.5, 7.5), QPointF(13, 10), QPointF(8.5, 12.5)});
+            break;
+        case 5: // ISF: a diamond (a shader)
+            p.drawPolygon(QPolygonF{QPointF(10, 2.5), QPointF(17.5, 10), QPointF(10, 17.5), QPointF(2.5, 10)});
+            p.setBrush(c);
+            p.drawEllipse(QPointF(10, 10), 1.6, 1.6);
+            break;
+        case 2: { // 3D: a cube
+            const QPolygonF hex{QPointF(10, 2.5), QPointF(16.5, 6.2), QPointF(16.5, 13.8), QPointF(10, 17.5), QPointF(3.5, 13.8), QPointF(3.5, 6.2)};
+            p.drawPolygon(hex);
+            p.drawLine(QPointF(3.5, 6.2), QPointF(10, 10));
+            p.drawLine(QPointF(16.5, 6.2), QPointF(10, 10));
+            p.drawLine(QPointF(10, 10), QPointF(10, 17.5));
+            break;
+        }
+        case 3: // Audio: a speaker and its waves
+            p.setBrush(c);
+            p.drawPolygon(QPolygonF{QPointF(3, 8), QPointF(6.5, 8), QPointF(10, 5), QPointF(10, 15), QPointF(6.5, 12), QPointF(3, 12)});
+            p.setBrush(Qt::NoBrush);
+            p.drawArc(QRectF(8, 6.5, 7, 7), -50 * 16, 100 * 16);
+            p.drawArc(QRectF(7, 3.5, 12, 13), -50 * 16, 100 * 16);
+            break;
+        case 4: { // Zones: a dashed outline with its corner handles
+            QPen dash(c, 1.4, Qt::DashLine);
+            p.setPen(dash);
+            p.drawRect(QRectF(4.5, 4.5, 11, 11));
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            for (QPointF k : {QPointF(4.5, 4.5), QPointF(15.5, 4.5), QPointF(4.5, 15.5), QPointF(15.5, 15.5)}) p.drawRect(QRectF(k.x() - 1.8, k.y() - 1.8, 3.6, 3.6));
+            break;
+        }
+        }
+        return pm;
+    };
+    QIcon icon;
+    icon.addPixmap(draw(colour), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(draw(QColor(22, 22, 27)), QIcon::Normal, QIcon::On);
+    return icon;
+}
+
 LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
 {
     auto *v = new QVBoxLayout(this);
@@ -577,7 +710,7 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
                                       {"Video", "#a598cf", "Show the videos, images, texts and live inputs"},
                                       {"3D", "#6fb9c4", "Show the 3D scenes, models, lights, cameras and paths"},
                                       {"Audio", "#62ad80", "Show the sounds and the audio inputs"},
-                                      {"", "", ""}, // bit 4: unused
+                                      {"Zones", "#4fae8c", "Show the mapping zones"}, // bit 4
                                       {"ISF", "#7ba2d8", "Show the ISF generators"}}; // bit 5
         auto *row = new QHBoxLayout;
         row->setSpacing(6);
@@ -585,18 +718,21 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
         // All selects them all, or takes them all away. The fixtures have a tab of their own.
         auto *buttons = new QButtonGroup(this);
         buttons->setExclusive(false);
-        for (int i : {0, 1, 5, 2, 3}) { // shown: All, Video, ISF, 3D, Audio (the bit of each kind in m_filter)
+        for (int i : {0, 1, 5, 2, 3, 4}) { // shown: All, Video, ISF, 3D, Audio, Zones (the bit of each kind in m_filter)
             auto *pill = new QToolButton;
             pill->setObjectName(QStringLiteral("layerPill%1").arg(QLatin1String(pills[i].name)));
             pill->setCheckable(true);
             pill->setChecked(true); // everything shown at first
-            pill->setText(QLatin1String(pills[i].name));
-            pill->setToolTip(QLatin1String(pills[i].tip));
+            pill->setIcon(filterIcon(i, QColor(QLatin1String(pills[i].colour))));
+            pill->setIconSize(QSize(20, 20));
+            pill->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            pill->setAccessibleName(QLatin1String(pills[i].name));
+            pill->setToolTip(QLatin1String(pills[i].name) + QStringLiteral(": ") + QLatin1String(pills[i].tip));
             pill->setCursor(Qt::PointingHandCursor);
-            pill->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            pill->setFixedSize(38, 28); // six symbols side by side, whatever the panel's width
             const QString c = QLatin1String(pills[i].colour);
             pill->setStyleSheet(QStringLiteral("QToolButton { background:#35353b; color:%1; border:1px solid #4a4a52; border-bottom:3px solid %1; "
-                                               "border-radius:8px; padding:4px 10px; font-weight:600; }"
+                                               "border-radius:8px; padding:3px 4px; }"
                                                "QToolButton:hover { background:#404048; }"
                                                "QToolButton:checked { background:%1; color:#16161b; }").arg(c));
             buttons->addButton(pill, i);
@@ -606,17 +742,18 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
         connect(buttons, &QButtonGroup::idClicked, this, [this](int id) {
             if (id == 0) { // All: every kind follows it
                 const bool on = m_filterPills[0]->isChecked();
-                for (int k : {1, 2, 3, 5}) m_filterPills[size_t(k)]->setChecked(on);
+                for (int k : {1, 2, 3, 4, 5}) m_filterPills[size_t(k)]->setChecked(on);
             } else {
                 bool all = true;
-                for (int k : {1, 2, 3, 5}) all &= m_filterPills[size_t(k)]->isChecked();
+                for (int k : {1, 2, 3, 4, 5}) all &= m_filterPills[size_t(k)]->isChecked();
                 m_filterPills[0]->setChecked(all);
             }
             int mask = 0;
-            for (int k : {1, 2, 3, 5})
+            for (int k : {1, 2, 3, 4, 5})
                 if (m_filterPills[size_t(k)]->isChecked()) mask |= 1 << k;
             setFilter(mask);
         });
+        row->addStretch();
         v->addLayout(row);
     }
     auto *bar = new QHBoxLayout;
@@ -666,6 +803,7 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
     m_table->verticalHeader()->setDefaultSectionSize(44);
     m_table->setItemDelegateForColumn(ColName, new NameDelegate(m_table));
     m_table->setItemDelegateForColumn(ColSolo, new SoloDelegate(m_table));
+    m_table->setItemDelegateForColumn(ColVisible, new EyeDelegate(m_table));
     m_table->setShowGrid(false);
     m_table->setAlternatingRowColors(true);
     m_table->setFocusPolicy(Qt::StrongFocus);
@@ -880,6 +1018,7 @@ void LayerTable::updateRow(int r, const Row &row)
     sf.setBold(true);
     solo->setFont(sf);
     solo->setForeground(row.solo ? QColor(255, 214, 90) : QColor(95, 95, 102));
+    solo->setData(RoleSolo, row.solo);
     solo->setToolTip(row.viewport ? QString()
                      : row.solo   ? QStringLiteral("Soloed — click to show every layer again")
                                   : QStringLiteral("Solo: draw only this layer (and the other soloed ones)"));
@@ -895,6 +1034,7 @@ void LayerTable::updateRow(int r, const Row &row)
     name->setData(RoleMetaHead, row.effectCount ? QStringLiteral("%1 FX%2").arg(row.effectCount).arg(row.effectsOn ? QString() : QStringLiteral(" (off)")) : QString());
     name->setData(RolePlayback, !row.playback.isEmpty() && !row.viewport ? row.playback : QString());
     name->setData(RoleMetaTail, row.source);
+    name->setData(RoleZone, row.zone);
     name->setData(RoleDepth, row.depth);
     name->setData(RoleArrow, row.group ? (row.collapsed ? QStringLiteral("▸") : QStringLiteral("▾")) : QString());
     name->setData(RoleTag, row.tag);
@@ -930,7 +1070,7 @@ void LayerTable::updateRow(int r, const Row &row)
         QTableWidgetItem *blend = text(ColBlend, row.noPicture || row.viewport ? QString() : row.blend + QStringLiteral("  ▾"),
                                        QStringLiteral("Blend Mode: click to change"));
         blend->setTextAlignment(Qt::AlignCenter);
-        blend->setForeground(row.locked || row.lockedByGroup ? QColor(110, 110, 115) : QColor(190, 190, 198));
+        blend->setForeground(row.locked || row.lockedByGroup ? QColor(100, 100, 106) : QColor(168, 168, 174));
     }
 
     // Opacity: the application's own bar (SliderField, as in the inspector) right in the row; "—" without a picture
@@ -1003,7 +1143,7 @@ void LayerTable::setFilter(int mask)
 // With a filter, a row shows if its kind is chosen (a group: if something it holds is)
 static std::vector<LayerTable::Row> filtered(std::vector<LayerTable::Row> rows, int mask)
 {
-    if (mask == 0b101110) return rows; // every kind
+    if (mask == 0b111110) return rows; // every kind
     std::vector<bool> shown(rows.size(), false);
     for (size_t i = 0; i < rows.size(); ++i)
         if (!rows[i].group && !rows[i].viewport && rows[i].category > 0 && (mask & (1 << rows[i].category))) {

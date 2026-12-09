@@ -8,6 +8,7 @@
 #include "MappingView.h"
 #include "PreviewWorkspace.h"
 #include "Widgets.h"
+#include <QAbstractButton>
 #include <QApplication>
 #include <QFile>
 #include <QFormLayout>
@@ -52,6 +53,7 @@ std::vector<Row> namedRows(QWidget *root)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    theme::applyToApplication(app); // the look of the application, as main() installs it: the roles are drawn by its one style sheet
     app.setApplicationName("NyxMapInspectorSearchUITest");
     int failures = 0;
     auto check = [&](bool ok, const char *reason) {
@@ -317,6 +319,44 @@ int main(int argc, char **argv)
                 }
             }
         }
+    }
+    // --- One style sheet for the whole application: no widget of the inspector carries one of its own, on any page, for a layer or a
+    // viewport. (A widget takes a role and a state; the colours of a swatch are painted.) The pages are made when they are shown
+    {
+        QUndoStack undo;
+        const int plain = engine.addLayer("No sheet");
+        const int vp = engine.addViewport("Projector sheet", QSize(1280, 720));
+        for (const int row : {plain, vp}) {
+            LayerInspector inspector(&engine, &undo);
+            inspector.resize(420, 1400);
+            inspector.setLayer(row);
+            inspector.show();
+            pump();
+            auto *tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
+            check(tabs != nullptr, "the inspector has its pages");
+            int carriers = 0;
+            QString first;
+            for (int t = 0; tabs && t < tabs->count(); ++t) {
+                tabs->setCurrentIndex(t);
+                pump();
+                for (QWidget *w : inspector.findChildren<QWidget *>()) {
+                    if (w->styleSheet().isEmpty()) continue;
+                    if (!carriers++) first = QString::fromLatin1(w->metaObject()->className()) + QLatin1Char(' ') + w->objectName();
+                    if (std::getenv("NYXMAP_LIST_SHEETS")) std::printf("  SHEET %s [%s] %s\n", w->metaObject()->className(), qPrintable(w->objectName()), qPrintable(w->styleSheet().left(70).simplified() + " | text=" + (qobject_cast<QLabel *>(w) ? qobject_cast<QLabel *>(w)->text().left(40) : qobject_cast<QAbstractButton *>(w) ? qobject_cast<QAbstractButton *>(w)->text() : QString()) + " | parent=" + (w->parentWidget() ? QString::fromLatin1(w->parentWidget()->metaObject()->className()) + w->parentWidget()->objectName() : QString())));
+                }
+            }
+            if (carriers) std::printf("  %d widgets with a style sheet, the first: %s\n", carriers, qPrintable(first));
+            check(carriers == 0, "no widget of the inspector carries a style sheet of its own");
+        }
+        // A reset label shows its hover through its state, and keeps its role's colour when the pointer leaves
+        ResetLabel label(QStringLiteral("Opacity"), [] {});
+        theme::setRole(&label, "secondary");
+        QEvent enter(QEvent::Enter);
+        QApplication::sendEvent(&label, &enter);
+        check(label.property("state").toString() == QLatin1String("hover") && label.styleSheet().isEmpty(), "a reset label shows its hover by state");
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&label, &leave);
+        check(!label.property("state").isValid() && label.property("role").toString() == QLatin1String("secondary"), "and the role stays when the pointer leaves");
     }
     if (!failures) std::printf("OK inspector_search_ui\n");
     return failures ? 1 : 0;
