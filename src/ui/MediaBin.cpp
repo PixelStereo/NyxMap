@@ -1,3 +1,4 @@
+#include "Widgets.h"
 #include "MediaBin.h"
 #include "Model3D.h"
 #include "IsfThumbnailer.h"
@@ -566,19 +567,8 @@ MediaBin::MediaBin(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(
             pill->setToolTip(QLatin1String(pills[i].tip));
             pill->setCursor(Qt::PointingHandCursor);
             pill->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            const QString c = QLatin1String(pills[i].colour);
-            // As in the mockup: All filled when everything is shown; a kind shown is dark with its colour, one put aside
-            // is dimmed
-            pill->setStyleSheet(i == 0 ? QStringLiteral("QToolButton { background:#2a2a31; color:%1; border:1px solid #4a4a52; "
-                                                        "border-bottom:3px solid #4a4a52; border-radius:8px; padding:5px 10px; font-weight:600; }"
-                                                        "QToolButton:hover { background:#404048; }"
-                                                        "QToolButton:checked { background:%1; color:#16161b; border:1px solid %1; "
-                                                        "border-bottom:3px solid %1; }").arg(c)
-                                       : QStringLiteral("QToolButton { background:#26262b; color:#6f6f79; border:1px solid #3a3a42; "
-                                                        "border-bottom:3px solid #3a3a42; border-radius:8px; padding:5px 10px; font-weight:600; }"
-                                                        "QToolButton:hover { background:#404048; }"
-                                                        "QToolButton:checked { background:#35353b; color:%1; border:1px solid #4a4a52; "
-                                                        "border-bottom:3px solid %1; }").arg(c));
+            pill->setProperty("kind", QLatin1String(pills[i].name)); // its colour is in the style sheet, as the layer list's
+            theme::setRole(pill, "filterPill");
             group->addButton(pill, i);
             row->addWidget(pill);
             m_typePills[size_t(i)] = pill;

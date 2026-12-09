@@ -41,7 +41,9 @@ public:
         bool solo = false;       // soloed
         bool soloHidden = false; // left out by another layer's solo
         int effectCount = 0;
-        int category = 0;        // 1 video (a picture), 2 3D, 3 audio: what the filter buttons choose
+        int category = 0;        // 1 video (a picture), 2 3D, 3 audio, 4 mapping zone, 5 ISF: what the filter buttons choose
+        QString zone;            // the mapping zone this layer is bound to (its name)
+        int zoneLayers = -1;     // for a mapping zone: how many layers are bound to it
     };
 
     explicit LayerTable(QWidget *parent = nullptr);
@@ -52,7 +54,7 @@ public:
     QList<int> selectedRows() const; // in order
     void startRename(int row);
     QWidget *table() const;
-    void setFilter(int mask);     // the kinds shown: a bit each (1 video, 2 3D, 3 audio, 5 ISF); all by default
+    void setFilter(int mask);     // the kinds shown: a bit each (1 video, 2 3D, 3 audio, 4 zones, 5 ISF); all by default
     void setThumbnail(quint64 id, const QImage &image); // the small picture of a layer, shown in its row
 
 signals:
@@ -81,8 +83,8 @@ private:
     void updateRowLevels(int r, const Row &row);
     QTableWidget *m_table;
     std::vector<Row> m_rows, m_raw;
-    int m_filter = 0b101110; // video, 3D, audio, ISF
-    std::array<class QToolButton *, 6> m_filterPills{}; // by bit: 0 All, 1 Video, 2 3D, 3 Audio, 5 ISF
+    int m_filter = 0b111110; // video, 3D, audio, zones, ISF
+    std::array<class QToolButton *, 6> m_filterPills{}; // by bit: 0 All, 1 Video, 2 3D, 3 Audio, 4 Zones, 5 ISF
     QHash<quint64, QPixmap> m_thumbs;
     bool m_updating = false;
 };

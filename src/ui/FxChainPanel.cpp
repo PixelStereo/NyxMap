@@ -90,7 +90,7 @@ FxChainPanel::FxChainPanel(const QString &chain, QWidget *parent) : QWidget(pare
     m_master = new FlagBox(chain + QStringLiteral(" Enable"));
     m_master->setObjectName(QStringLiteral("fxChainMaster"));
     m_master->setToolTip(QStringLiteral("Turns the whole %1 chain on or off (each FX keeps its own switch)").arg(chain));
-    m_master->setStyleSheet("QCheckBox { font-weight:bold; }");
+    theme::setRole(m_master, "strong");
     v->addWidget(m_master);
 
     m_header = new QVBoxLayout;
@@ -115,7 +115,7 @@ FxChainPanel::FxChainPanel(const QString &chain, QWidget *parent) : QWidget(pare
 
     m_empty = new QLabel(QStringLiteral("No FX. FX are applied in list order."));
     static_cast<QLabel *>(m_empty)->setWordWrap(true);
-    m_empty->setStyleSheet("color:#888;");
+    theme::setRole(m_empty, "secondary");
     v->addWidget(m_empty);
 
     m_list = new QListWidget;
@@ -259,7 +259,7 @@ void FxChainPanel::setRows(const std::vector<Row> &rows, int selected, bool chai
         m_list->setCurrentRow(std::clamp(selected, 0, m_count - 1));
         m_list->setMaximumHeight(qMin(6 * kRowHeight + 8, kRowHeight * m_count + 8));
     }
-    m_list->setStyleSheet(chainEnabled ? QString() : QStringLiteral("QListWidget { color:#777; }"));
+    theme::setState(m_list, chainEnabled ? nullptr : "off");
     m_filling = false;
     updateButtons();
 }

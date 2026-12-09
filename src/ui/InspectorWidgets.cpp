@@ -56,13 +56,6 @@ SegmentedControl::SegmentedControl(QWidget *parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("segmented"));
     setAttribute(Qt::WA_StyledBackground);
-    setStyleSheet(QStringLiteral(
-        "#segmented { background:#16161b; border:1px solid #34343b; border-radius:6px; }"
-        "#segmented QToolButton { border:0; border-radius:4px; padding:1px 6px; color:#a4a4ae; background:transparent; }"
-        "#segmented QToolButton:hover { color:#ececf0; }"
-        "#segmented QToolButton:checked { background:%1; color:%2; }"
-        "#segmented QToolButton:disabled { color:#5a5a62; }")
-                      .arg(theme::css(), theme::onAccent().name()));
     m_layout = new QHBoxLayout(this);
     m_layout->setContentsMargins(2, 2, 2, 2);
     m_layout->setSpacing(2);
@@ -199,7 +192,6 @@ IconRail::IconRail(QWidget *parent) : QWidget(parent)
 {
     setObjectName(QStringLiteral("inspectorRail"));
     setAttribute(Qt::WA_StyledBackground);
-    setStyleSheet(QStringLiteral("#inspectorRail { background:#18181d; border-right:1px solid #2a2a31; }"));
     setFixedWidth(53);
     m_layout = new QVBoxLayout(this);
     m_layout->setContentsMargins(0, 4, 1, 4);

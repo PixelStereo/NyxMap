@@ -29,7 +29,7 @@ static QLabel *note(const QString &t)
 {
     auto *l = new QLabel(t);
     l->setWordWrap(true);
-    l->setStyleSheet("color:#888; font-size:11px;");
+    theme::setRole(l, "hint");
     return l;
 }
 
@@ -64,7 +64,7 @@ ViewportOutputPanel::ViewportOutputPanel(Engine *engine, quint64 viewport, QUndo
                                           "and size, a grid and a circle (round when the aspect is right), the corners "
                                           "numbered 1 to 4 clockwise from the top left, color bars, grey steps, and "
                                           "motion (a frozen output shows)."));
-    m_testCard->setStyleSheet("QPushButton { padding:6px; } QPushButton:checked { background:#2f6f8f; color:white; font-weight:bold; }");
+    theme::setRole(m_testCard, "toggle");
     v->addWidget(m_testCard);
     connect(m_testCard, &QPushButton::toggled, this, [this](bool on) {
         Engine::Lock lk(&m_engine->mutex());
@@ -202,8 +202,7 @@ ViewportOutputPanel::ViewportOutputPanel(Engine *engine, quint64 viewport, QUndo
         auto *b = new QPushButton(QString::fromUtf8(names[k]));
         b->setCheckable(true);
         b->setChecked(mode == k);
-        b->setStyleSheet(QStringLiteral("QPushButton:checked { background:%1; color:%2; }")
-                             .arg(theme::css(), theme::onAccent().name()));
+        theme::setRole(b, "toggle");
         m_mode->addButton(b, k);
         modes->addWidget(b);
     }
@@ -262,7 +261,8 @@ ViewportOutputPanel::ViewportOutputPanel(Engine *engine, quint64 viewport, QUndo
         m_pubName[k]->setToolTip(QStringLiteral("Name under which this viewport appears on receivers"));
         m_pubState[k] = new QLabel;
         m_pubState[k]->setWordWrap(true);
-        m_pubState[k]->setStyleSheet("font-size:11px;");
+        m_pubState[k]->setTextFormat(Qt::PlainText);
+        theme::setRole(m_pubState[k], "stateText");
         grid->addWidget(m_pubEnabled[k], k * 2, 0);
         grid->addWidget(m_pubName[k], k * 2, 1);
         grid->addWidget(m_pubState[k], k * 2 + 1, 0, 1, 2);
@@ -342,7 +342,8 @@ ViewportOutputPanel::ViewportOutputPanel(Engine *engine, quint64 viewport, QUndo
     modeRow->addWidget(dlFit);
     m_dlState = new QLabel;
     m_dlState->setWordWrap(true);
-    m_dlState->setStyleSheet("font-size:11px;");
+    m_dlState->setTextFormat(Qt::PlainText);
+    theme::setRole(m_dlState, "stateText");
     df->addRow(m_dlEnabled);
     df->addRow(QStringLiteral("Output"), m_dlPort);
     df->addRow(QStringLiteral("Mode"), modeRow);
@@ -449,25 +450,26 @@ void ViewportOutputPanel::refreshStatus()
     for (int k = 0; k < kPublishKindCount; ++k) {
         if (!m_pubState[k]) continue;
         const PublishState st = m_engine->publishState(m_viewport, PublishKind(k));
-        QString text = st.text, color = "#888";
+        QString text = st.text;
+        const char *state = nullptr;
         if (!publishCompiledIn(PublishKind(k))) {
             text = k == int(PublishKind::Syphon) ? QStringLiteral("macOS only") : QStringLiteral("Windows only");
         } else if (st.level == PublishState::Ok) {
-            color = "#5fd47a";
+            state = "ok";
             if (st.receivers > 0) text += k == int(PublishKind::Syphon) ? QStringLiteral(" — client connected")
                                                                         : QStringLiteral(" — %1 receiver(s)").arg(st.receivers);
             else if (st.receivers == 0) text += QStringLiteral(" — no receivers");
         } else if (st.level == PublishState::Error) {
-            color = "#ff6e5f";
+            state = "bad";
         }
         if (text.isEmpty()) text = QStringLiteral("Disabled");
-        m_pubState[k]->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(color, text.toHtmlEscaped()));
+        m_pubState[k]->setText(text);
+        theme::setState(m_pubState[k], state);
     }
     {
         const PublishState st = m_engine->publishState(m_viewport, PublishKind::DeckLink);
-        const QString color = st.level == PublishState::Ok ? "#5fd47a" : st.level == PublishState::Error ? "#ff6e5f" : "#888";
-        m_dlState->setText(QStringLiteral("<span style='color:%1'>%2</span>")
-                               .arg(color, (st.text.isEmpty() ? QStringLiteral("Off") : st.text).toHtmlEscaped()));
+        m_dlState->setText(st.text.isEmpty() ? QStringLiteral("Off") : st.text);
+        theme::setState(m_dlState, st.level == PublishState::Ok ? "ok" : st.level == PublishState::Error ? "bad" : nullptr);
     }
     // Library lookup and the DeckLink ports (kept by DeckLink.cpp: the driver is not asked again): every two seconds
     if (m_libTick++ % 20 != 0) return;

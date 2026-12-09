@@ -7,8 +7,13 @@
 #include "LayerInspector.h"
 #include "MappingView.h"
 #include "PreviewWorkspace.h"
+#include "LayerTable.h"
+#include <pxs/FoldBox.h>
 #include "Widgets.h"
+#include <QAbstractButton>
 #include <QApplication>
+#include <QFrame>
+#include <QComboBox>
 #include <QFile>
 #include <QFormLayout>
 #include <QTemporaryDir>
@@ -52,6 +57,7 @@ std::vector<Row> namedRows(QWidget *root)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    theme::applyToApplication(app); // the look of the application, as main() installs it: the roles are drawn by its one style sheet
     app.setApplicationName("NyxMapInspectorSearchUITest");
     int failures = 0;
     auto check = [&](bool ok, const char *reason) {
@@ -180,6 +186,17 @@ int main(int argc, char **argv)
             return false;
         };
         check(shown("brightness") && shown("hue"), "the shader's two inputs have their rows");
+        {
+            auto *strip = inspector.findChild<QFrame *>("compositeStrip");
+            auto *colorSpace = inspector.findChild<QComboBox *>("sourceColorSpace");
+            check(strip && colorSpace && strip->isAncestorOf(colorSpace), "the colour space is pinned in the strip, under the opacity");
+            bool speed = false;
+            for (auto *l : strip ? strip->findChildren<QLabel *>() : QList<QLabel *>()) speed = speed || l->text() == QLatin1String("Speed");
+            check(speed, "an ISF generator has its speed in the strip");
+            for (auto *l : inspector.findChildren<QLabel *>()) // and nowhere else
+                if (l->text() == QLatin1String("Speed") && !(strip && strip->isAncestorOf(l))) speed = false;
+            check(speed, "its speed is not repeated in the Source tab");
+        }
         auto *search = inspector.findChild<QLineEdit *>("inspectorSearch");
         search->setText("hue");
         pump();
@@ -212,10 +229,14 @@ int main(int argc, char **argv)
             for (int t = 0; t < tabs->count(); ++t)
                 if (tabs->tabText(t) == "Spatial") tabs->setCurrentIndex(t);
         pump();
+        if (std::getenv("NYXMAP_LIST_SHEETS"))
+            for (auto *g : inspector.findChildren<QGroupBox *>())
+                std::printf("  BOX [%s] folded=%d visible=%d h=%d max=%d enabled=%d\n", qPrintable(g->title()), dynamic_cast<pxs::FoldBox *>(g) ? dynamic_cast<pxs::FoldBox *>(g)->folded() : -1,
+                            g->isVisible(), g->height(), g->maximumHeight(), g->isEnabled());
         bool placed = false;
         for (QLabel *l : inspector.findChildren<QLabel *>("foldSummary"))
-            placed |= l->isVisible() && l->width() > 20 && l->geometry().right() < l->parentWidget()->width() - 20;
-        check(placed, "a summary shows on its box's title row, left of the chevron");
+            placed |= l->isVisible() && l->width() > 20 && l->geometry().left() > 40 && l->geometry().right() <= l->parentWidget()->width();
+        check(placed, "a summary shows on its box's title row, after the chevron and the title");
         if (!shots.isEmpty()) inspector.grab().save(QString::fromLocal8Bit(shots) + "/inspector-viewport.png");
     }
 
@@ -317,6 +338,69 @@ int main(int argc, char **argv)
                 }
             }
         }
+    }
+    // --- One style sheet for the whole application: no widget of the inspector carries one of its own, on any page, for a layer or a
+    // viewport. (A widget takes a role and a state; the colours of a swatch are painted.) The pages are made when they are shown
+    {
+        QUndoStack undo;
+        const int plain = engine.addLayer("No sheet");
+        const int vp = engine.addViewport("Projector sheet", QSize(1280, 720));
+        for (const int row : {plain, vp}) {
+            LayerInspector inspector(&engine, &undo);
+            inspector.resize(420, 1400);
+            inspector.setLayer(row);
+            inspector.show();
+            pump();
+            auto *tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
+            check(tabs != nullptr, "the inspector has its pages");
+            int carriers = 0;
+            QString first;
+            for (int t = 0; tabs && t < tabs->count(); ++t) {
+                tabs->setCurrentIndex(t);
+                pump();
+                for (QWidget *w : inspector.findChildren<QWidget *>()) {
+                    if (w->styleSheet().isEmpty()) continue;
+                    if (!carriers++) first = QString::fromLatin1(w->metaObject()->className()) + QLatin1Char(' ') + w->objectName();
+                    if (std::getenv("NYXMAP_LIST_SHEETS")) std::printf("  SHEET %s [%s] %s\n", w->metaObject()->className(), qPrintable(w->objectName()), qPrintable(w->styleSheet().left(70).simplified() + " | text=" + (qobject_cast<QLabel *>(w) ? qobject_cast<QLabel *>(w)->text().left(40) : qobject_cast<QAbstractButton *>(w) ? qobject_cast<QAbstractButton *>(w)->text() : QString()) + " | parent=" + (w->parentWidget() ? QString::fromLatin1(w->parentWidget()->metaObject()->className()) + w->parentWidget()->objectName() : QString())));
+                }
+            }
+            if (carriers) std::printf("  %d widgets with a style sheet, the first: %s\n", carriers, qPrintable(first));
+            check(carriers == 0, "no widget of the inspector carries a style sheet of its own");
+        }
+        // A reset label shows its hover through its state, and keeps its role's colour when the pointer leaves
+        ResetLabel label(QStringLiteral("Opacity"), [] {});
+        theme::setRole(&label, "secondary");
+        QEvent enter(QEvent::Enter);
+        QApplication::sendEvent(&label, &enter);
+        check(label.property("state").toString() == QLatin1String("hover") && label.styleSheet().isEmpty(), "a reset label shows its hover by state");
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&label, &leave);
+        check(!label.property("state").isValid() && label.property("role").toString() == QLatin1String("secondary"), "and the role stays when the pointer leaves");
+    }
+    if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) { // the zoom bar over a view, for a look
+        QWidget view;
+        view.resize(640, 120);
+        view.setStyleSheet(QStringLiteral("background:#000"));
+        ZoomBar bar(&view, QStringLiteral("Fit"));
+        bar.addButton(QStringLiteral("Layer"), QString())->setCheckable(true);
+        bar.addButton(QStringLiteral("Fixtures"), QString());
+        bar.addChannelButton([](int) {});
+        bar.adjustSize();
+        bar.move(20, 20);
+        view.show();
+        app.processEvents();
+        view.grab().save(QString::fromLocal8Bit(shots) + "/zoombar.png");
+        LayerTable list;
+        std::vector<LayerTable::Row> rows(3);
+        for (int i = 0; i < 3; ++i) rows[i].name = QStringLiteral("Layer %1").arg(i);
+        list.setRows(rows);
+        list.resize(520, 200);
+        list.show();
+        app.processEvents();
+        list.grab().save(QString::fromLocal8Bit(shots) + "/pills-wide.png");
+        list.resize(220, 200);
+        app.processEvents();
+        list.grab().save(QString::fromLocal8Bit(shots) + "/pills-narrow.png");
     }
     if (!failures) std::printf("OK inspector_search_ui\n");
     return failures ? 1 : 0;

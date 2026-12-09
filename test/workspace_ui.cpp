@@ -359,6 +359,14 @@ int main(int argc, char **argv)
         std::vector<LayerTable::Row> rows(16);
         for (int i = 0; i < 16; ++i) rows[i].name = QStringLiteral("Layer %1").arg(i);
         list.setRows(rows); list.resize(1000, 650); list.show(); app.processEvents();
+        {
+            auto *video = list.findChild<QToolButton *>("layerPillVideo");
+            check(video && video->text() == "Video", "the filter pills show their names when the panel is wide");
+            list.resize(180, 650); app.processEvents();
+            check(video && video->text().isEmpty() && video->toolButtonStyle() == Qt::ToolButtonIconOnly,
+                  "the filter pills fall back to their symbols when the panel is narrow");
+            list.resize(1000, 650); app.processEvents();
+        }
         auto *table = static_cast<QTableWidget *>(list.table());
         auto click = [&](int row, Qt::KeyboardModifiers modifiers) {
             table->scrollToItem(table->item(row, 4));
@@ -1168,7 +1176,7 @@ int main(int argc, char **argv)
             // In the header pinned above the inspector's scroll area
             auto *note = inspector->pinnedHeader()->findChild<QLabel *>("multiSelectionNote");
             check(note && note->isVisible(), "inspector says the edit applies to the whole selection");
-            auto *sourceSpace = inspector->findChild<QComboBox *>("sourceColorSpace");
+            auto *sourceSpace = inspector->pinnedHeader()->findChild<QComboBox *>("sourceColorSpace"); // pinned under the opacity
             check(sourceSpace && sourceSpace->findData("displayp3") >= 0, "source interpretation control is present");
             if (sourceSpace) {
                 const int p3 = sourceSpace->findData("displayp3");

@@ -165,7 +165,6 @@ MaskPanel::MaskPanel(Engine *engine, QUndoStack *undo, quint64 layer, bool viewp
     m_list->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     m_list->setToolTip(QStringLiteral("Its masks: the ones not inverted keep the picture inside them, the inverted ones "
                                       "cut it out · double-click to rename · the box turns one off · Delete removes it"));
-    m_list->setStyleSheet(QStringLiteral("QListWidget::item:selected { background: #0b5c69; color: white; }"));
     auto *listCol = new QVBoxLayout;
     listCol->setSpacing(4);
     listCol->addWidget(m_list);
@@ -174,7 +173,7 @@ MaskPanel::MaskPanel(Engine *engine, QUndoStack *undo, quint64 layer, bool viewp
     listCol->addWidget(m_remove);
     form->addRow(QStringLiteral("Layers"), listCol);
     m_empty = new QLabel(QStringLiteral("No mask: add one with a tool above."));
-    m_empty->setStyleSheet("color:#888;");
+    theme::setRole(m_empty, "secondary");
     form->addRow(QString(), m_empty);
 
     // The selected mask
@@ -197,7 +196,7 @@ MaskPanel::MaskPanel(Engine *engine, QUndoStack *undo, quint64 layer, bool viewp
     m_invert = new QPushButton(QStringLiteral("Invert Mask"));
     m_invert->setCheckable(true);
     m_invert->setToolTip(QStringLiteral("Inverted: the shape inside out (what is outside it), before it combines"));
-    m_invert->setStyleSheet(QStringLiteral("QPushButton:checked { background:#0b5c69; color:white; }"));
+    theme::setRole(m_invert, "toggle");
     sf->addRow(QString(), m_invert);
     m_combine = new SegmentedControl; // its sign, its name in the tip
     for (int i = 0; i < 5; ++i)

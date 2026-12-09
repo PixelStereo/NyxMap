@@ -1,3 +1,4 @@
+#include "Widgets.h"
 #include "MattePanel.h"
 #include "Commands.h"
 #include "Engine.h"
@@ -40,11 +41,11 @@ MattePanel::MattePanel(Engine *engine, QUndoStack *undo, quint64 layer, bool loc
     m_invert->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     m_invert->setObjectName(QStringLiteral("matteInvert"));
     m_invert->setCheckable(true);
-    m_invert->setStyleSheet(QStringLiteral("QPushButton:checked { background:#0b5c69; color:white; }"));
+    theme::setRole(m_invert, "toggle");
     f->addRow(QString(), m_invert);
     m_note = new QLabel;
     m_note->setWordWrap(true);
-    m_note->setStyleSheet("color:#ff6b5b;");
+    theme::setRole(m_note, "alert");
     m_note->setVisible(false);
     f->addRow(m_note);
 
