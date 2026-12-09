@@ -390,7 +390,7 @@ void Engine::markNeeded()
     for (size_t i = 0; i < n; ++i) m_layers[i]->soloMuted = anyLeftOut && soloHasSound && leftOut[i];
 
     auto visiblePicture = [&](const Layer &l) {
-        if (!l.enabled || l.soloHidden || l.opacity <= 0.0f || !l.hasPicture() || l.isMappingZone) return false;
+        if ((!l.enabled && !l.isMappingZone) || l.soloHidden || l.opacity <= 0.0f || !l.hasPicture() || (l.isMappingZone && !l.zoneFill)) return false;
         // Ordinary group members draw into the composition-sized group target.
         const QRectF view = l.parent ? QRectF(0, 0, 1, 1) : outputBounds;
         const Mapping &mapping = effectiveMapping(l);
