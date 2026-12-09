@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 // The clock of a Timecode layer: where its timecode comes from, and where it goes.
 //  - Internal: the time of day, or a transport (Free run): play, pause, seek, in / out points and a play mode,
 //    like a media's, over a day of timecode;
@@ -50,6 +51,7 @@ public:
     const TimecodeSettings &settings() const { return m_settings; }
 
     std::optional<Timecode> now() const; // what is shown now (none: nothing received yet)
+    double shownSeconds() const;         // the same in seconds since 00:00:00:00, with the fraction of the frame; held when nothing comes in
     std::optional<TcReading> reading() const; // the same, with the fraction of the frame and how it moves
     QString display() const;             // "10:00:00:00", or dashes
     QString status() const;              // where it comes from and how it goes ("LTC 25 fps", "No MTC"…)
@@ -59,7 +61,7 @@ public:
     bool usesTransport() const;          // internal free run (the time of day and external sources have none)
     bool playing() const;
     void setPlaying(bool on);            // played to its end (one-shot, stop): starts again from its in point
-    double position() const;
+    double position() const;                // the free run's transport (the others have none): see shownSeconds
     void seek(double seconds);
     void rewind();                       // to its in point, forwards
     double inPoint() const;
@@ -86,6 +88,7 @@ private:
     QString m_inputStatus;
     std::unique_ptr<TimecodeIo> m_io;
     qint64 m_testMs = -1;
+    mutable std::atomic<double> m_shown{0.0}; // the last time shown (shownSeconds)
     qint64 msLocked() const;           // m_run, or the test's time
 
     // Free run: a clock running with real time while playing, turned into a position by a Timeline

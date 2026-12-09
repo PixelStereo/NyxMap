@@ -381,6 +381,20 @@ struct Layer {
     int dir = 1;
     uint64_t timelineId = 1; // incremented at every reposition (the sound resynchronizes)
     double inPoint = 0, outPoint = -1; // played range (out < 0: end of the media)
+    // Source › Time, a value that says where it plays (a timeline, an interaction, a Timecode it follows): written by whatever
+    // drives it (an interaction writes only what changes: a target that stands still holds). Engine::chaseTime reads it: close to where the media is and moving as it does, it is left to run (and the sound with
+    // it); otherwise the media goes to it (a scrub, silent). Not driven for a frame: it plays on from where it is, on its own clock
+    struct TimeChase {
+        double target = 0;
+        bool armed = false;    // written once: until nothing drives it any more, it holds the last value written
+        bool fresh = false;    // written since the last frame
+        bool hasDriver = false; // something (an animation, a timeline, an interaction) is aimed at it: checked every few frames
+        int recheck = 0;
+        bool driven = false;   // was driven the frame before as well
+        bool locked = true;    // the target moves as the media does: the media runs
+        double winAge = 0, winTarget = 0; // the quarter second its speed is measured over
+        int jumps = 0;         // how many times it was repositioned (what a test counts)
+    } chase;
 
     // Sound: audio layer, or audio track of a video layer (null if the file has none)
     std::shared_ptr<AudioStream> audio;

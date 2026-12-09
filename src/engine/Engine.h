@@ -401,6 +401,12 @@ public:
     std::vector<InteractionGroup> interactionGroups() const;
     void setInteractions(const std::vector<Interaction> &list, const std::vector<InteractionGroup> &groups);
     quint64 addInteraction(const Interaction &it);              // its id
+    // A media that follows a Timecode layer: an interaction from the Timecode's time (Timecode › Time) to the media's Source › Time. The media is
+    // at its first frame when the timecode reads `start` (seconds since 00:00:00:00); before and after, it holds its first and last frame.
+    // `tc` 0 takes it away. The list given, with that interaction made, changed or removed (a step to undo for the one who edits)
+    struct TimecodeFollow { quint64 timecode = 0; double start = 0; };
+    std::vector<Interaction> withTimecodeFollow(std::vector<Interaction> list, quint64 media, quint64 timecode, double start) const;
+    std::optional<TimecodeFollow> timecodeFollowed(quint64 media) const; // what the media follows now
     bool setInteraction(const Interaction &it);                 // by its id
     void removeInteraction(quint64 id);
     // What it does now (shown): its source after the range and the toggle, and its result (0..1); false: nothing yet
@@ -815,6 +821,7 @@ public:
     void advanceFades(double dt); // tests: moves the fades on by dt seconds, as a rendered frame does
     void finishRecalls(); // every recall on its way at its end now (fades, delayed values, typing), not the timelines
     void setFadesManual(bool on) { m_fadesManual = on; }
+    void setFrameStepForTest(double seconds) { m_testDt = seconds; } // every frame lasts that long (0: real time)
     bool fadesManual() const { return m_fadesManual; } // tests: only advanceFades moves them, not the frames
     // A snapshot gives a value of a layer its time ("timing": key → seconds, 0 at once) and its easing ("easing": key →
     // easing key) under its address or the address of a group it is in ("position" for "position/x", "fx/blur" for
@@ -1102,6 +1109,8 @@ private:
     std::shared_ptr<Garbage> detachSource(Layer &l);
     void releaseGarbage(const std::shared_ptr<Garbage> &g);
     void updateSource(Layer &l, double dt);
+    bool chaseTime(Layer &l); // Source › Time: true while it scrubs
+    bool timeHasDriver(const Layer &l) const;
     void markNeeded(); // which layers are drawn this frame (shown, or used by another one)
     void forEachRenderDependency(const Layer &layer, const std::function<void(size_t, int)> &use) const;
     size_t renderLayerIndex(quint64 id) const;
@@ -1267,6 +1276,7 @@ private:
 
     QElapsedTimer m_clock;
     qint64 m_lastNs = 0;
+    double m_testDt = 0;
     double m_realDt = 0; // unclamped frame interval: playheads follow real time, as the sound does
     int64_t m_clockFedNs = 0; // when the OSC feedback was last told the beat
     int64_t m_frameStampNs = 0; // steady_clock time the playheads of the current frame correspond to

@@ -2,6 +2,7 @@
 // Internal interaction follows — here a layer's Position X following a video — read-only and never saved.
 // Standalone CTest area: nyxmap_tests --area media_playhead.
 #include "EngineInternal.h"
+#include "TimecodeClock.h"
 
 #include <QJsonObject>
 #include <algorithm>
@@ -86,6 +87,125 @@ int runMediaPlayheadTests(Engine &e, const QString &root)
     // Never saved with the layer
     const QJsonObject values = e.layerJson(vi).value(QStringLiteral("params")).toObject();
     check(!values.contains(QStringLiteral("playhead")) && !values.contains(QStringLiteral("progress")), "not saved with the layer");
+
+
+    // Source › Time: a value that says where it plays. Close and moving as it plays, the media runs on; else it goes there
+    {
+        e.setFrameStepForTest(0.02);
+        const quint64 id = video;
+        check(e.setParameter(id, QStringLiteral("in"), 0.0) && e.setParameter(id, QStringLiteral("out"), -1.0), "the whole video again");
+        check(e.setParameter(id, QStringLiteral("play"), true), "play the video");
+        auto at = [&] {
+            Engine::Lock lk(&e.mutex());
+            return e.layer(e.indexOfId(id))->position();
+        };
+        auto jumps = [&] {
+            Engine::Lock lk(&e.mutex());
+            return e.layer(e.indexOfId(id))->chase.jumps;
+        };
+        ParamInfo timeInfo;
+        check(e.parameterInfo(id, QStringLiteral("time"), &timeInfo) && timeInfo.animatable && (timeInfo.access & ParamInfo::Write) &&
+                  (timeInfo.access & ParamInfo::Read),
+              "Source › Time is a value a curve can drive, and it can be read");
+        e.seekLayer(e.indexOfId(id), 0.5);
+        e.renderFrame();
+        // Locked: the target moves as the media plays (1x): after the first frame it is not put right again
+        double target = 0.5;
+        e.setParameter(id, QStringLiteral("time"), target);
+        e.renderFrame();
+        const int before = jumps();
+        for (int k = 0; k < 60; ++k) {
+            target += 0.02;
+            e.setParameter(id, QStringLiteral("time"), target);
+            e.renderFrame();
+        }
+        check(jumps() - before <= 1, "a target that moves as the media plays leaves it running");
+        check(std::abs(at() - target) < 0.1, "and the media is where it says");
+        // A jump: once
+        const int beforeJump = jumps();
+        target += 1.0;
+        for (int k = 0; k < 3; ++k) {
+            e.setParameter(id, QStringLiteral("time"), target);
+            e.renderFrame();
+            target += 0.02;
+        }
+        check(jumps() - beforeJump == 1, "a jump of the target repositions once");
+        // A target that stands still (or runs another way): a scrub, the media is where it says every frame
+        for (int k = 0; k < 40; ++k) {
+            target = 0.4 + 0.3 * std::sin(k * 0.3); // not 1x
+            e.setParameter(id, QStringLiteral("time"), target);
+            e.renderFrame();
+        }
+        check(std::abs(at() - target) < 0.02, "a scrub puts the media on the target at each frame");
+        // No longer written: it plays on from where it is, on its own clock
+        const double stopped = at();
+        for (int k = 0; k < 60; ++k) e.renderFrame();
+        check(at() > stopped + 0.3, "not driven any more, it plays on");
+        // An interaction writes what changes only: a source that stands still holds the media where it said
+        const double span = d;
+        Interaction hold = Interaction::made(InteractionSource::Internal);
+        hold.sourceLayer = follower;
+        hold.sourceParam = QStringLiteral("opacity");
+        hold.filters = {InteractionStage::remap(0, 1, 0, span)};
+        hold.layer = id;
+        hold.param = QStringLiteral("time");
+        hold.takeover = Takeover::Jump;
+        const std::vector<Interaction> listBefore = e.interactions();
+        e.addInteraction(hold);
+        check(e.setParameter(follower, QStringLiteral("opacity"), 0.25), "the source moves");
+        for (int k = 0; k < 90; ++k) e.renderFrame();
+        check(std::abs(at() - 0.25 * span) < 0.1, "a source that stands still holds the media where it is told, though it plays");
+        check(e.setParameter(follower, QStringLiteral("opacity"), 0.75), "the source moves again");
+        for (int k = 0; k < 90; ++k) e.renderFrame();
+        check(std::abs(at() - 0.75 * span) < 0.1, "and it goes there");
+        e.setInteractions(listBefore);
+        const double released = at();
+        for (int k = 0; k < 60; ++k) e.renderFrame();
+        check(at() != released, "the interaction removed, it plays on");
+        // Never saved
+        check(!e.layerJson(e.indexOfId(id)).value(QStringLiteral("params")).toObject().contains(QStringLiteral("time")), "Source › Time is not saved");
+        e.setFrameStepForTest(0);
+    }
+
+    // A media that follows a Timecode: at its first frame when the clock reads `start`
+    {
+        e.setFrameStepForTest(0.02);
+        const int ti2 = e.addLayer(QStringLiteral("Clock"));
+        TimecodeSettings ts;
+        ts.internal = TimecodeSettings::Internal::FreeRun;
+        check(e.setLayerTimecode(ti2, ts), "a free-run Timecode");
+        const quint64 clock = e.layerId(ti2);
+        check(e.setParameter(clock, QStringLiteral("tc/play"), false), "stopped");
+        check(e.setParameter(clock, QStringLiteral("tc/position"), 10.0), "at 10 s");
+        const quint64 id = video;
+        auto at = [&] {
+            Engine::Lock lk(&e.mutex());
+            return e.layer(e.indexOfId(id))->position();
+        };
+        e.renderFrame();
+        {
+            Engine::Lock lk(&e.mutex());
+            const Parameter *p = e.layer(e.indexOfId(clock))->parameter(QStringLiteral("tc/time"));
+            check(p && std::abs(p->value().toDouble() - 10.0) < 0.05, "Timecode › Time reads what the clock shows");
+        }
+        e.setInteractions(e.withTimecodeFollow(e.interactions(), id, clock, 8.0));
+        const auto followed = e.timecodeFollowed(id);
+        check(followed && followed->timecode == clock && std::abs(followed->start - 8.0) < 1e-9, "the media says what it follows");
+        for (int k = 0; k < 10; ++k) e.renderFrame();
+        check(std::abs(at() - 2.0) < 0.1, "at 10 s of the clock, 2 s into the media that starts at 8 s");
+        check(e.setParameter(clock, QStringLiteral("tc/position"), 9.0), "the clock goes back");
+        for (int k = 0; k < 10; ++k) e.renderFrame();
+        check(std::abs(at() - 1.0) < 0.1, "and the media with it");
+        check(e.setParameter(clock, QStringLiteral("tc/position"), 3.0), "before the start");
+        for (int k = 0; k < 10; ++k) e.renderFrame();
+        check(at() < 0.1, "the media holds its first frame");
+        check(e.setParameter(clock, QStringLiteral("tc/position"), 5000.0), "long after the end");
+        for (int k = 0; k < 10; ++k) e.renderFrame();
+        check(at() > d - 0.1, "and its last");
+        e.setInteractions(e.withTimecodeFollow(e.interactions(), id, 0, 0));
+        check(!e.timecodeFollowed(id), "and no more");
+        e.setFrameStepForTest(0);
+    }
 
     e.setFadesManual(false);
     if (!failures) std::printf("media_playhead: OK\n");

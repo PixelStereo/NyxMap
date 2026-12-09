@@ -736,3 +736,47 @@ void Engine::makeInteractionParams()
              });
     }
 }
+
+// ---------------------------------------------------------------------------
+// A media that follows a Timecode
+// ---------------------------------------------------------------------------
+namespace {
+const QString kFollowName = QStringLiteral("Follow Timecode");
+bool isFollow(const Interaction &it, quint64 media)
+{
+    return it.layer == media && it.param == QLatin1String("time") && it.name == kFollowName && it.source == InteractionSource::Internal &&
+           it.sourceParam == QLatin1String("tc/time");
+}
+} // namespace
+
+std::vector<Interaction> Engine::withTimecodeFollow(std::vector<Interaction> list, quint64 media, quint64 timecode, double start) const
+{
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Interaction &it) { return isFollow(it, media); }), list.end());
+    if (!timecode) return list;
+    double duration = 0;
+    {
+        Lock lk(&m_mutex);
+        const int i = indexOfId(media);
+        if (i >= 0) duration = std::max(0.0, m_layers[size_t(i)]->duration());
+    }
+    if (duration <= 0) return list;
+    Interaction it = Interaction::made(InteractionSource::Internal);
+    it.name = kFollowName;
+    it.sourceLayer = timecode;
+    it.sourceParam = QStringLiteral("tc/time");
+    it.layer = media;
+    it.param = QStringLiteral("time");
+    it.takeover = Takeover::Jump;
+    // One frame short of the end: at the very end a looping media is back at its start, and the last frame is what is to be held
+    const double last = std::max(0.0, duration - 0.04);
+    it.filters = {InteractionStage::remap(start, start + last, 0, last)};
+    list.push_back(it);
+    return list;
+}
+
+std::optional<Engine::TimecodeFollow> Engine::timecodeFollowed(quint64 media) const
+{
+    for (const Interaction &it : interactions())
+        if (isFollow(it, media) && !it.filters.empty()) return TimecodeFollow{it.sourceLayer, it.filters.front().a};
+    return std::nullopt;
+}

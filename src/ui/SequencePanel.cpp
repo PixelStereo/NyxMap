@@ -1204,7 +1204,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         };
         menu->addAction(QStringLiteral("None"), this, [choose] { choose(0, QString()); });
         menu->addSeparator();
-        // The values that tell a time: a media's playhead, a Timecode generator's position
+        // The values that tell a time: a media's playhead, a Timecode generator's time (what it shows, read or made) and its free run's position
         std::vector<std::pair<quint64, QString>> layers;
         {
             Engine::Lock lk(&m_engine->mutex());
@@ -1212,7 +1212,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
                 if (const Layer *l = m_engine->layer(i); l && !l->isGroup) layers.emplace_back(l->id, l->name);
         }
         for (const auto &[id, name] : layers)
-            for (const char *path : {"playhead", "tc/position"}) {
+            for (const char *path : {"playhead", "tc/time", "tc/position"}) {
                 ParamInfo info;
                 if (m_engine->parameterInfo(id, QString::fromLatin1(path), &info))
                     menu->addAction(QStringLiteral("%1 › %2").arg(name, info.label.section(QStringLiteral(" › "), -1)), this,

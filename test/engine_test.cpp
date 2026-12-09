@@ -6219,6 +6219,11 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             const QString shown = l->tcClock->display();
             CHECK(shown.startsWith("01:00:0") && shown.size() == 11);
         }
+        { // what it shows, in seconds, whatever its source (Position is the free run's transport only)
+            Engine::Lock lk(&e.mutex());
+            const Parameter *p = e.layer(li)->parameter(QStringLiteral("tc/time"));
+            CHECK(p && p->value().toDouble() >= 3600.0 && p->value().toDouble() < 3601.0);
+        }
         for (int k = 0; k < 3; ++k) e.renderFrame();
         CHECK(e.layerTimecodeStatus(li).startsWith("Free run"));
         const QJsonObject j = e.layerJson(li);

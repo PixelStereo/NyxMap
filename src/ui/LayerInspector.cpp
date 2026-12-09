@@ -342,6 +342,25 @@ static QToolButton *toolButton(const QString &text, const QString &tip)
 }
 
 namespace {
+// The interactions list changed in one step (a media made to follow a Timecode, or let go)
+class SetFollowList : public QUndoCommand
+{
+public:
+    SetFollowList(Engine *e, std::vector<Interaction> before, std::vector<Interaction> after, const QString &text)
+        : m_e(e), m_before(std::move(before)), m_after(std::move(after))
+    {
+        setText(text);
+    }
+    void undo() override { m_e->setInteractions(m_before); }
+    void redo() override { m_e->setInteractions(m_after); }
+
+private:
+    Engine *m_e;
+    std::vector<Interaction> m_before, m_after;
+};
+} // namespace
+
+namespace {
 // Drop zone of the source (top of the inspector): a file from the Media Bin or the Finder is loaded into the layer.
 class DropZone : public QLabel
 {
@@ -1958,6 +1977,69 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
             setValue(QStringLiteral("speed"), pct / 100.0, QStringLiteral("Change Speed"));
             emit layerChanged();
         });
+        // It follows a Timecode: its first frame is where the clock reads Start; the clock ahead or behind, the media goes with it
+        {
+            std::vector<std::pair<quint64, QString>> clocks;
+            {
+                Engine::Lock lk(&m_engine->mutex());
+                for (int i = 0; i < m_engine->layerCount(); ++i)
+                    if (const Layer *l = m_engine->layer(i); l && l->tcClock) clocks.emplace_back(l->id, l->name);
+            }
+            const quint64 media = m_engine->layerId(m_layer);
+            const auto followed = m_engine->timecodeFollowed(media);
+            auto *frow = new QHBoxLayout;
+            auto *flabel = new QLabel(QStringLiteral("Timecode"));
+            auto *pick = new QComboBox;
+            pick->setObjectName(QStringLiteral("followTimecode"));
+            pick->addItem(QStringLiteral("None"), QVariant::fromValue<quint64>(0));
+            for (const auto &[id, name] : clocks) pick->addItem(name, QVariant::fromValue(id));
+            int at = followed ? pick->findData(QVariant::fromValue(followed->timecode)) : 0;
+            if (followed && at < 0) { // a clock that is gone: kept in the list until another is chosen
+                pick->addItem(QStringLiteral("(gone)"), QVariant::fromValue(followed->timecode));
+                at = pick->count() - 1;
+            }
+            pick->setCurrentIndex(std::max(0, at));
+            pick->setEnabled(!m_locked && !clocks.empty());
+            auto *start = new QLineEdit;
+            start->setObjectName(QStringLiteral("followStart"));
+            start->setFixedWidth(100);
+            start->setEnabled(!m_locked && followed.has_value());
+            const auto rateOf = [this](quint64 clock) {
+                Engine::Lock lk(&m_engine->mutex());
+                const int i = m_engine->indexOfId(clock);
+                const Layer *l = i >= 0 ? m_engine->layer(i) : nullptr;
+                return l && l->timecode ? l->timecode->rate : TcRate::Fps25;
+            };
+            start->setText(Timecode::fromSeconds(followed ? followed->start : 0.0, followed ? rateOf(followed->timecode) : TcRate::Fps25).toString());
+            const QString tip = QStringLiteral("The media plays what the Timecode says: at its first frame when the clock reads Start (HH:MM:SS:FF), "
+                                               "holding its first and last frame outside. Under it, an interaction from the clock's Time to this layer's "
+                                               "Source › Time, which can be edited there");
+            flabel->setToolTip(tip);
+            pick->setToolTip(tip);
+            start->setToolTip(QStringLiteral("The timecode at which this media is at its first frame"));
+            frow->addWidget(flabel);
+            frow->addWidget(pick, 1);
+            frow->addWidget(start);
+            v->addLayout(frow);
+            auto apply = [this, media, pick, start, rateOf](const QString &text) {
+                const quint64 clock = pick->currentData().value<quint64>();
+                const auto tc = Timecode::parse(start->text(), rateOf(clock));
+                if (clock && !tc) { // not a timecode: put back
+                    const auto now = m_engine->timecodeFollowed(media);
+                    start->setText(Timecode::fromSeconds(now ? now->start : 0.0, rateOf(clock)).toString());
+                    return;
+                }
+                const std::vector<Interaction> before = m_engine->interactions();
+                const std::vector<Interaction> after = m_engine->withTimecodeFollow(before, media, clock, tc ? tc->toSeconds() : 0.0);
+                if (after.size() == before.size() && std::equal(after.begin(), after.end(), before.begin(), [](const Interaction &a, const Interaction &b) {
+                        return a.toJson() == b.toJson(); }))
+                    return;
+                m_undo->push(new SetFollowList(m_engine, before, after, text));
+                start->setEnabled(!m_locked && clock);
+            };
+            connect(pick, qOverload<int>(&QComboBox::activated), this, [apply](int) { apply(QStringLiteral("Follow Timecode")); });
+            connect(start, &QLineEdit::editingFinished, this, [apply] { apply(QStringLiteral("Change Timecode Start")); });
+        }
     } else if (s.type == SourceType::Isf && s.hasGenerator) {
         auto *row = new QHBoxLayout;
         m_genSpeed = new SliderField;
