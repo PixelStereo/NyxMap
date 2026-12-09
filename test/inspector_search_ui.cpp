@@ -358,6 +358,20 @@ int main(int argc, char **argv)
         QApplication::sendEvent(&label, &leave);
         check(!label.property("state").isValid() && label.property("role").toString() == QLatin1String("secondary"), "and the role stays when the pointer leaves");
     }
+    if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) { // the zoom bar over a view, for a look
+        QWidget view;
+        view.resize(640, 120);
+        view.setStyleSheet(QStringLiteral("background:#000"));
+        ZoomBar bar(&view, QStringLiteral("Fit"));
+        bar.addButton(QStringLiteral("Layer"), QString())->setCheckable(true);
+        bar.addButton(QStringLiteral("Fixtures"), QString());
+        bar.addChannelButton([](int) {});
+        bar.adjustSize();
+        bar.move(20, 20);
+        view.show();
+        app.processEvents();
+        view.grab().save(QString::fromLocal8Bit(shots) + "/zoombar.png");
+    }
     if (!failures) std::printf("OK inspector_search_ui\n");
     return failures ? 1 : 0;
 }

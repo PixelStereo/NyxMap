@@ -65,11 +65,14 @@ QToolButton[role="filterPill"][kind="ISF"] { color:#7ba2d8; border-bottom:3px so
 QToolButton[role="filterPill"][kind="ISF"]:checked { background:#7ba2d8; color:@base; }
 
 /* The zoom bar floating over a view */
-#zoomBar { background:rgba(20,20,22,200); border-radius:4px; }
-#zoomBar QToolButton { color:@text; min-width:24px; padding:2px 6px; background:transparent; }
-#zoomBar QToolButton:hover { background:@midlight; }
-#zoomBar QToolButton:checked { background:@fill; color:@onFill; }
-#zoomBar QLabel { color:@muted; padding:0 4px; background:transparent; }
+#zoomBar { background:rgba(20,20,22,215); border:1px solid @light; border-radius:10px; }
+#zoomBar QToolButton { background:@button; color:@text; border:1px solid @light; border-radius:6px; padding:3px 10px; min-width:14px; min-height:18px; }
+#zoomBar QToolButton:hover { border-color:@focus; }
+#zoomBar QToolButton:pressed { background:@midlight; }
+#zoomBar QToolButton:checked { background:@midlight; color:@focus; border-color:@focus; }
+#zoomBar QToolButton#viewChannel { padding-right:22px; }
+#zoomBar QToolButton::menu-indicator { subcontrol-position:right center; right:4px; }
+#zoomBar QLabel { color:@muted; padding:0 6px; background:transparent; }
 
 /* Weight, and a warning in a line of text */
 QLabel[role="strong"], QCheckBox[role="strong"] { font-weight:bold; }

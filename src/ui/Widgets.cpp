@@ -993,8 +993,8 @@ ZoomBar::ZoomBar(QWidget *view, const QString &fitTip) : QWidget(view)
     setObjectName(QStringLiteral("zoomBar"));
     setAttribute(Qt::WA_StyledBackground);
     m_row = new QHBoxLayout(this);
-    m_row->setContentsMargins(3, 2, 3, 2);
-    m_row->setSpacing(1);
+    m_row->setContentsMargins(5, 4, 5, 4);
+    m_row->setSpacing(4);
     QToolButton *out = addButton(QStringLiteral("−"), QStringLiteral("Zoom out (mouse wheel)"));
     m_percent = new QLabel;
     m_percent->setMinimumWidth(44);
@@ -1041,7 +1041,6 @@ QToolButton *ZoomBar::addButton(const QString &text, const QString &tip)
     b->setText(text);
     b->setToolTip(tip);
     b->setFocusPolicy(Qt::NoFocus);
-    b->setAutoRaise(true);
     m_row->addWidget(b);
     return b;
 }
