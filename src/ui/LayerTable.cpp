@@ -28,6 +28,7 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QToolButton>
+#include <vector>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -697,6 +698,47 @@ static QIcon filterIcon(int id, const QColor &colour)
     return icon;
 }
 
+// The filter row: the names, in a small type, when they fit the panel; the symbols alone when it is too narrow
+class FilterBarFit : public QObject
+{
+public:
+    FilterBarFit(QWidget *bar, std::vector<QToolButton *> pills) : QObject(bar), m_bar(bar), m_pills(std::move(pills))
+    {
+        bar->installEventFilter(this);
+        fit();
+    }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (o == m_bar && (e->type() == QEvent::Resize || e->type() == QEvent::Show)) fit();
+        return false;
+    }
+
+private:
+    void fit()
+    {
+        int need = 0;
+        for (QToolButton *b : m_pills) need += b->fontMetrics().horizontalAdvance(b->accessibleName()) + 22 + 6;
+        const bool names = m_bar->width() >= need;
+        if (m_names == int(names)) return;
+        m_names = int(names);
+        for (QToolButton *b : m_pills) {
+            b->setToolButtonStyle(names ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
+            b->setText(names ? b->accessibleName() : QString());
+            if (names) {
+                b->setMinimumSize(0, 26);
+                b->setMaximumSize(QWIDGETSIZE_MAX, 26);
+            } else {
+                b->setFixedSize(38, 28); // six symbols side by side, whatever the panel width
+            }
+        }
+    }
+    QWidget *m_bar;
+    std::vector<QToolButton *> m_pills;
+    int m_names = -1;
+};
+
 LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
 {
     auto *v = new QVBoxLayout(this);
@@ -712,8 +754,12 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
                                       {"Audio", "#62ad80", "Show the sounds and the audio inputs"},
                                       {"Zones", "#4fae8c", "Show the mapping zones"}, // bit 4
                                       {"ISF", "#7ba2d8", "Show the ISF generators"}}; // bit 5
-        auto *row = new QHBoxLayout;
+        auto *filterBar = new QWidget;
+        filterBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); // it follows the panel, never widens it
+        auto *row = new QHBoxLayout(filterBar);
+        row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(6);
+        std::vector<QToolButton *> pillList;
         // Video, ISF, 3D and Audio add up (each is a bit of m_filter, as its category);
         // All selects them all, or takes them all away. The fixtures have a tab of their own.
         auto *buttons = new QButtonGroup(this);
@@ -729,12 +775,12 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
             pill->setAccessibleName(QLatin1String(pills[i].name));
             pill->setToolTip(QLatin1String(pills[i].name) + QStringLiteral(": ") + QLatin1String(pills[i].tip));
             pill->setCursor(Qt::PointingHandCursor);
-            pill->setFixedSize(38, 28); // six symbols side by side, whatever the panel's width
             pill->setProperty("kind", QLatin1String(pills[i].name)); // its colour comes from the style sheet
             theme::setRole(pill, "filterPill");
             buttons->addButton(pill, i);
             row->addWidget(pill);
             m_filterPills[size_t(i)] = pill;
+            pillList.push_back(pill);
         }
         connect(buttons, &QButtonGroup::idClicked, this, [this](int id) {
             if (id == 0) { // All: every kind follows it
@@ -751,7 +797,8 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
             setFilter(mask);
         });
         row->addStretch();
-        v->addLayout(row);
+        v->addWidget(filterBar);
+        new FilterBarFit(filterBar, pillList);
     }
     auto *bar = new QHBoxLayout;
     auto *title = new QLabel(QStringLiteral("<b>Layers</b>"));

@@ -49,7 +49,7 @@ QWidget[role="banner"] QLabel { color:@bad; }
 QWidget[role="banner"] QToolButton { color:@bad; border:0; text-decoration:underline; background:transparent; }
 
 /* The filter pills of the layer list: one colour per kind, lit when on */
-QToolButton[role="filterPill"] { background:@button; border:1px solid @border; border-radius:8px; padding:3px 4px; }
+QToolButton[role="filterPill"] { background:@button; border:1px solid @border; border-radius:8px; padding:3px 4px; font-size:11px; font-weight:600; }
 QToolButton[role="filterPill"]:hover { background:@midlight; }
 QToolButton[role="filterPill"][kind="All"] { color:#a3afc6; border-bottom:3px solid #a3afc6; }
 QToolButton[role="filterPill"][kind="All"]:checked { background:#a3afc6; color:@base; }
