@@ -30,6 +30,7 @@ extern "C" {
 #include <QElapsedTimer>
 #include <QFont>
 #include <QFontMetrics>
+#include <QPainter>
 #include <QRectF>
 #include <QWindow>
 #include <QSet>
@@ -447,6 +448,13 @@ struct RhiRenderer::Impl {
         }
         QRhiTexture *tex = nullptr;
         QSize size;
+        if (l.isMappingZone) { // a zone with its fill on: its color (and name), drawn through its mapping
+            if (!l.zoneFill) return;
+            tex = zonePicture(l, r);
+            if (!tex) return;
+            processLayer(l, r, tex, tex->pixelSize(), false, rc);
+            return;
+        }
         switch (l.type) {
         case SourceType::Layer:
             if (const Layer *s = l.sourceLayer ? e.layer(e.indexOfId(l.sourceLayer)) : nullptr) {
@@ -760,6 +768,37 @@ struct RhiRenderer::Impl {
     }
 
     // A Text layer's picture: redrawn only when what is shown changes (typed characters, edits, style), as before
+    // A mapping zone's fill: its flat color, with its name in the middle when it is shown (to tell the screens apart)
+    QRhiTexture *zonePicture(const Layer &l, RLayer &r)
+    {
+        const QSize size(std::max(2, l.genWidth), std::max(2, l.genHeight));
+        const QString name = l.zoneShowName ? l.name : QString();
+        const QString key = QStringLiteral("zone|%1|%2|%3x%4").arg(l.zoneColor.name(), name).arg(size.width()).arg(size.height());
+        if (!r.text || key != r.textKey) {
+            QImage img(size, QImage::Format_RGBA8888);
+            img.fill(l.zoneColor);
+            if (!name.isEmpty()) {
+                QPainter p(&img);
+                p.setRenderHint(QPainter::TextAntialiasing);
+                QFont font;
+                font.setBold(true);
+                font.setPixelSize(std::max(8, size.height() / 8));
+                p.setFont(font);
+                const bool light = l.zoneColor.lightnessF() > 0.5;
+                p.setPen(light ? QColor(0, 0, 0, 230) : QColor(255, 255, 255, 230));
+                p.drawText(QRectF(QPointF(0, 0), QSizeF(size)).adjusted(size.width() * 0.05, 0, -size.width() * 0.05, 0),
+                           Qt::AlignCenter | Qt::TextWordWrap, name);
+            }
+            if (!r.text || r.text->pixelSize() != size) {
+                r.text.reset(rhi->newTexture(QRhiTexture::RGBA8, size));
+                if (!r.text->create()) r.text.reset();
+            }
+            if (r.text) batch()->uploadTexture(r.text.get(), img);
+            r.textKey = key;
+        }
+        return r.text.get();
+    }
+
     QRhiTexture *textPicture(Layer &l, RLayer &r)
     {
         // A Timecode generator: its clock; a Countdown, Stopwatch or Clock: its time (an overtime in a color of its own)
@@ -1087,7 +1126,7 @@ struct RhiRenderer::Impl {
             Layer &l = *list[size_t(i)];
             const float opacity = viewport ? l.opacity * l.opacityIn(viewport) : l.opacity;
             auto found = layers.find(l.id);
-            if (l.isMappingZone || !l.enabled || l.soloHidden || opacity <= 0.0f || found == layers.end() || !found->second.final) continue;
+            if ((l.isMappingZone && !l.zoneFill) || (!l.enabled && !l.isMappingZone) || l.soloHidden || opacity <= 0.0f || found == layers.end() || !found->second.final) continue;
             RLayer &r = found->second;
             BlendMode blend = l.shownBlend();
             QRhiTexture *dst = nullptr;

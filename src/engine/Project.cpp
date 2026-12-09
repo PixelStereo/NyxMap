@@ -219,7 +219,12 @@ QJsonObject Engine::layerToJson(Layer &l, const QString &projectDir) const
     QJsonObject o;
     // Ids are strings: JSON numbers are doubles
     o["id"] = QString::number(l.id);
-    if (l.isMappingZone) o["is_mapping_zone"] = true;
+    if (l.isMappingZone) {
+        o["is_mapping_zone"] = true;
+        o["zone_fill"] = l.zoneFill;
+        o["zone_color"] = l.zoneColor.name();
+        o["zone_show_name"] = l.zoneShowName;
+    }
     if (l.mappingZone) o["mapping_zone"] = QString::number(l.mappingZone);
     if (!l.fx3d.empty()) { // its 3D FX, in the order they apply: what each is and the layer it reads (its values are parameters)
         QJsonArray fx;
@@ -399,6 +404,11 @@ void Engine::layerFromJson(int index, const QJsonObject &stored, const QString &
         ++l->masksRevision;
         l->matte = LayerMatte::fromJson(o.value("matte").toObject());
         l->isMappingZone = o.value("is_mapping_zone").toBool(false);
+        if (l->isMappingZone) {
+            l->zoneFill = o.value("zone_fill").toBool(false);
+            if (const QColor c(o.value("zone_color").toString()); c.isValid()) l->zoneColor = c;
+            l->zoneShowName = o.value("zone_show_name").toBool(true);
+        }
         l->mappingZone = l->isMappingZone ? 0 : o.value("mapping_zone").toString().toULongLong();
         l->isGroup = o.value("group").toBool(false);
         l->scene3d = l->isGroup && o.value("scene3d").toBool(false);
