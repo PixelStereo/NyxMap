@@ -7,6 +7,7 @@
 #include "LayerInspector.h"
 #include "MappingView.h"
 #include "PreviewWorkspace.h"
+#include "LayerTable.h"
 #include "Widgets.h"
 #include <QAbstractButton>
 #include <QApplication>
@@ -371,6 +372,17 @@ int main(int argc, char **argv)
         view.show();
         app.processEvents();
         view.grab().save(QString::fromLocal8Bit(shots) + "/zoombar.png");
+        LayerTable list;
+        std::vector<LayerTable::Row> rows(3);
+        for (int i = 0; i < 3; ++i) rows[i].name = QStringLiteral("Layer %1").arg(i);
+        list.setRows(rows);
+        list.resize(520, 200);
+        list.show();
+        app.processEvents();
+        list.grab().save(QString::fromLocal8Bit(shots) + "/pills-wide.png");
+        list.resize(220, 200);
+        app.processEvents();
+        list.grab().save(QString::fromLocal8Bit(shots) + "/pills-narrow.png");
     }
     if (!failures) std::printf("OK inspector_search_ui\n");
     return failures ? 1 : 0;

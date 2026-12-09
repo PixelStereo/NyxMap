@@ -4314,6 +4314,16 @@ static void polishPages(QWidget *root)
             if (QLayoutItem *item = form->itemAt(r, QFormLayout::LabelRole); item && item->widget())
                 item->widget()->setMinimumWidth(88);
     }
+    // A row of a page made by hand (a name, then its field): its name in the same column as the forms'
+    for (QHBoxLayout *row : root->findChildren<QHBoxLayout *>()) {
+        if (row->count() < 2 || !qobject_cast<QBoxLayout *>(row->parent())) continue;
+        auto *name = qobject_cast<QLabel *>(row->itemAt(0)->widget());
+        QWidget *field = row->itemAt(1)->widget();
+        if (!name || !field || qobject_cast<QLabel *>(field) || name->text().isEmpty() || name->minimumWidth() > 0 ||
+            name->maximumWidth() < QWIDGETSIZE_MAX || name->objectName() == QLatin1String("foldSummary"))
+            continue;
+        name->setMinimumWidth(88);
+    }
 }
 
 // A blend mode's icon: a warm disc under a cool one, their overlap as that mode makes it (the layer, cool, on the one below)
@@ -4512,7 +4522,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(10);
 
-    auto *mix = new QGroupBox(QStringLiteral("Blend Mode"));
+    auto *mix = new pxs::FoldBox(QStringLiteral("Blend Mode"));
     auto *mixForm = new QFormLayout(mix);
     auto *grid = new QWidget;
     grid->setObjectName(QStringLiteral("blendModes"));
@@ -4554,7 +4564,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
     });
     v->addWidget(mix);
 
-    auto *matteBox = new QGroupBox(QStringLiteral("Track Matte"));
+    auto *matteBox = new pxs::FoldBox(QStringLiteral("Track Matte"));
     auto *mv = new QVBoxLayout(matteBox);
     m_matte = new MattePanel(m_engine, m_undo, s.id, m_locked);
     connect(m_matte, &MattePanel::edited, this, [this] {
@@ -4564,7 +4574,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
     mv->addWidget(m_matte);
     v->addWidget(matteBox);
 
-    auto *routes = new QGroupBox(QStringLiteral("Appears In"));
+    auto *routes = new pxs::FoldBox(QStringLiteral("Appears In"));
     auto *rv = new QVBoxLayout(routes);
     rv->addWidget(buildViewports(s));
     v->addWidget(routes);

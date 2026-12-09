@@ -48,21 +48,21 @@ QWidget[role="banner"] { background:@alternate; border-radius:5px; }
 QWidget[role="banner"] QLabel { color:@bad; }
 QWidget[role="banner"] QToolButton { color:@bad; border:0; text-decoration:underline; background:transparent; }
 
-/* The filter pills of the layer list: one colour per kind, lit when on */
-QToolButton[role="filterPill"] { background:@button; border:1px solid @border; border-radius:8px; padding:3px 4px; font-size:11px; font-weight:600; }
-QToolButton[role="filterPill"]:hover { background:@midlight; }
-QToolButton[role="filterPill"][kind="All"] { color:#a3afc6; border-bottom:3px solid #a3afc6; }
-QToolButton[role="filterPill"][kind="All"]:checked { background:#a3afc6; color:@base; }
-QToolButton[role="filterPill"][kind="Video"] { color:#a598cf; border-bottom:3px solid #a598cf; }
-QToolButton[role="filterPill"][kind="Video"]:checked { background:#a598cf; color:@base; }
-QToolButton[role="filterPill"][kind="3D"] { color:#6fb9c4; border-bottom:3px solid #6fb9c4; }
-QToolButton[role="filterPill"][kind="3D"]:checked { background:#6fb9c4; color:@base; }
-QToolButton[role="filterPill"][kind="Audio"] { color:#62ad80; border-bottom:3px solid #62ad80; }
-QToolButton[role="filterPill"][kind="Audio"]:checked { background:#62ad80; color:@base; }
-QToolButton[role="filterPill"][kind="Zones"] { color:#4fae8c; border-bottom:3px solid #4fae8c; }
-QToolButton[role="filterPill"][kind="Zones"]:checked { background:#4fae8c; color:@base; }
-QToolButton[role="filterPill"][kind="ISF"] { color:#7ba2d8; border-bottom:3px solid #7ba2d8; }
-QToolButton[role="filterPill"][kind="ISF"]:checked { background:#7ba2d8; color:@base; }
+/* The filter pills (layer list and Media Bin): All is filled when everything is shown; a kind shown is dark with its
+   colour and a line under it, one put aside is dimmed */
+QToolButton[role="filterPill"] { background:@dark; color:#6f6f79; border:1px solid @midlight; border-bottom:3px solid @midlight;
+    border-radius:8px; padding:5px 10px; font-weight:600; }
+QToolButton[role="filterPill"][state="compact"] { padding:2px 2px; }
+QToolButton[role="filterPill"]:hover { background:@light; }
+QToolButton[role="filterPill"]:checked { background:@button; border:1px solid @light; }
+QToolButton[role="filterPill"][kind="All"]:checked { color:#a3afc6; border-bottom:3px solid #a3afc6; }
+QToolButton[role="filterPill"][kind="Video"]:checked { color:#a598cf; border-bottom:3px solid #a598cf; }
+QToolButton[role="filterPill"][kind="3D"]:checked { color:#6fb9c4; border-bottom:3px solid #6fb9c4; }
+QToolButton[role="filterPill"][kind="Audio"]:checked { color:#62ad80; border-bottom:3px solid #62ad80; }
+QToolButton[role="filterPill"][kind="Zones"]:checked { color:#4fae8c; border-bottom:3px solid #4fae8c; }
+QToolButton[role="filterPill"][kind="ISF"]:checked { color:#7ba2d8; border-bottom:3px solid #7ba2d8; }
+QToolButton[role="filterPill"][kind="All"] { color:#a3afc6; border-bottom:3px solid @light; }
+QToolButton[role="filterPill"][kind="All"]:checked { background:#a3afc6; color:@base; border:1px solid #a3afc6; border-bottom:3px solid #a3afc6; }
 
 /* The zoom bar floating over a view */
 #zoomBar { background:rgba(20,20,22,215); border:1px solid @light; border-radius:10px; }

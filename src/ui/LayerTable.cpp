@@ -693,8 +693,10 @@ static QIcon filterIcon(int id, const QColor &colour)
         return pm;
     };
     QIcon icon;
-    icon.addPixmap(draw(colour), QIcon::Normal, QIcon::Off);
-    icon.addPixmap(draw(QColor(22, 22, 27)), QIcon::Normal, QIcon::On);
+    // As the Media Bin's buttons: All is filled with its colour when on (its symbol dark); a kind is dim when put aside
+    // and drawn in its colour when shown
+    icon.addPixmap(draw(id == 0 ? colour : QColor(111, 111, 121)), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(draw(id == 0 ? QColor(22, 22, 27) : colour), QIcon::Normal, QIcon::On);
     return icon;
 }
 
@@ -721,22 +723,25 @@ private:
         int need = 0;
         for (QToolButton *b : m_pills) need += b->fontMetrics().horizontalAdvance(b->accessibleName()) + 22 + 6;
         const bool names = m_bar->width() >= need;
-        if (m_names == int(names)) return;
+        const int iconWidth = std::clamp((m_bar->width() - 6 * int(m_pills.size() - 1)) / int(m_pills.size()), 26, 38);
+        if (m_names == int(names) && (names || m_iconWidth == iconWidth)) return;
         m_names = int(names);
+        m_iconWidth = iconWidth;
         for (QToolButton *b : m_pills) {
             b->setToolButtonStyle(names ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
             b->setText(names ? b->accessibleName() : QString());
+            theme::setState(b, names ? nullptr : "compact");
             if (names) {
-                b->setMinimumSize(0, 26);
-                b->setMaximumSize(QWIDGETSIZE_MAX, 26);
+                b->setMinimumSize(0, 32);
+                b->setMaximumSize(QWIDGETSIZE_MAX, 32);
             } else {
-                b->setFixedSize(38, 28); // six symbols side by side, whatever the panel width
+                b->setFixedSize(iconWidth, 32); // six symbols side by side, whatever the panel width
             }
         }
     }
     QWidget *m_bar;
     std::vector<QToolButton *> m_pills;
-    int m_names = -1;
+    int m_names = -1, m_iconWidth = 0;
 };
 
 LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
