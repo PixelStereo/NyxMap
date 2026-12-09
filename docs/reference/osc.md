@@ -332,7 +332,8 @@ The remote writes the announced default instead of cached numbers.
 | `GET /?HOST_INFO` | Host name, OSC transport/port, WebSocket support. |
 
 Nodes use `FULL_PATH`, `CONTENTS`, `TYPE`, `VALUE`, `RANGE`, `ACCESS`,
-`DESCRIPTION`, `CLIPMODE` where applicable. `ACCESS` is `0` container, `1` read,
+`DESCRIPTION`, `CLIPMODE` where applicable. A colour says so in `EXTENDED_TYPE`
+(`color.rgb.r`, `.g`, `.b`, `.a`, one per argument), on its tuple and on each channel. `ACCESS` is `0` container, `1` read,
 `2` write, `3` read/write. HTTP is discovery/readback: send writes as OSC.
 
 ### WebSocket subscriptions

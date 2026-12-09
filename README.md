@@ -36,7 +36,7 @@ NyxMap is a real-time visual instrument for building and performing immersive sh
 - **Visual engine** — video, live inputs, NDI, Syphon / Spout, HAP, ISF shaders, 3D scenes and effects.
 - **Projection mapping** — corner pin, mesh warping, shared mapping zones and multi-output workflows.
 - **Audio engine** — synthesis, granular sound, modular instruments and audio-reactive visuals.
-- **Modulation** — LFOs, envelopes, tracking, audio followers and MIDI / OSC control.
+- **Modulation** — LFOs, envelopes, tracking, audio followers and MIDI / OSC control. Colours are published over OSCQuery as colours, so a client can offer a colour picker.
 - **Live performance** — presets, snapshots, cues, timelines and timecode.
 
 ## Build from source

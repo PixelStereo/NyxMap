@@ -253,6 +253,11 @@ QStringList OscNamespace::paths() const
     return out;
 }
 
+namespace {
+// EXTENDED_TYPE of a colour's channel (0..3: r g b a): what tells a client to show a colour picker, not numbers
+std::string colorType(int channel) { return std::string("color.rgb.") + "rgba"[channel]; }
+} // namespace
+
 OscNode &OscNamespace::add(const QString &path, const QString &type, int access, const QString &description)
 {
     OscNode &n = m_tree.add(toUtf8(path)); // its containers up to the root are made on the way
@@ -535,6 +540,7 @@ void OscNamespace::build()
             case ShowControl::Kind::Color: {
                 OscNode &n = add(path, "fff", 3, c.name);
                 n.range = {minMax(0, 1), minMax(0, 1), minMax(0, 1)};
+                n.extendedType = {colorType(0), colorType(1), colorType(2)};
                 n.clip = "both";
                 n.get = getter([e, id] {
                     const auto v = e->control(id);
@@ -922,6 +928,7 @@ struct LayerNodes {
             if (i.type != ParamInfo::Type::Bool && i.type != ParamInfo::Type::Text && i.type != ParamInfo::Type::Trigger)
                 node.range = {rangeOf(i)};
             if (number && i.min == i.lo && i.max == i.hi) node.clip = "both";
+            if (number && i.colorComponent >= 0 && i.colorComponent < 4) node.extendedType = {colorType(i.colorComponent)};
             if (i.type != ParamInfo::Type::Trigger && i.defaultValue.isValid()) defaultOf(node, {path});
             const int cut = path.lastIndexOf('/');
             if (number && cut > 0) parts[path.left(cut)] << path.mid(cut + 1);
@@ -933,9 +940,12 @@ struct LayerNodes {
                 p != QStringList{"h", "s", "l"}) continue;
             QStringList paths;
             std::vector<ArgRange> range;
+            std::vector<std::string> colors;
             for (const QString &x : p) {
                 paths << it.key() + '/' + x;
                 range.push_back(rangeOf(byPath[paths.back()]));
+                const int c = byPath[paths.back()].colorComponent;
+                if (c >= 0 && c < 4) colors.push_back(colorType(c));
             }
             // Its name: what the names of its numbers share ("Position X", "Position Y": "Position")
             QString name = byPath[paths.front()].name();
@@ -982,6 +992,7 @@ struct LayerNodes {
                                    }),
                                    false, false);
             node.range = range;
+            if (colors.size() == size_t(p.size())) node.extendedType = colors;
             if (std::all_of(paths.cbegin(), paths.cend(), [&byPath](const QString &path) { return byPath[path].defaultValue.isValid(); }))
                 defaultOf(node, paths);
         }
