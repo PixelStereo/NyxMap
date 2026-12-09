@@ -5,7 +5,10 @@
 #include "Engine.h"
 #include "FixtureOverlay.h"
 #include <pxs/Devices.h>
-#include <pxs/DevicesPanel.h>
+#include <pxs/devicemanager/Context.h>
+#include <pxs/devicemanager/DmxPage.h>
+#include <pxs/devicemanager/Ports.h>
+#include <pxs/devicemanager/TimecodeOutputsPage.h>
 #include "FixtureInspector.h"
 #include "FixturePanel.h"
 #include "Widgets.h"
@@ -18,6 +21,7 @@
 #include <QDir>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QKeyEvent>
@@ -69,8 +73,9 @@ int main(int argc, char **argv)
     QUndoStack undo;
     FixturePanel panel(&engine, &undo);
     FixtureInspector inspector(&engine, &undo);
-    pxs::devices::DevicesPanel outputs(&engine.devices()); // the DMX outputs, on the Ports page of a DMX output
-    outputs.setUndoStack(&undo);
+    pxs::devicemanager::Context deviceContext(engine.devices(), QStringLiteral("NyxMap"));
+    deviceContext.history.setStack(&undo); // the application's: one undo for everything
+    pxs::devicemanager::DmxPage outputs(deviceContext); // the DMX outputs, on the DMX page of the Device Manager (no sender: the engine sends)
     MappingView view(&engine);
     view.setUndoStack(&undo);
     QObject::connect(&panel, &FixturePanel::fixtureSelected, &view, &MappingView::setFixture);
@@ -103,10 +108,26 @@ int main(int argc, char **argv)
         outs[0].enabled = false; // nothing on the network
         engine.devices().setDmxOutputs(outs);
     }
-    outputs.select(pxs::devices::Devices::dmxEndpointOf(engine.dmxOutputs()[0].id));
+    {
+        // The timecode outputs page: an output switched on there is a route of the engine's timecode output, and an undo takes it away
+        const quint64 tc = engine.addTimecodeOutput(QStringLiteral("Clock"));
+        pxs::devicemanager::TimecodeOutputsPage page(deviceContext);
+        page.drivenBy = [](quint64) { return QString(); };
+        page.refresh();
+        page.setOutput(tc, pxs::devicemanager::ports::virtualMidi(QStringLiteral("NyxMap Midi")), true);
+        auto routes = [&] {
+            for (const auto &o : engine.timecodeOutputs())
+                if (o.id == tc) return o.routes.size();
+            return qsizetype(-1);
+        };
+        check(routes() == 1, "a MIDI port switched on in the timecode page is a route of the engine's output");
+        undo.undo();
+        check(routes() == 0, "the undo of the timecode page takes the route away");
+    }
+    outputs.selectOutput(engine.dmxOutputs()[0].id);
     wait(100);
-    auto *outputTable = outputs.findChild<QTableWidget *>("dmxOutputsTable");
-    check(outputTable && outputTable->rowCount() == 2, "the outputs, on the Ports page");
+    auto *outputList = outputs.findChild<QListWidget *>("dmxOutputs");
+    check(outputList && outputList->count() == 2 && outputList->currentRow() == 0, "the outputs, on the DMX page");
     {
         // The selected output's settings: those of its protocol and mode only
         auto *mode = outputs.findChild<QComboBox *>("dmxOutputMode");

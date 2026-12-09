@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "MediaBin.h"
+#include <pxs/devicemanager/Manager.h>
 #include <QFile>
 #include "MainWindow.h"
 #include "StatusLine.h"
@@ -758,9 +759,10 @@ int main(int argc, char **argv)
             check(mainTabs && mainTabs->tabText(0) == "Inspector" && mainTabs->tabText(1) == "Viewports" && mainTabs->tabText(2) == "Composition" &&
                       mainTabs->count() == 4 && mainTabs->tabText(3) == "Settings" && inspectorStack && inspectorStack->count() == 2,
                   "Inspector, Viewports, Composition and Settings tabs");
-            check(deviceWindow && deviceWindow->isWindow() && deviceWindow->findChild<QTabWidget *>("showDevices") &&
-                      deviceWindow->findChild<QTabWidget *>("showDevices")->count() == 1,
-                  "the Device Manager window holds the devices (the DMX outputs and the timecodes are on its pages)");
+            auto *deviceManager = deviceWindow ? deviceWindow->findChild<pxs::devicemanager::Manager *>("showDevices") : nullptr;
+            check(deviceWindow && deviceWindow->isWindow() && deviceManager && deviceManager->pageCount() == 5 &&
+                      deviceManager->page(3) && deviceManager->page(3)->findChild<QListWidget *>("dmxOutputs"),
+                  "the Device Manager window holds the manager: OSC, OSCQuery, MIDI, DMX and the timecode outputs");
             // The views of a viewport have the Layer / Mask tool: a mask drawn in one lands on that viewport, as one undo step
             {
                 auto *previews = window.findChild<PreviewWorkspace *>();
