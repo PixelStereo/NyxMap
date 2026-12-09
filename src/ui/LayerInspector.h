@@ -15,6 +15,7 @@
 class Engine;
 class Mapping;
 struct LayerValues;
+class QMenu;
 class QUndoStack;
 class QVBoxLayout;
 class QSlider;
@@ -89,7 +90,6 @@ public:
 signals:
     void layerChanged();   // name, visibility, source: the list must be refreshed
     void mappingChanged(); // the mapping view must be redrawn
-    void fileDropped(const QString &path); // media or ISF dropped on the Source tab: load it into the layer
     void setInOutRequested(bool in);       // in / out point at the current position
     void rescanLibraryRequested();         // re-read the ISF folders (shaders added in the Finder)
     void projectEdited();                  // saved interface state of the layer changed (not undoable)
@@ -120,7 +120,6 @@ private:
     QPointer<LevelMeter> m_audioSourceMeter, m_audioOutputMeter;
     QWidget *buildSourceTab(const LayerValues &s); // the Source tab
     QWidget *buildViewports(const LayerValues &s); // in the Composite tab: how much of it each viewport shows
-    void useLayer(int row, const std::vector<std::pair<quint64, QString>> &candidates); // a layer dropped on the source
     QWidget *buildRoi(const LayerValues &s);
     QWidget *buildColor(const LayerValues &s);
     QLayout *buildColorSpaceRow(const LayerValues &s); // pinned under the speed
@@ -224,7 +223,8 @@ private:
     std::vector<std::pair<QPointer<SliderField>, QString>> m_synthFields;
     QPointer<pxs::curveview::AdsrCurve> m_adsrCurve; // an instrument's envelope
     // 3D: a scene's camera and light, a model's place, a light (their parameters, by prefix)
-    void show3dCategoryMenu(quint64 layer, const QStringList &paths, const QPoint &global);
+    void show3dCategoryMenu(quint64 layer, const QStringList &paths, const QPoint &global, bool eject = false);
+    void addEjectAction(QMenu &menu); // "Eject Source", in the Source page's menu
     QWidget *build3d(const QStringList &prefixes, const QStringList &except = {}, const std::function<void(class QFormLayout *)> &first = {});
     QWidget *buildModelLayers(); // a model: the layer shown on it, the layer whose luminance pushes its points
     void addLightLookAt(class QFormLayout *form); // a light: the object it looks at
@@ -273,6 +273,7 @@ private:
     QPointer<SliderField> m_genSpeed; // the generator's speed (above the tabs)
     QPointer<ViewportOutputPanel> m_output;
     QPointer<QTabWidget> m_tabs;
+    bool m_ejectable = false; // the layer shown has a source to eject
     QPointer<AnimateMenu> m_animate; // right-click on a number: Animate
     QPointer<ParamAnimPanel> m_anims; // the Anim tab
     int m_animTab = -1;

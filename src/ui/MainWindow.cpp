@@ -1043,7 +1043,6 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_inspector, &LayerInspector::rescanLibraryRequested, this, &MainWindow::rescanLibrary,
             Qt::QueuedConnection); // the rebuild destroys the button that emitted it
     connect(m_inspector, &LayerInspector::mappingChanged, m_view, qOverload<>(&QWidget::update));
-    connect(m_inspector, &LayerInspector::fileDropped, this, [this](const QString &p) { loadIntoLayer(m_inspector->layerIndex(), p); });
     // The accent color is a machine preference: applied at once, everywhere
     connect(theme::notifier(), &theme::Notifier::changed, this, [this] {
         if (auto *app = qobject_cast<QApplication *>(QCoreApplication::instance())) theme::applyToApplication(*app);
