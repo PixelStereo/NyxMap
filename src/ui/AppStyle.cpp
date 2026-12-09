@@ -37,12 +37,6 @@ QLabel[role="axis"][state="x"] { color:@bad; background:@alternate; }
 QLabel[role="axis"][state="y"] { color:@ok; background:@alternate; }
 QLabel[role="axis"][state="z"] { color:@signal; background:@alternate; }
 
-/* A drop target: empty, hovered by a file, loaded, or missing its file */
-QLabel[role="dropZone"] { border:2px dashed @light; border-radius:6px; color:@muted; padding:8px; }
-QLabel[role="dropZone"][state="hover"] { border:2px dashed @focus; background:@selection; color:@text; }
-QLabel[role="dropZone"][state="loaded"] { border:2px solid @focus; background:@selection; color:@text; }
-QLabel[role="dropZone"][state="missing"] { border:2px solid @bad; background:@alternate; color:@bad; }
-
 /* A banner above a page: what is off, and the way to turn it on */
 QWidget[role="banner"] { background:@alternate; border-radius:5px; }
 QWidget[role="banner"] QLabel { color:@bad; }

@@ -344,6 +344,28 @@ static QLabel *errorLabel(const QString &text)
     return l;
 }
 
+namespace {
+// The inspector's pages, as tall as the one shown: a QTabWidget takes the tallest, and a short page then scrolls over nothing
+class PageTabs : public QTabWidget
+{
+public:
+    PageTabs()
+    {
+        connect(this, &QTabWidget::currentChanged, this, [this] { updateGeometry(); });
+    }
+    QSize sizeHint() const override { return asShown(QTabWidget::sizeHint(), currentWidget() ? currentWidget()->sizeHint() : QSize()); }
+    QSize minimumSizeHint() const override
+    {
+        return asShown(QTabWidget::minimumSizeHint(), currentWidget() ? currentWidget()->minimumSizeHint() : QSize());
+    }
+    bool hasHeightForWidth() const override { return currentWidget() && currentWidget()->hasHeightForWidth(); }
+    int heightForWidth(int width) const override { return currentWidget() ? currentWidget()->heightForWidth(width) : -1; }
+
+private:
+    static QSize asShown(QSize all, QSize shown) { return shown.isValid() ? QSize(all.width(), shown.height()) : all; }
+};
+} // namespace
+
 static QToolButton *toolButton(const QString &text, const QString &tip)
 {
     auto *b = new QToolButton;
@@ -373,66 +395,6 @@ private:
 } // namespace
 
 namespace {
-// Drop zone of the source (top of the inspector): a file from the Media Bin or the Finder is loaded into the layer.
-class DropZone : public QLabel
-{
-public:
-    std::function<void(const QString &)> onDrop; // a file
-    std::function<void(int)> onLayer;           // a layer dragged from the list (its row)
-    explicit DropZone(const QString &text) : QLabel(text)
-    {
-        setAcceptDrops(true);
-        setAlignment(Qt::AlignCenter);
-        setWordWrap(true);
-        setFixedHeight(76); // the same size whatever it shows: the inspector under it does not move
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        setHover(false);
-    }
-    // Loaded: it stands out (a filled, framed card), empty: a dashed outline; missing: in red
-    void setLoaded(bool on, bool missing = false)
-    {
-        m_loaded = on;
-        m_missing = missing;
-        setHover(false);
-    }
-
-protected:
-    void setHover(bool on)
-    {
-        theme::setRole(this, "dropZone", on ? "hover" : m_missing ? "missing" : m_loaded ? "loaded" : nullptr);
-    }
-    bool m_loaded = false, m_missing = false;
-    static int layerRow(const QMimeData *m)
-    {
-        if (!m->hasFormat(kLayerRowsMime)) return -1;
-        bool ok = false;
-        const int row = m->data(kLayerRowsMime).split(',').value(0).toInt(&ok);
-        return ok ? row : -1;
-    }
-    static QString firstFile(const QMimeData *m)
-    {
-        for (const QUrl &u : m->urls())
-            if (u.isLocalFile()) return u.toLocalFile();
-        return {};
-    }
-    void dragEnterEvent(QDragEnterEvent *e) override
-    {
-        if (firstFile(e->mimeData()).isEmpty() && (layerRow(e->mimeData()) < 0 || !onLayer)) return e->ignore();
-        setHover(true);
-        e->acceptProposedAction();
-    }
-    void dragLeaveEvent(QDragLeaveEvent *) override { setHover(false); }
-    void dropEvent(QDropEvent *e) override
-    {
-        setHover(false);
-        const QString f = firstFile(e->mimeData());
-        const int row = layerRow(e->mimeData());
-        e->acceptProposedAction();
-        if (!f.isEmpty() && onDrop) onDrop(f);
-        else if (row >= 0 && onLayer) onLayer(row);
-    }
-};
-
 QWidget *page(QWidget *content)
 {
     auto *w = new QWidget;
@@ -1056,7 +1018,7 @@ void LayerInspector::rebuild()
     }
 
     // Below, in sub-tabs; the current one is kept from one layer to the next
-    auto *tabs = new QTabWidget;
+    auto *tabs = new PageTabs;
     tabs->setObjectName(QStringLiteral("layerCategoryTabs"));
     tabs->setDocumentMode(true);
     tabs->tabBar()->hide(); // the rail picks the page (it keeps the tabs' names)
@@ -1105,7 +1067,7 @@ void LayerInspector::rebuild()
         about = buildSource(s);
         lockInputs(about, m_locked);
         v->addWidget(about);
-    } else { // the Source tab: the media (drop zone, color space), then how it plays
+    } else { // the Source tab: the media (color space), then how it plays
         auto *source = new QWidget;
         auto *sv = new QVBoxLayout(source);
         sv->setContentsMargins(0, 0, 0, 0);
@@ -1299,16 +1261,29 @@ void LayerInspector::categoryMenu(int tab, const QPoint &global)
                                                path == QLatin1String("model/bend"))))
             paths << path;
     }
+    const bool source = title == QLatin1String("Source");
     if (!paths.isEmpty()) {
-        show3dCategoryMenu(m_layerId, paths, global);
+        show3dCategoryMenu(m_layerId, paths, global, source);
         return;
     }
     if (PresetEditor *editor = PresetEditor::instance()) {
         QMenu menu(this);
         const QString category = m_tabs->tabText(tab).section(' ', 0, 0);
         editor->fillCategoryMenu(&menu, m_layerId, category);
+        if (source) addEjectAction(menu);
         if (!menu.isEmpty()) menu.exec(global);
     }
+}
+
+void LayerInspector::addEjectAction(QMenu &menu)
+{
+    if (!menu.isEmpty()) menu.addSeparator();
+    auto *eject = menu.addAction(QStringLiteral("Eject Source"), this, [this] {
+        editSource(QStringLiteral("Eject Media"), [this] { m_engine->clearLayerSource(m_layer); });
+        emit layerChanged();
+        rebuild();
+    });
+    eject->setEnabled(m_ejectable && !m_locked);
 }
 
 QWidget *LayerInspector::railWidget() const { return m_rail; }
@@ -1608,26 +1583,6 @@ void LayerInspector::applySearch()
     }
 }
 
-// The picture of the layer at `row` as this one's source (dropped from the list onto the source)
-void LayerInspector::useLayer(int row, const std::vector<std::pair<quint64, QString>> &candidates)
-{
-    const quint64 id = m_engine->layerId(row);
-    if (!id || row == m_layer) return;
-    const bool allowed = std::any_of(candidates.begin(), candidates.end(), [id](const auto &c) { return c.first == id; });
-    if (!allowed) {
-        QMessageBox::warning(this, QStringLiteral("Source"),
-                             QStringLiteral("This layer cannot be used here: its picture would feed back on itself."));
-        return;
-    }
-    QString err;
-    bool ok = false;
-    editSource(QStringLiteral("Use Layer as Source"),
-               [this, id, &err, &ok] { ok = m_engine->setLayerSourceLayer(m_layer, id, LayerTap::PostFx, &err); });
-    if (!ok && !err.isEmpty()) QMessageBox::warning(this, QStringLiteral("Source"), err);
-    emit layerChanged();
-    rebuild();
-}
-
 QWidget *LayerInspector::buildSource(const LayerValues &s)
 {
     auto *g = new QWidget;
@@ -1739,162 +1694,11 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
         return g;
     }
 
-    // What feeds it, in the drop zone: its kind, its name and what it is (resolution, rate, length, codec), or that it is
-    // empty. A file dropped there (Media Bin, Finder) replaces it; a layer dragged from the list becomes its source.
-    QString kind, name, details;
-    auto audioText = [](const AudioStream::Info &a) {
-        const QString ch = a.channels == 1 ? QStringLiteral("mono") : a.channels == 2 ? QStringLiteral("stereo")
-                                                                                        : QStringLiteral("%1 ch").arg(a.channels);
-        return QStringLiteral("%1 · %2 kHz · %3").arg(a.codec).arg(a.sampleRate / 1000.0, 0, 'g', 3).arg(ch);
-    };
-    QStringList d;
-    switch (s.type) {
-    case SourceType::Video:
-        kind = QStringLiteral("Video");
-        name = QFileInfo(s.sourcePath).fileName();
-        d << QStringLiteral("%1 × %2").arg(s.videoW).arg(s.videoH) << QStringLiteral("%1 fps").arg(s.fps, 0, 'f', 2)
-          << fmtTime(s.duration) << s.codec << (QStringLiteral("Color space: ") + s.sourceVideoInfo.colorSpaceSummary())
-          << s.sourceVideoInfo.colorDescription()
-          << (s.hasAudio ? QStringLiteral("sound: ") + audioText(s.audio) : QStringLiteral("no sound"));
-        break;
-    case SourceType::Audio:
-        kind = AudioGenerator::isRecipe(s.sourcePath) ? QStringLiteral("Audio Generator") : QStringLiteral("Sound");
-        name = QFileInfo(s.sourcePath).fileName();
-        d << (AudioGenerator::isRecipe(s.sourcePath) ? QStringLiteral("Continuous, real time") : fmtTime(s.duration))
-          << audioText(s.audio);
-        break;
-    case SourceType::Image:
-        kind = QStringLiteral("Image");
-        name = QFileInfo(s.sourcePath).fileName();
-        d << QStringLiteral("%1 × %2").arg(s.srcW).arg(s.srcH)
-          << s.imageColorInfo;
-        break;
-    case SourceType::Isf:
-        d << QStringLiteral("Color space: Unknown (shader RGB)");
-        kind = isLineGeneratorPath(s.sourcePath) ? QStringLiteral("Generator") : QStringLiteral("ISF Generator");
-        name = QFileInfo(s.sourcePath).completeBaseName();
-        d << QStringLiteral("%1 × %2").arg(s.genW).arg(s.genH);
-        break;
-    case SourceType::Input:
-        d << QStringLiteral("Color space: Unknown (live input)");
-        kind = liveInputKind(s.sourcePath) + QStringLiteral(" Input");
-        name = liveInputName(s.sourcePath);
-        if (s.srcW > 0) d << QStringLiteral("%1 × %2").arg(s.srcW).arg(s.srcH);
-        d << (s.inputStatus.isEmpty() && s.srcW <= 0 ? QStringLiteral("waiting for its first picture") : s.inputStatus);
-        break;
-    case SourceType::Text:
-        d << QStringLiteral("Color space: Unspecified (generated)");
-        kind = s.clock ? clockKindName(s.clock->kind) : s.timecode ? QStringLiteral("Timecode") : s.text.cursive ? QStringLiteral("Cursive") : QStringLiteral("Text");
-        name = s.clock      ? clockSummary(*s.clock)
-               : s.timecode ? TimecodeSettings::sourceName(s.timecode->source)
-                            : s.text.content.section('\n', 0, 0).left(40);
-        d << QStringLiteral("%1 × %2").arg(s.text.width).arg(s.text.height);
-        break;
-    case SourceType::Tox:
-        kind = QStringLiteral("TouchDesigner");
-        name = QFileInfo(s.sourcePath).fileName();
-        d << QStringLiteral("%1 × %2").arg(s.srcW).arg(s.srcH) << s.toxStatus;
-        break;
-    case SourceType::Web:
-        d << QStringLiteral("Color space: sRGB (web page)");
-        kind = QStringLiteral("Web Page");
-        name = s.web.url.isEmpty() ? QStringLiteral("(blank page)") : s.web.url;
-        d << QStringLiteral("%1 × %2 · %3 fps").arg(s.web.width).arg(s.web.height).arg(s.web.fps);
-        break;
-    case SourceType::Model: {
-        kind = QStringLiteral("3D Model");
-        name = QFileInfo(s.sourcePath).fileName();
-        Engine::Lock lk(&m_engine->mutex());
-        const Layer *l = m_engine->layer(m_layer);
-        if (const Layer *o = l && l->instanceOf ? m_engine->originalOf(*l) : nullptr) {
-            kind = QStringLiteral("Instance");
-            name = o->name;
-            d << QStringLiteral("the meshes and material of \"%1\": edit it and this follows").arg(o->name);
-        } else if (l && l->instanceOf) {
-            kind = QStringLiteral("Instance");
-            d << QStringLiteral("its original is gone");
-        }
-        if (const auto m = l ? m_engine->modelOf(*l) : nullptr)
-            d << QStringLiteral("%1 mesh(es) · %2 triangles").arg(m->meshCount()).arg(m->triangleCount());
-        d << QStringLiteral("drawn by its 3D scene");
-        break;
-    }
-    case SourceType::Camera: {
-        kind = QStringLiteral("Camera");
-        Engine::Lock lk(&m_engine->mutex());
-        if (const Layer *l = m_engine->layer(m_layer)) {
-            const Layer *scene = m_engine->layer(m_engine->sceneOfObject(m_layer));
-            d << (scene && scene->activeCamera == l->id ? QStringLiteral("its scene is seen through it")
-                                                        : QStringLiteral("not the one its scene is seen through (Scene tab › Seen Through)"));
-        }
-        break;
-    }
-    case SourceType::Path: {
-        kind = QStringLiteral("Path");
-        Engine::Lock lk(&m_engine->mutex());
-        if (const Layer *l = m_engine->layer(m_layer)) {
-            name = Path3D::kindNames().value(l->path3d.kind);
-            d << QStringLiteral("%1 point(s)").arg(l->path3d.pointCount());
-            if (l->path3d.isPath()) d << QStringLiteral("a path: lights and the camera can travel along it");
-        }
-        d << QStringLiteral("shown in the 3D view, not in the picture");
-        break;
-    }
-    case SourceType::Light: {
-        kind = QStringLiteral("Light");
-        Engine::Lock lk(&m_engine->mutex());
-        if (const Layer *l = m_engine->layer(m_layer)) name = QStringList{"Directional", "Point", "Spot", "Area"}.value(l->light.type);
-        d << QStringLiteral("lights the models of its 3D scene");
-        break;
-    }
-    case SourceType::Layer: {
-        d << QStringLiteral("Color space: Inherited (not tagged)");
-        kind = QStringLiteral("Layer");
-        name = QStringLiteral("(gone)");
-        for (const auto &c : s.candidates)
-            if (c.first == s.sourceLayer) name = c.second;
-        d << (s.sourceTap == LayerTap::Source ? QStringLiteral("its source, before ROI, color and FX")
-              : s.sourceTap == LayerTap::PreFx ? QStringLiteral("before its FX") : QStringLiteral("after its FX"));
-        break;
-    }
-    default:
-        if (!s.sourcePath.isEmpty()) { // its file is missing
-            kind = QStringLiteral("Missing");
-            name = QFileInfo(s.sourcePath).fileName();
-        }
-        break;
-    }
-    d.removeAll(QString());
-    details = d.join(QStringLiteral(" · "));
-    const bool loaded = !kind.isEmpty();
-    auto *zoneRow = new QHBoxLayout;
-    auto *zone = new DropZone(loaded ? QStringLiteral("<small>%1</small><br>"
-                                                      "<big><b>%2</b></big><br>"
-                                                      "<small>%3</small>")
-                                           .arg(kind.toUpper().toHtmlEscaped(), name.toHtmlEscaped(), details.toHtmlEscaped())
-                                     : QStringLiteral("<b>Empty layer</b><br><small>Drop a video, image, "
-                                                      "sound or ISF generator here (Media Bin, Finder), or a layer from the list</small>"));
-    zone->setTextFormat(Qt::RichText);
-    zone->setLoaded(loaded, s.type == SourceType::None && loaded); // a missing file: in red
-    zone->setToolTip(s.sourcePath.isEmpty() ? QStringLiteral("Drop a file, or a layer from the list (its picture becomes this one's)")
-                                            : s.sourcePath + QStringLiteral("\nDrop another media or a layer to replace it"));
-    zone->onDrop = [this](const QString &f) { QTimer::singleShot(0, this, [this, f] { emit fileDropped(f); }); };
-    zone->onLayer = [this, candidates = s.candidates](int row) {
-        // After the drag is over (the zone is rebuilt with the inspector)
-        QTimer::singleShot(0, this, [this, candidates, row] { useLayer(row, candidates); });
-    };
-    auto *bClear = toolButton(QStringLiteral("×"), QStringLiteral("Eject the source from the layer"));
-    bClear->setEnabled(loaded || s.error.size());
-    zoneRow->addWidget(zone, 1);
-    zoneRow->addWidget(bClear, 0, Qt::AlignTop);
-    v->addLayout(zoneRow);
-    connect(bClear, &QToolButton::clicked, this, [this] {
-        editSource(QStringLiteral("Eject Media"), [this] { m_engine->clearLayerSource(m_layer); });
-        emit layerChanged();
-        rebuild();
-    });
+    // What it is stands in the header above the tabs; a file or a layer is loaded from the Media Bin, the list or "From layer"
+    m_ejectable = s.type != SourceType::None || !s.sourcePath.isEmpty() || !s.error.isEmpty();
     if (!s.error.isEmpty()) v->addWidget(errorLabel(s.error));
-
+    else if (s.type == SourceType::None && !s.sourcePath.isEmpty())
+        v->addWidget(errorLabel(QStringLiteral("Missing file: %1").arg(s.sourcePath)));
 
     // Transition when a snapshot gives this layer another source (a sound: its levels cross, nothing to choose; a 3D
     // object has no picture of its own)
@@ -6269,7 +6073,7 @@ void LayerInspector::addSceneEnvironment(QFormLayout *form)
 
 // The parameters of a scene, a model or a light (by their address prefixes), section by section: numbers as bars, colors
 // as pickers, switches, choices; each one undoable, animatable (right-click) and refreshed while it moves
-void LayerInspector::show3dCategoryMenu(quint64 layer, const QStringList &paths, const QPoint &global)
+void LayerInspector::show3dCategoryMenu(quint64 layer, const QStringList &paths, const QPoint &global, bool eject)
 {
     QMenu menu(this);
     QJsonObject defaults;
@@ -6287,6 +6091,7 @@ void LayerInspector::show3dCategoryMenu(quint64 layer, const QStringList &paths,
             refreshDynamic();
         });
     }
+    if (eject) addEjectAction(menu);
     if (!menu.isEmpty()) menu.exec(global);
 }
 
