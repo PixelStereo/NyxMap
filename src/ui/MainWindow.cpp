@@ -45,6 +45,7 @@
 #include <pxs/devicemanager/DmxPage.h>
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
+#include <pxs/devicemanager/TimecodeOutputsPage.h>
 #include <pxs/devicemanager/RailIcons.h>
 #include <pxs/DeviceManagerWindow.h>
 #include "Widgets.h"
@@ -516,6 +517,20 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
                                         if (o.enabled) return true;
                                     return false;
                                 }});
+        // The Timecode page without a clock: the clocks are the Timecode generators' (layers), the page patches where each one is sent (MTC on
+        // MIDI ports, LTC on audio channels) and says which layer drives it
+        auto *timecodePage = new pxs::devicemanager::TimecodeOutputsPage(*m_deviceContext,
+            tr("No timecode output yet.\nPress + to make one, then choose it in the Output of a Timecode generator."));
+        timecodePage->drivenBy = [this](quint64 output) {
+            const int user = m_engine->timecodeOutputUser(output);
+            if (user < 0) return QString();
+            Engine::Lock lk(&m_engine->mutex());
+            const Layer *l = m_engine->layer(user);
+            return l ? tr("Layer %1").arg(l->name) : QString();
+        };
+        deviceManager->addPage({tr("Timecode"), tr("Where the Timecode generators are sent: MTC on MIDI ports, LTC on audio channels"), icons::timecode,
+                                timecodePage, std::nullopt, QString(), // the engine sends its own timecode: the rail cannot mute it
+                                count(Kind::Timecode), [this] { return !m_engine->timecodeOutputs().empty(); }});
         deviceManager->showPage(0);
     }
     deviceManager->setObjectName(QStringLiteral("showDevices"));

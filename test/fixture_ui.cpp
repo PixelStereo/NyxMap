@@ -7,6 +7,8 @@
 #include <pxs/Devices.h>
 #include <pxs/devicemanager/Context.h>
 #include <pxs/devicemanager/DmxPage.h>
+#include <pxs/devicemanager/Ports.h>
+#include <pxs/devicemanager/TimecodeOutputsPage.h>
 #include "FixtureInspector.h"
 #include "FixturePanel.h"
 #include "Widgets.h"
@@ -105,6 +107,22 @@ int main(int argc, char **argv)
         auto outs = engine.dmxOutputs();
         outs[0].enabled = false; // nothing on the network
         engine.devices().setDmxOutputs(outs);
+    }
+    {
+        // The timecode outputs page: an output switched on there is a route of the engine's timecode output, and an undo takes it away
+        const quint64 tc = engine.addTimecodeOutput(QStringLiteral("Clock"));
+        pxs::devicemanager::TimecodeOutputsPage page(deviceContext);
+        page.drivenBy = [](quint64) { return QString(); };
+        page.refresh();
+        page.setOutput(tc, pxs::devicemanager::ports::virtualMidi(QStringLiteral("NyxMap Midi")), true);
+        auto routes = [&] {
+            for (const auto &o : engine.timecodeOutputs())
+                if (o.id == tc) return o.routes.size();
+            return qsizetype(-1);
+        };
+        check(routes() == 1, "a MIDI port switched on in the timecode page is a route of the engine's output");
+        undo.undo();
+        check(routes() == 0, "the undo of the timecode page takes the route away");
     }
     outputs.selectOutput(engine.dmxOutputs()[0].id);
     wait(100);
