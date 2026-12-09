@@ -45,7 +45,6 @@
 #include <pxs/devicemanager/DmxOutputsPage.h>
 #include <pxs/devicemanager/Manager.h>
 #include <pxs/devicemanager/Pages.h>
-#include <pxs/devicemanager/PortsPage.h>
 #include <pxs/devicemanager/RailIcons.h>
 #include <pxs/DeviceManagerWindow.h>
 #include "Widgets.h"
@@ -456,7 +455,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_engine, &Engine::fixturesChanged, this, [this] { refreshFixturePicker(); });
     connect(m_fixtureInspector, &FixtureInspector::projectEdited, this, &MainWindow::markDirty);
     // The Device Manager: the manager of every PixelStereo application, in a window of its own (Window > Device Manager). The history of the
-    // manager is the application's: one undo for everything the user does. Its pages: the addresses, the ports of the machine, and the DMX
+    // manager is the application's: one undo for everything the user does. Its pages: the addresses (OSC, OSCQuery, MIDI) and the DMX
     // outputs the devices keep (the engine sends its own DMX, so there is no grid to send by hand). The clocks stay the engine's own
     // (the Timecode outputs of the Timeline), as the DMX fixtures are the Fixtures tab's
     m_deviceContext = std::make_unique<pxs::devicemanager::Context>(m_engine->devices(), QStringLiteral("NyxMap"));
@@ -500,9 +499,6 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
                                         if (o.enabled) return true;
                                     return false;
                                 }});
-        deviceManager->addPage({tr("Ports"), tr("Every port: the machine's, and the DMX outputs"), icons::ports,
-                                new pxs::devicemanager::PortsPage(*m_deviceContext), std::nullopt, QString(),
-                                [&devices] { return int(devices.endpoints().size()); }, {}});
         deviceManager->showPage(0);
     }
     deviceManager->setObjectName(QStringLiteral("showDevices"));

@@ -760,9 +760,9 @@ int main(int argc, char **argv)
                       mainTabs->count() == 4 && mainTabs->tabText(3) == "Settings" && inspectorStack && inspectorStack->count() == 2,
                   "Inspector, Viewports, Composition and Settings tabs");
             auto *deviceManager = deviceWindow ? deviceWindow->findChild<pxs::devicemanager::Manager *>("showDevices") : nullptr;
-            check(deviceWindow && deviceWindow->isWindow() && deviceManager && deviceManager->pageCount() == 5 &&
+            check(deviceWindow && deviceWindow->isWindow() && deviceManager && deviceManager->pageCount() == 4 &&
                       deviceManager->page(3) && deviceManager->page(3)->findChild<QListWidget *>("dmxOutputs"),
-                  "the Device Manager window holds the manager: OSC, OSCQuery, MIDI, the DMX outputs and the ports");
+                  "the Device Manager window holds the manager: OSC, OSCQuery, MIDI and the DMX outputs");
             // The views of a viewport have the Layer / Mask tool: a mask drawn in one lands on that viewport, as one undo step
             {
                 auto *previews = window.findChild<PreviewWorkspace *>();
