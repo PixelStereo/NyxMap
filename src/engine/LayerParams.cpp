@@ -430,6 +430,21 @@ const std::vector<Parameter *> &Layer::parameters()
             .ramp(Parameter::Ramp::Cut)
             .writeOnly()
             .bind(nullptr, [self](const QVariant &v) { reposition(*self, v.toDouble(), self->dir); });
+        // Where it plays, driven: a curve, a random wave, an interaction (a Timecode it follows) writes it every frame. Unlike Seek To (an
+        // action, once) it is a value: close to where the media is and moving as it plays, the media runs on; else it goes there, silent
+        // (Engine::updateSource). Never saved, never in a snapshot or a preset (a state of the show)
+        add("time", "Source › Time (s)", T::Float)
+            .range(0, hi)
+            .ramp(Parameter::Ramp::Cut)
+            .transient()
+            .animatable()
+            .byDefault(0.0)
+            .bind([self] { return QVariant(self->position()); },
+                  [self](const QVariant &v) {
+                      self->chase.target = v.toDouble();
+                      self->chase.fresh = true;
+                      self->chase.armed = true;
+                  });
         // Where it plays, read back for an Internal interaction to follow (never saved): in seconds of the media, and
         // from its in point (0) to its out point (1)
         // (its range: the played one, from the in point to the out point)
@@ -489,6 +504,12 @@ const std::vector<Parameter *> &Layer::parameters()
             .byDefault(QStringLiteral("loop"))
             .bind([clock] { return QVariant(tcPlayModeKey(clock()->playMode())); },
                   [clock](const QVariant &v) { clock()->setPlayMode(tcPlayModeFromKey(v.toString())); });
+        // What the clock shows, whatever its source (time of day, free run, LTC, MTC, ATC), offset included: seconds since 00:00:00:00. It is what
+        // a sequence or a media follows (Position is the free run's transport only)
+        add("tc/time", "Timecode › Time (s)", T::Float)
+            .range(0, day)
+            .readOnly()
+            .bind([clock] { return QVariant(clock()->shownSeconds()); }, nullptr);
         num("tc/position", "Timecode › Position (s)", 0, day, 0.0, [clock] { return clock()->position(); }, [clock](double v) { clock()->seek(v); })
             .step(0.04)
             .ramp(Parameter::Ramp::Cut)

@@ -283,6 +283,16 @@ std::optional<Timecode> TimecodeClock::now() const
     return r->timecode();
 }
 
+double TimecodeClock::shownSeconds() const
+{
+    if (const std::optional<TcReading> r = reading()) {
+        const double seconds = r->frames / Timecode::realFps(r->rate);
+        m_shown.store(seconds);
+        return seconds;
+    }
+    return m_shown.load(); // nothing comes in: where it was
+}
+
 QString TimecodeClock::display() const
 {
     const std::optional<Timecode> t = now();

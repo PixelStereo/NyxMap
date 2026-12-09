@@ -102,7 +102,7 @@ A **timeline** offers its transport, **Speed**, **Loop Mode** and, for each trac
 
 Interactions can be put in **groups** (the ▤ button, or right-click › New Group) and dragged in and out, as layers are.
 
-A video or audio layer exposes where it plays as two read-only values an Internal interaction can follow: `playhead` (**Source › Playhead (s)**, seconds into the media) and `progress` (**Source › Progress**, 0 at the in point, 1 at the out point). For example, map a video's Progress to another layer's Position X to move it along with the playhead. Neither is saved or animated.
+A video or audio layer exposes where it plays as two read-only values an Internal interaction can follow: `playhead` (**Source › Playhead (s)**, seconds into the media) and `progress` (**Source › Progress**, 0 at the in point, 1 at the out point). For example, map a video's Progress to another layer's Position X to move it along with the playhead. Neither is saved or animated. To say where a media plays instead, drive **Source › Time (s)** (`time`): see [Timecode and time](timecode.md).
 
 ### Show actions and layer switches
 
@@ -117,7 +117,7 @@ The show's own actions are values of the composition, so a key, a MIDI note, an 
 | `timeline/<id>/playing` | Read only | Whether it plays (an Internal interaction can follow it). |
 | `show/blackout`, `show/pause` | Switch | The blackout (with its default fade) and the pause. |
 
-Every layer also has **Layer › Visible** (`enable`) and **Layer › Solo** (`solo`), the switches of the layer list, and a video or audio layer has **Source › Seek To (s)** (`seek`, written only). None of these is saved in snapshots or presets: a snapshot shows and hides its layers itself, with its fades. An action runs right after it is written, on the engine's thread, exactly as the button that does the same.
+Every layer also has **Layer › Visible** (`enable`) and **Layer › Solo** (`solo`), the switches of the layer list, and a video or audio layer has **Source › Seek To (s)** (`seek`, written only: an action, once) and **Source › Time (s)** (`time`: a value a curve, a wave or an interaction drives, see [Timecode and time](timecode.md)). None of these is saved in snapshots or presets: a snapshot shows and hides its layers itself, with its fades. An action runs right after it is written, on the engine's thread, exactly as the button that does the same.
 
 An Internal interaction can follow a switch (0 / 1) and a choice (its index: 0 for the first one).
 

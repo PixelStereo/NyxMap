@@ -126,6 +126,73 @@ void Engine::forEachImageLayer(const Layer &l, const std::function<void(quint64)
             if (fx->enabled) each(fx.get());
 }
 
+// Whether something is aimed at a layer's Source › Time: one of its animations, a timeline, an enabled interaction
+bool Engine::timeHasDriver(const Layer &l) const
+{
+    if (l.animsEnabled)
+        for (const Animation &a : l.anims)
+            if (!a.tracks.empty() && a.tracks.front().drives(QStringLiteral("time"))) return true;
+    for (const Animation &a : m_animations)
+        for (const AnimTrack &t : a.tracks)
+            if (t.layer == l.id && t.drives(QStringLiteral("time"))) return true;
+    for (const Interaction &it : m_interactions)
+        if (it.enabled && it.layer == l.id && it.drives(QStringLiteral("time"))) return true;
+    return false;
+}
+
+// Source › Time drives a media (a timeline, a random wave, an interaction that follows a Timecode): where it is and where it is told to be.
+// Within two frames (at least 50 ms) and moving as it plays, the media is left to run, sound included, and is put right only when it
+// drifts; a target that stands still, or goes another way or another speed, is a scrub: the media goes to it every frame, and its sound
+// is held. The speed is measured over a quarter of a second; the first frame of a drive counts as locked when it plays. Not written this
+// frame: nothing is done, the media goes on from where it is. Returns true while scrubbing (the clock does not advance).
+bool Engine::chaseTime(Layer &l)
+{
+    Layer::TimeChase &c = l.chase;
+    if (!c.armed || !l.hasTransport()) return false;
+    if (c.fresh) {
+        c.fresh = false;
+        c.hasDriver = true;
+        c.recheck = 15;
+    } else if (--c.recheck <= 0) { // not written this frame: it stands still, or what drove it is gone
+        c.recheck = 15;
+        c.hasDriver = timeHasDriver(l);
+    }
+    if (!c.hasDriver) {
+        c.armed = c.driven = false;
+        return false;
+    }
+    const double fps = l.video ? std::max(1.0, l.video->fps()) : 25.0;
+    const double tolerance = std::max(0.05, 2.0 / fps);
+    const double want = double(l.dir) * std::abs(l.speed) * timeScale(); // seconds of the media per second
+    if (!c.driven) {
+        c.driven = true;
+        c.locked = l.playing;
+        c.winAge = 0;
+        c.winTarget = c.target;
+    } else {
+        c.winAge += m_realDt;
+        if (c.winAge >= 0.25) {
+            const double velocity = (c.target - c.winTarget) / c.winAge;
+            c.locked = l.playing && std::abs(velocity - want) <= std::max(0.15 * std::abs(want), 0.05);
+            c.winAge = 0;
+            c.winTarget = c.target;
+        }
+    }
+    const double error = c.target - l.position();
+    if (c.locked) {
+        if (std::abs(error) > tolerance) {
+            reposition(l, c.target, l.dir);
+            ++c.jumps;
+        }
+        return false;
+    }
+    if (std::abs(error) > 1e-4) {
+        reposition(l, c.target, l.dir);
+        ++c.jumps;
+    }
+    return true;
+}
+
 void Engine::updateSource(Layer &l, double dt)
 {
     // An image has no time: uploaded paused or not (its previous texture is already gone)
@@ -143,7 +210,9 @@ void Engine::updateSource(Layer &l, double dt)
     if (l.toxPlayer && l.tox.playing) l.toxPlayer->advance(m_realDt * timeScale());
     (void)dt;
     if ((l.type != SourceType::Video && l.type != SourceType::Audio) || !l.hasTransport()) return;
-    if (l.playing) {
+    // Something drives where it plays (Source › Time): the media runs on with it, or goes to it
+    const bool scrubbing = chaseTime(l);
+    if (l.playing && !scrubbing) {
         // Real time (not the clamped animation step): after a render stall, picture and sound stay together.
         l.clock += m_realDt * std::abs(l.speed) * timeScale();
         if (l.atEnd()) { // One-shot / Stop: end of the media (the end, or the start when playing backwards)
@@ -153,7 +222,7 @@ void Engine::updateSource(Layer &l, double dt)
         }
     }
     if (l.audio)
-        l.audio->setTransport(l.clock, l.playing, std::abs(l.speed) * timeScale(), l.timeline(), l.timelineId, l.audioGain(), m_frameStampNs);
+        l.audio->setTransport(l.clock, l.playing && !scrubbing, std::abs(l.speed) * timeScale(), l.timeline(), l.timelineId, l.audioGain(), m_frameStampNs);
     if (!l.video || timeScale() <= 0) return;
     if (!l.needed && !l.video->isLive()) {
         // Keep short cuts warm. After that, stop consuming the bounded queue so the decoder sleeps.
@@ -795,6 +864,7 @@ double Engine::nextDt()
     double dt = (now - m_lastNs) / 1e9;
     m_lastNs = now;
     m_frameStampNs = AudioStream::clockNs();
+    if (m_testDt > 0) dt = m_testDt; // a test steps by a fixed time
     const FrameStep step = FrameStep::fromElapsed(dt, m_threaded);
     m_realDt = step.elapsed;
     dt = step.shaderDelta;

@@ -103,7 +103,7 @@ static QString oscPath(const QString &param)
         {"flip", "spatial"},     {"soft_edge", "spatial"}, {"warp", "spatial"}, {"width", "spatial"}, {"height", "spatial"},
         {"temp", "color"},       {"tint", "color"},        {"add", "color"},    {"remove", "color"},  {"mask", "color"},
         {"speed", "source"},     {"play_mode", "source"},  {"in", "source"},    {"out", "source"},    {"play", "source"},
-        {"rewind", "source"},    {"seek", "source"},       {"playhead", "source"}, {"progress", "source"}, {"volume", "source"},
+        {"rewind", "source"},    {"seek", "source"},       {"time", "source"}, {"playhead", "source"}, {"progress", "source"}, {"volume", "source"},
         {"mute", "source"},      {"synth", "source"},      {"param", "source"}};
     const QString group = tab.value(param.section('/', 0, 0));
     return group.isEmpty() ? param : group + '/' + param;
