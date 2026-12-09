@@ -38,6 +38,7 @@ static const QColor kOutlineOther(255, 255, 255, 70);
 static const QColor kGrid(255, 255, 255, 110);
 static const QColor kViewport(120, 190, 255, 230);
 static const QColor kGuide(255, 70, 200, 230);
+static const QColor kZone(165, 146, 240, 230); // shared mapping zones (also the outline of a layer bound to one)
 
 MappingView::MappingView(Engine *engine, QWidget *parent) : QRhiWidget(parent), m_engine(engine)
 {
@@ -671,19 +672,21 @@ void MappingView::paintScene()
         m_draw.drawLines(frames, kViewport);
     }
 
-    // Outlines of the other layers
+    // Outlines of the other layers; the mapping zones (disabled: they draw nothing) in their own color
     if (m_showAll) {
-        std::vector<float> others;
+        std::vector<float> others, zones;
         for (int i = 0; i < m_engine->layerCount(); ++i) {
             if (i == m_layer) continue;
             Layer *l = m_engine->layer(i);
-            if (l->isViewport || !l->enabled || !hasPicture(l)) continue;
+            if (l->isViewport || !hasPicture(l) || (!l->enabled && !l->isMappingZone)) continue;
             auto pts = outline(m_engine->effectiveMapping(*l), 16);
             for (QPointF &q : pts) q = outOf(i, q);
+            auto &dst = l->isMappingZone ? zones : others;
             for (size_t k = 0; k < pts.size(); ++k)
-                pushLine(others, toWidget(pts[k]), toWidget(pts[(k + 1) % pts.size()]));
+                pushLine(dst, toWidget(pts[k]), toWidget(pts[(k + 1) % pts.size()]));
         }
         m_draw.drawLines(others, kOutlineOther);
+        m_draw.drawLines(zones, kZone);
     }
 
     Mapping *m = mapping();
@@ -737,7 +740,7 @@ void MappingView::paintScene()
     // Locked layer: outline in red, no handles
     if (mappingLocked()) {
         const auto *layer = m_engine->layer(m_layer);
-        m_draw.drawLines(line, layer && m_engine->mappingZoneFor(*layer) ? QColor(165, 146, 240, 230) : QColor(230, 80, 70, 220));
+        m_draw.drawLines(line, layer && m_engine->mappingZoneFor(*layer) ? kZone : QColor(230, 80, 70, 220));
         drawPivot(false);
         return;
     }
