@@ -123,6 +123,7 @@ private:
     void useLayer(int row, const std::vector<std::pair<quint64, QString>> &candidates); // a layer dropped on the source
     QWidget *buildRoi(const LayerValues &s);
     QWidget *buildColor(const LayerValues &s);
+    QLayout *buildColorSpaceRow(const LayerValues &s); // pinned under the speed
     QLayout *buildSpeedRow(const LayerValues &s);     // the media speed row, pinned in the strip under the opacity
     QWidget *buildStrip(const LayerValues &s);       // the Composite strip, pinned under the header
     QWidget *buildCompositing(const LayerValues &s); // the Composite tab
@@ -209,7 +210,6 @@ private:
     QPointer<QWidget> m_fx3dDetail;
     QPointer<SliderField> m_position, m_speed;
     QPointer<QComboBox> m_sourceColorSpace;
-    QPointer<QLabel> m_sourceColorStatus;
     QPointer<RangeField> m_loop;
     QPointer<QButtonGroup> m_playButtons;
     QPointer<QComboBox> m_roiMode;

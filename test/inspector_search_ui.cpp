@@ -12,6 +12,8 @@
 #include "Widgets.h"
 #include <QAbstractButton>
 #include <QApplication>
+#include <QFrame>
+#include <QComboBox>
 #include <QFile>
 #include <QFormLayout>
 #include <QTemporaryDir>
@@ -185,11 +187,15 @@ int main(int argc, char **argv)
         };
         check(shown("brightness") && shown("hue"), "the shader's two inputs have their rows");
         {
-            pxs::FoldBox *colorSpace = nullptr;
-            for (auto *box : inspector.findChildren<QGroupBox *>())
-                if (box->title() == QLatin1String("Color space")) colorSpace = dynamic_cast<pxs::FoldBox *>(box);
-            check(colorSpace && colorSpace->folded() && colorSpace->maximumHeight() >= 28,
-                  "a folded box keeps the height of its title row in the pages' look");
+            auto *strip = inspector.findChild<QFrame *>("compositeStrip");
+            auto *colorSpace = inspector.findChild<QComboBox *>("sourceColorSpace");
+            check(strip && colorSpace && strip->isAncestorOf(colorSpace), "the colour space is pinned in the strip, under the opacity");
+            bool speed = false;
+            for (auto *l : strip ? strip->findChildren<QLabel *>() : QList<QLabel *>()) speed = speed || l->text() == QLatin1String("Speed");
+            check(speed, "an ISF generator has its speed in the strip");
+            for (auto *l : inspector.findChildren<QLabel *>()) // and nowhere else
+                if (l->text() == QLatin1String("Speed") && !(strip && strip->isAncestorOf(l))) speed = false;
+            check(speed, "its speed is not repeated in the Source tab");
         }
         auto *search = inspector.findChild<QLineEdit *>("inspectorSearch");
         search->setText("hue");
@@ -223,10 +229,14 @@ int main(int argc, char **argv)
             for (int t = 0; t < tabs->count(); ++t)
                 if (tabs->tabText(t) == "Spatial") tabs->setCurrentIndex(t);
         pump();
+        if (std::getenv("NYXMAP_LIST_SHEETS"))
+            for (auto *g : inspector.findChildren<QGroupBox *>())
+                std::printf("  BOX [%s] folded=%d visible=%d h=%d max=%d enabled=%d\n", qPrintable(g->title()), dynamic_cast<pxs::FoldBox *>(g) ? dynamic_cast<pxs::FoldBox *>(g)->folded() : -1,
+                            g->isVisible(), g->height(), g->maximumHeight(), g->isEnabled());
         bool placed = false;
         for (QLabel *l : inspector.findChildren<QLabel *>("foldSummary"))
-            placed |= l->isVisible() && l->width() > 20 && l->geometry().right() < l->parentWidget()->width() - 20;
-        check(placed, "a summary shows on its box's title row, left of the chevron");
+            placed |= l->isVisible() && l->width() > 20 && l->geometry().left() > 40 && l->geometry().right() <= l->parentWidget()->width();
+        check(placed, "a summary shows on its box's title row, after the chevron and the title");
         if (!shots.isEmpty()) inspector.grab().save(QString::fromLocal8Bit(shots) + "/inspector-viewport.png");
     }
 

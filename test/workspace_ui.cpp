@@ -1176,7 +1176,7 @@ int main(int argc, char **argv)
             // In the header pinned above the inspector's scroll area
             auto *note = inspector->pinnedHeader()->findChild<QLabel *>("multiSelectionNote");
             check(note && note->isVisible(), "inspector says the edit applies to the whole selection");
-            auto *sourceSpace = inspector->findChild<QComboBox *>("sourceColorSpace");
+            auto *sourceSpace = inspector->pinnedHeader()->findChild<QComboBox *>("sourceColorSpace"); // pinned under the opacity
             check(sourceSpace && sourceSpace->findData("displayp3") >= 0, "source interpretation control is present");
             if (sourceSpace) {
                 const int p3 = sourceSpace->findData("displayp3");

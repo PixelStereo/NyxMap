@@ -459,7 +459,7 @@ public:
         opt.textAlignment = Qt::AlignLeft;
         opt.subControls = QStyle::SC_GroupBoxFrame | QStyle::SC_GroupBoxLabel | QStyle::SC_GroupBoxContents;
         const QRect title = m_box->style()->subControlRect(QStyle::CC_GroupBox, &opt, QStyle::SC_GroupBoxLabel, m_box);
-        const int left = title.right() + 12, right = m_box->width() - 28; // the chevron is drawn at width() - 14
+        const int left = title.right() + 12, right = m_box->width() - 6; // the chevron stands before the title
         const QString full = m_label->property("summary").toString();
         m_label->setText(m_label->fontMetrics().elidedText(full, Qt::ElideRight, std::max(0, right - left)));
         m_label->setGeometry(left, title.top(), std::max(0, right - left), title.height());
@@ -903,7 +903,6 @@ void LayerInspector::rebuild()
     m_tcTransport.reset();
     m_clockUi.reset();
     m_sourceColorSpace = nullptr;
-    m_sourceColorStatus = nullptr;
     m_streamState = nullptr;
     if (m_content) {
         m_content->hide();
@@ -1896,43 +1895,6 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
     });
     if (!s.error.isEmpty()) v->addWidget(errorLabel(s.error));
 
-    if (s.type == SourceType::Image || s.type == SourceType::Video || s.type == SourceType::Input ||
-        s.type == SourceType::Isf || s.type == SourceType::Text || s.type == SourceType::Web || s.type == SourceType::Tox) {
-        auto *csBox = new pxs::FoldBox(QStringLiteral("Color space"), true); // folded: "Auto" is right most of the time
-        auto *csv = new QVBoxLayout(csBox);
-        auto *row = new QHBoxLayout;
-        auto *pick = new QComboBox;
-        pick->setObjectName(QStringLiteral("sourceColorSpace"));
-        m_sourceColorSpace = pick;
-        const auto keys = sourceColorSpaceKeys(), labels = sourceColorSpaceLabels();
-        for (int i = 0; i < keys.size(); ++i) pick->addItem(labels[i], keys[i]);
-        pick->setCurrentIndex(std::max(0, pick->findData(s.sourceColorSpace)));
-        pick->setEnabled(!m_locked);
-        pick->setToolTip(QStringLiteral("Interpret the source RGB in this space, then convert to sRGB before Color, FX and compositing. "
-                                       "This changes pixels; it does not edit the file's profile. SDR only."));
-        auto *label = new ResetLabel(QStringLiteral("Color space"), [this] {
-            setValue("source/color_space", "auto", "Reset Source Color Space");
-            rebuild();
-        });
-        row->addWidget(label);
-        row->addWidget(pick, 1);
-        csv->addLayout(row);
-        auto *status = new QLabel(s.sourceColorStatus);
-        m_sourceColorStatus = status;
-        status->setObjectName(QStringLiteral("sourceColorStatus"));
-        status->setWordWrap(true);
-        status->setTextFormat(Qt::PlainText);
-        theme::setRole(status, "hint");
-        csv->addWidget(status);
-        v->addWidget(csBox);
-        setFoldSummary(csBox, pick->currentText());
-        connect(pick, &QComboBox::activated, this, [this, pick, csBox](int i) {
-            setFoldSummary(csBox, pick->itemText(i));
-            setValue("source/color_space", pick->itemData(i).toString(), "Change Source Color Space");
-            refreshDynamic();
-            emit layerChanged();
-        });
-    }
 
     // Transition when a snapshot gives this layer another source (a sound: its levels cross, nothing to choose; a 3D
     // object has no picture of its own)
@@ -1970,7 +1932,7 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
 
     // Its speed: the media's (below 0 backwards), or the pace of the generator's time; a click on its name puts it back
     if ((s.type == SourceType::Video && s.hasVideo) || (s.type == SourceType::Audio && s.hasAudio)) {
-        if (!(s.type == SourceType::Video && s.hasVideo)) // a video speed is pinned under its opacity
+        if (s.type == SourceType::Audio) // a picture's speed is pinned under its opacity
             v->addLayout(buildSpeedRow(s));
         // It follows a Timecode: its first frame is where the clock reads Start; the clock ahead or behind, the media goes with it
         {
@@ -2035,26 +1997,6 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
             connect(pick, qOverload<int>(&QComboBox::activated), this, [apply](int) { apply(QStringLiteral("Follow Timecode")); });
             connect(start, &QLineEdit::editingFinished, this, [apply] { apply(QStringLiteral("Change Timecode Start")); });
         }
-    } else if (s.type == SourceType::Isf && s.hasGenerator) {
-        auto *row = new QHBoxLayout;
-        m_genSpeed = new SliderField;
-        m_genSpeed->setRange(0, 10);
-        m_genSpeed->setDecimals(2);
-        m_genSpeed->setSingleStep(0.05);
-        m_genSpeed->setTicks(10);
-        m_genSpeed->setSnaps({1});
-        m_genSpeed->setValue(s.genSpeed);
-        m_genSpeed->setToolTip(QStringLiteral("Speed of the shader's time (1 = normal, 0 = stopped)"));
-        auto setSpeed = [this](double v) { setValue(QStringLiteral("speed"), v, QStringLiteral("Change Speed")); };
-        auto *label = new ResetLabel(QStringLiteral("Speed"), [this, setSpeed] {
-            m_genSpeed->setValue(1);
-            setSpeed(1);
-        });
-        m_animate->attach({label, m_genSpeed}, {QStringLiteral("speed")});
-        row->addWidget(label);
-        row->addWidget(m_genSpeed, 1);
-        v->addLayout(row);
-        connect(m_genSpeed, &SliderField::valueEdited, this, setSpeed);
     }
     return g;
 }
@@ -4004,6 +3946,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
 QWidget *LayerInspector::buildRoi(const LayerValues &s)
 {
     auto *box = new QGroupBox;
+    theme::setRole(box, "flat"); // no title: no rule, no room for one
     auto *v = new QVBoxLayout(box);
     auto *head = new QHBoxLayout;
     auto *title = new ResetLabel(QStringLiteral("<b>ROI</b>"), [this] {
@@ -4215,6 +4158,7 @@ QWidget *LayerInspector::buildColor(const LayerValues &s)
     // Balance first, as in DaVinci Resolve: temperature (blue / yellow) and tint (green / magenta)
     {
         auto *box = new QGroupBox;
+    theme::setRole(box, "flat"); // no title: no rule, no room for one
         auto *grid = new QGridLayout(box);
         grid->addWidget(new QLabel(QStringLiteral("<b>Balance</b>")), 0, 0, 1, 4);
         struct Def {
@@ -4383,6 +4327,28 @@ static QToolButton *stripChip(const QString &objectName, const QString &tip)
 // Its speed row: the media speed (below 0 backwards); a click on its name puts it back
 QLayout *LayerInspector::buildSpeedRow(const LayerValues &s)
 {
+    if (s.type == SourceType::Isf) { // the shader's time
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        m_genSpeed = new SliderField;
+        m_genSpeed->setRange(0, 10);
+        m_genSpeed->setDecimals(2);
+        m_genSpeed->setSingleStep(0.05);
+        m_genSpeed->setTicks(10);
+        m_genSpeed->setSnaps({1});
+        m_genSpeed->setValue(s.genSpeed);
+        m_genSpeed->setToolTip(QStringLiteral("Speed of the shader's time (1 = normal, 0 = stopped)"));
+        auto setSpeed = [this](double v) { setValue(QStringLiteral("speed"), v, QStringLiteral("Change Speed")); };
+        auto *label = new ResetLabel(QStringLiteral("Speed"), [this, setSpeed] {
+            m_genSpeed->setValue(1);
+            setSpeed(1);
+        });
+        m_animate->attach({label, m_genSpeed}, {QStringLiteral("speed")});
+        label->setMinimumWidth(88); // the column of the strip
+        row->addWidget(label);
+        row->addWidget(m_genSpeed, 1);
+        return row;
+    }
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     m_speed = new SliderField;
@@ -4401,11 +4367,47 @@ QLayout *LayerInspector::buildSpeedRow(const LayerValues &s)
         m_speed->setValue(100);
     });
     m_animate->attach({label, m_speed}, {QStringLiteral("speed")});
-    label->setMinimumWidth(56); // aligned with the opacity above
+    label->setMinimumWidth(88); // the column of the strip
     row->addWidget(label);
     row->addWidget(m_speed, 1);
     connect(m_speed, &SliderField::valueEdited, this, [this](double pct) {
         setValue(QStringLiteral("speed"), pct / 100.0, QStringLiteral("Change Speed"));
+        emit layerChanged();
+    });
+    return row;
+}
+
+// What the colour space choice says: the state of the source, then what the choice does
+static QString colorSpaceTip(const QString &status)
+{
+    return (status.isEmpty() ? QString() : status + QStringLiteral("\n\n")) +
+           QStringLiteral("Interpret the source RGB in this space, then convert to sRGB before Color, FX and compositing. "
+                          "This changes pixels; it does not edit the file's profile. SDR only.");
+}
+
+// Its colour space: how the source RGB is read (Auto: its own profile), pinned under the opacity and the speed
+QLayout *LayerInspector::buildColorSpaceRow(const LayerValues &s)
+{
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    auto *pick = new QComboBox;
+    pick->setObjectName(QStringLiteral("sourceColorSpace"));
+    m_sourceColorSpace = pick;
+    const auto keys = sourceColorSpaceKeys(), labels = sourceColorSpaceLabels();
+    for (int i = 0; i < keys.size(); ++i) pick->addItem(labels[i], keys[i]);
+    pick->setCurrentIndex(std::max(0, pick->findData(s.sourceColorSpace)));
+    pick->setEnabled(!m_locked);
+    pick->setToolTip(colorSpaceTip(s.sourceColorStatus));
+    auto *label = new ResetLabel(QStringLiteral("Color space"), [this] {
+        setValue("source/color_space", "auto", "Reset Source Color Space");
+        rebuild();
+    });
+    label->setMinimumWidth(88); // the column of the strip
+    row->addWidget(label);
+    row->addWidget(pick, 1);
+    connect(pick, &QComboBox::activated, this, [this, pick](int i) {
+        setValue("source/color_space", pick->itemData(i).toString(), "Change Source Color Space");
+        refreshDynamic();
         emit layerChanged();
     });
     return row;
@@ -4435,7 +4437,7 @@ QWidget *LayerInspector::buildStrip(const LayerValues &s)
         opacity->setValue(100);
         setValue(QStringLiteral("opacity"), 1.0, QStringLiteral("Change Opacity"));
     });
-    opacityLabel->setMinimumWidth(56);
+    opacityLabel->setMinimumWidth(88); // the column of the strip
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->addWidget(opacityLabel);
@@ -4443,7 +4445,11 @@ QWidget *LayerInspector::buildStrip(const LayerValues &s)
     v->addLayout(row);
     m_animate->attach({opacityLabel, opacity}, {QStringLiteral("opacity")});
     connect(opacity, &SliderField::valueEdited, this, [this](double x) { setValue(QStringLiteral("opacity"), x / 100.0, QStringLiteral("Change Opacity")); });
-    if (s.type == SourceType::Video && s.hasVideo && !s.isViewport) v->addLayout(buildSpeedRow(s));
+    if (!s.isViewport && ((s.type == SourceType::Video && s.hasVideo) || (s.type == SourceType::Isf && s.hasGenerator)))
+        v->addLayout(buildSpeedRow(s));
+    if (!s.isViewport && (s.type == SourceType::Image || s.type == SourceType::Video || s.type == SourceType::Input ||
+                          s.type == SourceType::Isf || s.type == SourceType::Text || s.type == SourceType::Web || s.type == SourceType::Tox))
+        v->addLayout(buildColorSpaceRow(s));
     if (s.isViewport) return strip; // drawn onto nothing: no blend, no matte, no routing
 
     auto *chips = new QHBoxLayout;
@@ -4530,7 +4536,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(10);
 
-    auto *mix = new pxs::FoldBox(QStringLiteral("Blend Mode"));
+    auto *mix = new QGroupBox(QStringLiteral("Blend Mode"));
     auto *mixForm = new QFormLayout(mix);
     auto *grid = new QWidget;
     grid->setObjectName(QStringLiteral("blendModes"));
@@ -4572,7 +4578,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
     });
     v->addWidget(mix);
 
-    auto *matteBox = new pxs::FoldBox(QStringLiteral("Track Matte"));
+    auto *matteBox = new QGroupBox(QStringLiteral("Track Matte"));
     auto *mv = new QVBoxLayout(matteBox);
     m_matte = new MattePanel(m_engine, m_undo, s.id, m_locked);
     connect(m_matte, &MattePanel::edited, this, [this] {
@@ -4582,7 +4588,7 @@ QWidget *LayerInspector::buildCompositing(const LayerValues &s)
     mv->addWidget(m_matte);
     v->addWidget(matteBox);
 
-    auto *routes = new pxs::FoldBox(QStringLiteral("Appears In"));
+    auto *routes = new QGroupBox(QStringLiteral("Appears In"));
     auto *rv = new QVBoxLayout(routes);
     rv->addWidget(buildViewports(s));
     v->addWidget(routes);
@@ -6301,6 +6307,7 @@ QWidget *LayerInspector::build3d(const QStringList &prefixes, const QStringList 
         if (!form || category != section) {
             section = category;
             auto *box = new QGroupBox;
+    theme::setRole(box, "flat"); // no title: no rule, no room for one
             QStringList paths;
             for (const auto &param : params)
                 if (param.label.section(QStringLiteral(" › "), 0, 0) == category) paths << param.path;
@@ -6479,7 +6486,7 @@ void LayerInspector::refreshDynamic()
         }
     }
 
-    if (m_sourceColorSpace || m_sourceColorStatus) {
+    if (m_sourceColorSpace) {
         QString space, status;
         {
             Engine::Lock lock(&m_engine->mutex());
@@ -6488,11 +6495,11 @@ void LayerInspector::refreshDynamic()
                 status = sourceColorStatus(*l);
             }
         }
-        if (m_sourceColorSpace && !m_sourceColorSpace->view()->isVisible()) {
+        if (!m_sourceColorSpace->view()->isVisible()) {
             const QSignalBlocker blocker(m_sourceColorSpace);
             m_sourceColorSpace->setCurrentIndex(m_sourceColorSpace->findData(space));
         }
-        if (m_sourceColorStatus) m_sourceColorStatus->setText(status);
+        if (m_sourceColorSpace) m_sourceColorSpace->setToolTip(colorSpaceTip(status));
     }
     // The fields show the values as they move (a snapshot's fade), unless Settings keeps them still until it is over
     const bool follow = SettingsPanel::followFades() || !m_engine->isFading();

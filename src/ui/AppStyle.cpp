@@ -134,7 +134,9 @@ QAbstractSpinBox[state="modified"] { color:@warn; }
 /* The pages: flat sections (a rule and a title, no frame), one aligned column of names in every form */
 QWidget[role="pages"] QGroupBox { font-weight:600; border:0; border-top:1px solid @midlight; border-radius:0; margin-top:26px; padding-top:4px; }
 QWidget[role="pages"] QGroupBox::title { subcontrol-origin:margin; subcontrol-position:top left; left:0px; top:7px; padding:0; color:@text; }
+QWidget[role="pages"] QGroupBox[foldBox="true"]::title { left:16px; } /* room for the chevron before the title */
 QWidget[role="pages"] QGroupBox[title=""] { margin-top:4px; border-top:0; padding-top:0; }
+QWidget[role="pages"] QGroupBox[role="flat"] { margin-top:4px; border-top:0; padding-top:0; }
 QWidget[role="pages"] QTabWidget::pane { border:0; top:0; }
 QLabel[resetLabel="true"][state="hover"], QWidget[role="pages"] QLabel[resetLabel="true"][state="hover"] { color:@focus; text-decoration:underline; }
 QWidget[role="pages"] QLabel[resetLabel="true"] { color:@muted; }
