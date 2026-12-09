@@ -1936,6 +1936,13 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(server.handleMessage({L + "/opacity", "f", {0.25}}) && std::abs(e.layer(V + 1)->opacity - 0.25f) < 1e-6);
         CHECK(server.handleMessage({"/layer/G/layer/*/opacity", "f", {0.5}}) && std::abs(e.layer(V + 1)->opacity - 0.5f) < 1e-6);
         CHECK(server.handleMessage({L + "/color/add", "fff", {0.1, 0.2, 0.3}}) && std::abs(e.layer(V + 1)->color.add[2] - 0.3f) < 1e-6);
+        { // a colour says it is one, together and channel by channel: a client then shows a picker
+            OscNamespace ns(&e);
+            ns.refresh();
+            const QJsonObject add = ns.toJson(L + "/color/add");
+            CHECK(add.value("EXTENDED_TYPE").toArray() == QJsonArray({"color.rgb.r", "color.rgb.g", "color.rgb.b"}));
+            CHECK(add.value("CONTENTS").toObject().value("g").toObject().value("EXTENDED_TYPE").toArray() == QJsonArray({"color.rgb.g"}));
+        }
         CHECK(server.handleMessage({L + "/color/temp", "f", {-2000.0}}) && e.layer(V + 1)->color.temp == -2000.0f);
         CHECK(server.handleMessage({L + "/color/tint", "f", {500.0}}) && e.layer(V + 1)->color.tint == 100.0f); // clipped
         CHECK(server.handleMessage({L + "/roi/left", "f", {0.25}}) && std::abs(e.layer(V + 1)->roi.left() - 0.25) < 1e-9);
