@@ -4314,6 +4314,14 @@ static void polishPages(QWidget *root)
             if (QLayoutItem *item = form->itemAt(r, QFormLayout::LabelRole); item && item->widget())
                 item->widget()->setMinimumWidth(88);
     }
+    // A folded box measured its title row before the sheet reached it: measured again, with the pages' look
+    for (QGroupBox *group : root->findChildren<QGroupBox *>()) {
+        auto *box = dynamic_cast<pxs::FoldBox *>(group);
+        if (!box) continue;
+        box->style()->unpolish(box); // a box folded at its birth was polished before it had a parent: its sheet is stale
+        box->style()->polish(box);
+        if (box->folded()) box->setFolded(true);
+    }
     // A row of a page made by hand (a name, then its field): its name in the same column as the forms'
     for (QHBoxLayout *row : root->findChildren<QHBoxLayout *>()) {
         if (row->count() < 2 || !qobject_cast<QBoxLayout *>(row->parent())) continue;

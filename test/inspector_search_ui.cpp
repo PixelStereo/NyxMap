@@ -8,6 +8,7 @@
 #include "MappingView.h"
 #include "PreviewWorkspace.h"
 #include "LayerTable.h"
+#include <pxs/FoldBox.h>
 #include "Widgets.h"
 #include <QAbstractButton>
 #include <QApplication>
@@ -183,6 +184,13 @@ int main(int argc, char **argv)
             return false;
         };
         check(shown("brightness") && shown("hue"), "the shader's two inputs have their rows");
+        {
+            pxs::FoldBox *colorSpace = nullptr;
+            for (auto *box : inspector.findChildren<QGroupBox *>())
+                if (box->title() == QLatin1String("Color space")) colorSpace = dynamic_cast<pxs::FoldBox *>(box);
+            check(colorSpace && colorSpace->folded() && colorSpace->maximumHeight() >= 28,
+                  "a folded box keeps the height of its title row in the pages' look");
+        }
         auto *search = inspector.findChild<QLineEdit *>("inspectorSearch");
         search->setText("hue");
         pump();
