@@ -48,6 +48,29 @@ QWidget[role="banner"] { background:@alternate; border-radius:5px; }
 QWidget[role="banner"] QLabel { color:@bad; }
 QWidget[role="banner"] QToolButton { color:@bad; border:0; text-decoration:underline; background:transparent; }
 
+/* The filter pills of the layer list: one colour per kind, lit when on */
+QToolButton[role="filterPill"] { background:@button; border:1px solid @border; border-radius:8px; padding:3px 4px; }
+QToolButton[role="filterPill"]:hover { background:@midlight; }
+QToolButton[role="filterPill"][kind="All"] { color:#a3afc6; border-bottom:3px solid #a3afc6; }
+QToolButton[role="filterPill"][kind="All"]:checked { background:#a3afc6; color:@base; }
+QToolButton[role="filterPill"][kind="Video"] { color:#a598cf; border-bottom:3px solid #a598cf; }
+QToolButton[role="filterPill"][kind="Video"]:checked { background:#a598cf; color:@base; }
+QToolButton[role="filterPill"][kind="3D"] { color:#6fb9c4; border-bottom:3px solid #6fb9c4; }
+QToolButton[role="filterPill"][kind="3D"]:checked { background:#6fb9c4; color:@base; }
+QToolButton[role="filterPill"][kind="Audio"] { color:#62ad80; border-bottom:3px solid #62ad80; }
+QToolButton[role="filterPill"][kind="Audio"]:checked { background:#62ad80; color:@base; }
+QToolButton[role="filterPill"][kind="Zones"] { color:#4fae8c; border-bottom:3px solid #4fae8c; }
+QToolButton[role="filterPill"][kind="Zones"]:checked { background:#4fae8c; color:@base; }
+QToolButton[role="filterPill"][kind="ISF"] { color:#7ba2d8; border-bottom:3px solid #7ba2d8; }
+QToolButton[role="filterPill"][kind="ISF"]:checked { background:#7ba2d8; color:@base; }
+
+/* The zoom bar floating over a view */
+#zoomBar { background:rgba(20,20,22,200); border-radius:4px; }
+#zoomBar QToolButton { color:@text; min-width:24px; padding:2px 6px; background:transparent; }
+#zoomBar QToolButton:hover { background:@midlight; }
+#zoomBar QToolButton:checked { background:@fill; color:@onFill; }
+#zoomBar QLabel { color:@muted; padding:0 4px; background:transparent; }
+
 /* Weight, and a warning in a line of text */
 QLabel[role="strong"], QCheckBox[role="strong"] { font-weight:bold; }
 QLabel[role="alert"] { color:@bad; }

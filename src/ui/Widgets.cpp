@@ -990,10 +990,8 @@ bool SearchPicker::eventFilter(QObject *o, QEvent *e)
 
 ZoomBar::ZoomBar(QWidget *view, const QString &fitTip) : QWidget(view)
 {
-    setStyleSheet("QWidget { background:rgba(20,20,22,200); border-radius:4px; }"
-                  "QToolButton { color:#ddd; min-width:24px; padding:2px 6px; }"
-                  "QToolButton:hover { background:#3a3a3e; } QToolButton:checked { background:" + theme::css() + "; color:" + theme::onAccent().name() + "; }"
-                  "QLabel { color:#aaa; padding:0 4px; }");
+    setObjectName(QStringLiteral("zoomBar"));
+    setAttribute(Qt::WA_StyledBackground);
     m_row = new QHBoxLayout(this);
     m_row->setContentsMargins(3, 2, 3, 2);
     m_row->setSpacing(1);

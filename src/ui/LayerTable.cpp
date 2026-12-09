@@ -730,11 +730,8 @@ LayerTable::LayerTable(QWidget *parent) : QWidget(parent)
             pill->setToolTip(QLatin1String(pills[i].name) + QStringLiteral(": ") + QLatin1String(pills[i].tip));
             pill->setCursor(Qt::PointingHandCursor);
             pill->setFixedSize(38, 28); // six symbols side by side, whatever the panel's width
-            const QString c = QLatin1String(pills[i].colour);
-            pill->setStyleSheet(QStringLiteral("QToolButton { background:#35353b; color:%1; border:1px solid #4a4a52; border-bottom:3px solid %1; "
-                                               "border-radius:8px; padding:3px 4px; }"
-                                               "QToolButton:hover { background:#404048; }"
-                                               "QToolButton:checked { background:%1; color:#16161b; }").arg(c));
+            pill->setProperty("kind", QLatin1String(pills[i].name)); // its colour comes from the style sheet
+            theme::setRole(pill, "filterPill");
             buttons->addButton(pill, i);
             row->addWidget(pill);
             m_filterPills[size_t(i)] = pill;
