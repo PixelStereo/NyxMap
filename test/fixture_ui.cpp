@@ -5,7 +5,8 @@
 #include "Engine.h"
 #include "FixtureOverlay.h"
 #include <pxs/Devices.h>
-#include <pxs/DevicesPanel.h>
+#include <pxs/devicemanager/Context.h>
+#include <pxs/devicemanager/DmxOutputsPage.h>
 #include "FixtureInspector.h"
 #include "FixturePanel.h"
 #include "Widgets.h"
@@ -18,6 +19,7 @@
 #include <QDir>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QKeyEvent>
@@ -69,8 +71,9 @@ int main(int argc, char **argv)
     QUndoStack undo;
     FixturePanel panel(&engine, &undo);
     FixtureInspector inspector(&engine, &undo);
-    pxs::devices::DevicesPanel outputs(&engine.devices()); // the DMX outputs, on the Ports page of a DMX output
-    outputs.setUndoStack(&undo);
+    pxs::devicemanager::Context deviceContext(engine.devices(), QStringLiteral("NyxMap"));
+    deviceContext.history.setStack(&undo); // the application's: one undo for everything
+    pxs::devicemanager::DmxOutputsPage outputs(deviceContext); // the DMX outputs, on the DMX page of the Device Manager
     MappingView view(&engine);
     view.setUndoStack(&undo);
     QObject::connect(&panel, &FixturePanel::fixtureSelected, &view, &MappingView::setFixture);
@@ -103,10 +106,10 @@ int main(int argc, char **argv)
         outs[0].enabled = false; // nothing on the network
         engine.devices().setDmxOutputs(outs);
     }
-    outputs.select(pxs::devices::Devices::dmxEndpointOf(engine.dmxOutputs()[0].id));
+    outputs.select(engine.dmxOutputs()[0].id);
     wait(100);
-    auto *outputTable = outputs.findChild<QTableWidget *>("dmxOutputsTable");
-    check(outputTable && outputTable->rowCount() == 2, "the outputs, on the Ports page");
+    auto *outputList = outputs.findChild<QListWidget *>("dmxOutputs");
+    check(outputList && outputList->count() == 2 && outputList->currentRow() == 0, "the outputs, on the DMX page");
     {
         // The selected output's settings: those of its protocol and mode only
         auto *mode = outputs.findChild<QComboBox *>("dmxOutputMode");

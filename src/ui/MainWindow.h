@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <QElapsedTimer>
 #include <QPointer>
 #include "LayerTree.h"
@@ -8,6 +9,7 @@
 #include <map>
 
 namespace pxs::devices { class DeviceManagerWindow; }
+namespace pxs::devicemanager { struct Context; }
 class Engine;
 class MappingView;
 class LayerInspector;
@@ -184,6 +186,7 @@ private:
     QDockWidget *m_consoleDock = nullptr; // the Console, below
     CompositionPanel *m_composition = nullptr;
     SettingsPanel *m_settings = nullptr;
+    std::unique_ptr<pxs::devicemanager::Context> m_deviceContext; // before the window: the pages use it
     pxs::devices::DeviceManagerWindow *m_deviceWindow = nullptr;
     FixturePanel *m_fixtures = nullptr;
     FixtureInspector *m_fixtureInspector = nullptr;

@@ -41,7 +41,12 @@
 #include "SettingsPanel.h"
 #include "FixturePanel.h"
 #include "FixtureInspector.h"
-#include <pxs/DevicesPanel.h>
+#include <pxs/devicemanager/Context.h>
+#include <pxs/devicemanager/DmxOutputsPage.h>
+#include <pxs/devicemanager/Manager.h>
+#include <pxs/devicemanager/Pages.h>
+#include <pxs/devicemanager/PortsPage.h>
+#include <pxs/devicemanager/RailIcons.h>
 #include <pxs/DeviceManagerWindow.h>
 #include "Widgets.h"
 
@@ -450,14 +455,58 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(fixtureNext, &QToolButton::clicked, this, [this] { stepFixturePicker(1); });
     connect(m_engine, &Engine::fixturesChanged, this, [this] { refreshFixturePicker(); });
     connect(m_fixtureInspector, &FixtureInspector::projectEdited, this, &MainWindow::markDirty);
-    // The Device Manager: its pages in a window of its own (Window > Device Manager)
-    auto *deviceTabs = new QTabWidget;
-    deviceTabs->setObjectName(QStringLiteral("showDevices"));
-    auto *devicesPanel = new pxs::devices::DevicesPanel(&m_engine->devices(),
-        QStringLiteral("Choose a device address in an interaction's target menu. The DMX outputs are the ports of the Ports tab."));
-    devicesPanel->setUndoStack(m_undo);
-    deviceTabs->addTab(devicesPanel, QStringLiteral("Devices"));
-    m_deviceWindow = new pxs::devices::DeviceManagerWindow(this, deviceTabs);
+    // The Device Manager: the manager of every PixelStereo application, in a window of its own (Window > Device Manager). The history of the
+    // manager is the application's: one undo for everything the user does. Its pages: the addresses, the ports of the machine, and the DMX
+    // outputs the devices keep (the engine sends its own DMX, so there is no grid to send by hand). The clocks stay the engine's own
+    // (the Timecode outputs of the Timeline), as the DMX fixtures are the Fixtures tab's
+    m_deviceContext = std::make_unique<pxs::devicemanager::Context>(m_engine->devices(), QStringLiteral("NyxMap"));
+    m_deviceContext->history.setStack(m_undo);
+    auto *deviceManager = new pxs::devicemanager::Manager(*m_deviceContext);
+    {
+        using pxs::devicemanager::Kind;
+        namespace icons = pxs::devicemanager::railicons;
+        auto &devices = m_engine->devices();
+        const auto count = [&devices](Kind kind) {
+            return [&devices, kind] {
+                int n = 0;
+                for (const auto *d : devices.all()) n += d->kind == kind;
+                return n;
+            };
+        };
+        const auto online = [&devices](Kind kind) {
+            return [&devices, kind] {
+                for (const auto *d : devices.all()) {
+                    if (d->kind != kind) continue;
+                    if (devices.online(d->id)) return true;
+                    for (const auto &p : d->patches)
+                        if (devices.patchOnline(p)) return true;
+                }
+                return false;
+            };
+        };
+        deviceManager->addPage({tr("OSC"), tr("Receivers to send messages to"), icons::osc, new pxs::devicemanager::OscPage(*m_deviceContext), Kind::Osc,
+                                tr("Nothing is sent to an OSC device."), count(Kind::Osc), online(Kind::Osc)});
+        deviceManager->addPage({tr("OSCQuery"), tr("Servers found on the network, their values and controls"), icons::oscquery,
+                                new pxs::devicemanager::OscQueryPage(*m_deviceContext), Kind::OscQuery,
+                                tr("The trees of the servers are not shown, and nothing is written to them."), count(Kind::OscQuery), online(Kind::OscQuery)});
+        deviceManager->addPage({tr("MIDI"), tr("Devices, the ports they are on, and what comes in"), icons::midi,
+                                new pxs::devicemanager::MidiPage(*m_deviceContext), Kind::Midi,
+                                tr("Nothing is sent to MIDI and no input is heard. The ports stay declared."), count(Kind::Midi), online(Kind::Midi)});
+        deviceManager->addPage({tr("DMX"), tr("Art-Net and sACN outputs"), icons::dmx, new pxs::devicemanager::DmxOutputsPage(*m_deviceContext), std::nullopt,
+                                QString(), // the engine sends its own DMX: the rail cannot mute it
+                                [&devices] { return int(devices.dmxOutputs().size()); },
+                                [&devices] {
+                                    for (const auto &o : devices.dmxOutputs())
+                                        if (o.enabled) return true;
+                                    return false;
+                                }});
+        deviceManager->addPage({tr("Ports"), tr("Every port: the machine's, and the DMX outputs"), icons::ports,
+                                new pxs::devicemanager::PortsPage(*m_deviceContext), std::nullopt, QString(),
+                                [&devices] { return int(devices.endpoints().size()); }, {}});
+        deviceManager->showPage(0);
+    }
+    deviceManager->setObjectName(QStringLiteral("showDevices"));
+    m_deviceWindow = new pxs::devices::DeviceManagerWindow(this, deviceManager);
     connect(m_engine, &Engine::deviceConfigurationChanged, this, &MainWindow::markDirty);
     m_settings = new SettingsPanel(m_engine);
     m_settingsTab = scrolled(m_settings);
@@ -1199,6 +1248,9 @@ void MainWindow::showEvent(QShowEvent *e)
 MainWindow::~MainWindow()
 {
     qApp->removeEventFilter(this);
+    delete m_deviceWindow; // its pages use the context of the device manager
+    m_deviceWindow = nullptr;
+    m_deviceContext.reset();
     // The undo stack is a child, deleted after this window's members: it clears itself (indexChanged) when
     // deleted, which must not reach this window's slots (they use members already destroyed, m_binTimer…)
     m_undo->disconnect(this);
