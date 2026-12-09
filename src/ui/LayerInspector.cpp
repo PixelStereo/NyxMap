@@ -1898,6 +1898,8 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
 
     if (s.type == SourceType::Image || s.type == SourceType::Video || s.type == SourceType::Input ||
         s.type == SourceType::Isf || s.type == SourceType::Text || s.type == SourceType::Web || s.type == SourceType::Tox) {
+        auto *csBox = new pxs::FoldBox(QStringLiteral("Color space"), true); // folded: "Auto" is right most of the time
+        auto *csv = new QVBoxLayout(csBox);
         auto *row = new QHBoxLayout;
         auto *pick = new QComboBox;
         pick->setObjectName(QStringLiteral("sourceColorSpace"));
@@ -1914,15 +1916,18 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
         });
         row->addWidget(label);
         row->addWidget(pick, 1);
-        v->addLayout(row);
+        csv->addLayout(row);
         auto *status = new QLabel(s.sourceColorStatus);
         m_sourceColorStatus = status;
         status->setObjectName(QStringLiteral("sourceColorStatus"));
         status->setWordWrap(true);
         status->setTextFormat(Qt::PlainText);
         theme::setRole(status, "hint");
-        v->addWidget(status);
-        connect(pick, &QComboBox::activated, this, [this, pick](int i) {
+        csv->addWidget(status);
+        v->addWidget(csBox);
+        setFoldSummary(csBox, pick->currentText());
+        connect(pick, &QComboBox::activated, this, [this, pick, csBox](int i) {
+            setFoldSummary(csBox, pick->itemText(i));
             setValue("source/color_space", pick->itemData(i).toString(), "Change Source Color Space");
             refreshDynamic();
             emit layerChanged();
@@ -1965,30 +1970,8 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
 
     // Its speed: the media's (below 0 backwards), or the pace of the generator's time; a click on its name puts it back
     if ((s.type == SourceType::Video && s.hasVideo) || (s.type == SourceType::Audio && s.hasAudio)) {
-        auto *row = new QHBoxLayout;
-        m_speed = new SliderField;
-        m_speed->setRange(-200, 200);      // the bar: the speeds actually used
-        m_speed->setTypedRange(-800, 800); // faster or more backwards: typed
-        m_speed->setDecimals(0);
-        m_speed->setSuffix(QStringLiteral(" %"));
-        m_speed->setSingleStep(5);
-        m_speed->setOrigin(0); // the fill grows either side of a standstill
-        m_speed->setTicks(8);
-        m_speed->setSnaps({-200, -100, 0, 100, 200});
-        m_speed->setValue(s.speed * 100);
-        m_speed->setToolTip(QStringLiteral("Playback speed — below 0 the media plays backwards, 100 % is its own rate"));
-        auto *label = new ResetLabel(QStringLiteral("Speed"), [this] {
-            setValue(QStringLiteral("speed"), 1.0, QStringLiteral("Change Speed"));
-            m_speed->setValue(100);
-        });
-        m_animate->attach({label, m_speed}, {QStringLiteral("speed")});
-        row->addWidget(label);
-        row->addWidget(m_speed, 1);
-        v->addLayout(row);
-        connect(m_speed, &SliderField::valueEdited, this, [this](double pct) {
-            setValue(QStringLiteral("speed"), pct / 100.0, QStringLiteral("Change Speed"));
-            emit layerChanged();
-        });
+        if (!(s.type == SourceType::Video && s.hasVideo)) // a video speed is pinned under its opacity
+            v->addLayout(buildSpeedRow(s));
         // It follows a Timecode: its first frame is where the clock reads Start; the clock ahead or behind, the media goes with it
         {
             std::vector<std::pair<quint64, QString>> clocks;
@@ -4379,6 +4362,37 @@ static QToolButton *stripChip(const QString &objectName, const QString &tip)
     return chip;
 }
 
+// Its speed row: the media speed (below 0 backwards); a click on its name puts it back
+QLayout *LayerInspector::buildSpeedRow(const LayerValues &s)
+{
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    m_speed = new SliderField;
+    m_speed->setRange(-200, 200);      // the bar: the speeds actually used
+    m_speed->setTypedRange(-800, 800); // faster or more backwards: typed
+    m_speed->setDecimals(0);
+    m_speed->setSuffix(QStringLiteral(" %"));
+    m_speed->setSingleStep(5);
+    m_speed->setOrigin(0); // the fill grows either side of a standstill
+    m_speed->setTicks(8);
+    m_speed->setSnaps({-200, -100, 0, 100, 200});
+    m_speed->setValue(s.speed * 100);
+    m_speed->setToolTip(QStringLiteral("Playback speed — below 0 the media plays backwards, 100 % is its own rate"));
+    auto *label = new ResetLabel(QStringLiteral("Speed"), [this] {
+        setValue(QStringLiteral("speed"), 1.0, QStringLiteral("Change Speed"));
+        m_speed->setValue(100);
+    });
+    m_animate->attach({label, m_speed}, {QStringLiteral("speed")});
+    label->setMinimumWidth(56); // aligned with the opacity above
+    row->addWidget(label);
+    row->addWidget(m_speed, 1);
+    connect(m_speed, &SliderField::valueEdited, this, [this](double pct) {
+        setValue(QStringLiteral("speed"), pct / 100.0, QStringLiteral("Change Speed"));
+        emit layerChanged();
+    });
+    return row;
+}
+
 // The Composite strip, pinned under the header: its opacity (a viewport: that alone), then what blends it, each a click
 // away from the Composite tab
 QWidget *LayerInspector::buildStrip(const LayerValues &s)
@@ -4411,6 +4425,7 @@ QWidget *LayerInspector::buildStrip(const LayerValues &s)
     v->addLayout(row);
     m_animate->attach({opacityLabel, opacity}, {QStringLiteral("opacity")});
     connect(opacity, &SliderField::valueEdited, this, [this](double x) { setValue(QStringLiteral("opacity"), x / 100.0, QStringLiteral("Change Opacity")); });
+    if (s.type == SourceType::Video && s.hasVideo && !s.isViewport) v->addLayout(buildSpeedRow(s));
     if (s.isViewport) return strip; // drawn onto nothing: no blend, no matte, no routing
 
     auto *chips = new QHBoxLayout;

@@ -123,6 +123,7 @@ private:
     void useLayer(int row, const std::vector<std::pair<quint64, QString>> &candidates); // a layer dropped on the source
     QWidget *buildRoi(const LayerValues &s);
     QWidget *buildColor(const LayerValues &s);
+    QLayout *buildSpeedRow(const LayerValues &s);     // the media speed row, pinned in the strip under the opacity
     QWidget *buildStrip(const LayerValues &s);       // the Composite strip, pinned under the header
     QWidget *buildCompositing(const LayerValues &s); // the Composite tab
     void refreshStrip();                             // its chips follow the blend, the matte, the viewports
