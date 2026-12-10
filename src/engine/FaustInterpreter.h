@@ -1,7 +1,7 @@
 #pragma once
+#include <pxs/faust/Processor.h>
 #include <QString>
 #include <memory>
-class dsp;
-// Compile outside the device callback. The implementation loads libfaust locally
-// through its C ABI so compiler LLVM symbols cannot interpose on graphics drivers.
-std::unique_ptr<dsp> compileFaustProgram(const QString &source, const QString &directory, QString *error);
+// A user's .dsp through pxs-faust, with the libfaust of this build. Compile outside the device callback.
+std::unique_ptr<pxs::faust::Processor> compileFaustProgram(const QString &source, const QString &directory, int rate,
+                                                           QString *error);

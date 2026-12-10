@@ -125,16 +125,13 @@ add_library(nyxmap_engine STATIC
   src/engine/LayerParams.cpp
 )
 target_include_directories(nyxmap_engine PUBLIC src/engine)
-target_include_directories(nyxmap_engine SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/third_party/faust/architecture")
-# Built-in Faust instruments use portable generated C++; the optional interpreter
-# enables arbitrary user .dsp files without any compilation in the audio callback.
+# Faust is pxs-faust's: built-in instruments are portable generated C++; with libfaust installed, arbitrary user .dsp files
+# load too, without any compilation in the audio callback.
 option(NYXMAP_FAUST_COMPILER "Compile user Faust .dsp generators with libfaust" ON)
 if(NYXMAP_FAUST_COMPILER)
-  find_path(FAUST_COMPILER_INCLUDE_DIR faust/dsp/interpreter-dsp.h)
   find_library(FAUST_COMPILER_LIBRARY NAMES faust libfaust)
   find_path(FAUST_LIBRARY_PATH stdfaust.lib PATH_SUFFIXES share/faust faust)
-  if(FAUST_COMPILER_INCLUDE_DIR AND FAUST_COMPILER_LIBRARY AND FAUST_LIBRARY_PATH)
-    target_include_directories(nyxmap_engine SYSTEM PRIVATE "${FAUST_COMPILER_INCLUDE_DIR}")
+  if(FAUST_COMPILER_LIBRARY AND FAUST_LIBRARY_PATH)
     target_compile_definitions(nyxmap_engine PUBLIC NYXMAP_FAUST_COMPILER)
     target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_FAUST_LIBRARY_PATH="${FAUST_LIBRARY_PATH}" NYXMAP_FAUST_LIBRARY_FILE="${FAUST_COMPILER_LIBRARY}")
   else()
@@ -221,7 +218,6 @@ endfunction()
 # ---------------------------------------------------------------------------
 # Audio output: miniaudio (single header, public domain / MIT-0), compiled in src/engine/MiniaudioImpl.cpp
 # ---------------------------------------------------------------------------
-nyxmap_submodule(faust architecture/faust/dsp/dsp.h)
 nyxmap_submodule(miniaudio miniaudio.h)
 # 3D models: ufbx (FBX, OBJ; MIT / public domain) and cgltf (glTF, GLB; MIT), single files (src/engine/Model3D.cpp)
 nyxmap_submodule(ufbx ufbx.c)
@@ -530,6 +526,7 @@ add_custom_command(TARGET NyxMap POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/isf" "${ISF_DEST}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/audio" "${AUDIO_DEST}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/src/programs" "${AUDIO_DEST}/fx"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/src/instruments" "${AUDIO_DEST}/faust"
   COMMAND ${CMAKE_COMMAND} -E copy
     "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/FAUST-LICENSE.txt"
     "${CMAKE_SOURCE_DIR}/third_party/pxs-faust/STK-LICENSE.md" "${AUDIO_DEST}")
@@ -777,7 +774,7 @@ if(NYXMAP_TESTS)
   add_test(NAME audio_resources COMMAND nyxmap_audio_resources_test)
   # Test the dependency-free generated backend even on hosts with libfaust installed.
   add_executable(nyxmap_audio_generators_portable_test test/audio_generators.cpp src/engine/AudioGenerator.cpp src/engine/FaustInterpreter.cpp src/engine/AudioEffects.cpp src/engine/AudioStream.cpp src/engine/AudioCapture.cpp test/portable_audio_capture.cpp)
-  target_include_directories(nyxmap_audio_generators_portable_test PRIVATE src/engine third_party/faust/architecture)
+  target_include_directories(nyxmap_audio_generators_portable_test PRIVATE src/engine)
   target_link_libraries(nyxmap_audio_generators_portable_test PRIVATE Qt6::Core ffmpeg pxs::timecode pxs::faust)
   add_test(NAME audio_generators_portable COMMAND nyxmap_audio_generators_portable_test)
   add_executable(nyxmap_audio_hits_test test/audio_hits.cpp)

@@ -76,10 +76,10 @@ Commercial or Pro licence. NyxMap neither installs nor activates that licence. B
 
 ## Faust (GRAME)
 
-Built-in audio instruments are generated with Faust 2.79.3 and use its standard
+Built-in audio instruments come from pxs-faust. They are generated with Faust 2.88.0 and use its standard
 noise, envelope, oscillator and delay/pitch-shifting libraries. See
 `third_party/FAUST-NOTICE.md` and the generated DSP metadata for origins.
-The four unmodified Faust architecture headers retain LGPL-2.1-or-later notices
+The unmodified Faust 2.79.3 architecture headers in pxs-faust retain LGPL-2.1-or-later notices
 and their larger-work exception. Faust's libraries permit distributing generated
 code under the enclosing work's terms through their compiled-code exception.
 Optional user `.dsp` compilation dynamically loads the installed libfaust

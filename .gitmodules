@@ -14,11 +14,6 @@
 	path = third_party/spout2
 	url = https://github.com/leadedge/Spout2.git
 	shallow = true
-	shallow = true
-[submodule "third_party/faust"]
-	path = third_party/faust
-	url = https://github.com/grame-cncm/faust.git
-	shallow = true
 [submodule "third_party/ufbx"]
 	path = third_party/ufbx
 	url = https://github.com/ufbx/ufbx.git
