@@ -1074,12 +1074,16 @@ jobs:
           path: dist
           pattern: NyxMap-*
           merge-multiple: false
+      - id: submodules
+        uses: PixelStereo/pxs-core/.github/actions/submodule-notes@main
+        continue-on-error: true
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: NyxMap ${{ github.ref_name }}
           generate_release_notes: true
+          body: ${{ steps.submodules.outputs.notes }}
           fail_on_unmatched_files: true
           files: |
             dist/**/*.zip
