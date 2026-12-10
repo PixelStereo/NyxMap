@@ -1,12 +1,23 @@
 <div align="center">
 
+<img src="assets/nyxmap.png" alt="" width="112">
+
 # NYXMAP
 
-### Real-time visuals. Spatial mapping. Live performance.
+### Light up anything. Play it live.
 
-A creative instrument for projection mapping, video, 3D, generative visuals and audio — built for the stage.
+**Projection mapping, live visuals, sound and show control in one instrument.**<br>
+Free and open source, for macOS, Windows and Linux.
 
-Every effect can be applied to a layer or through an RGBA mask — compositing at its core.
+</div>
+
+<p align="center">
+  <img src="docs/assets/readme-mapping.png" alt="NyxMap mapping a test pattern, a warped plasma and a floor grid onto a stage" width="100%">
+</p>
+
+## Download
+
+<div align="center">
 
 <!-- release-downloads:start -->
 **LATEST VERSION · [v0.8.6](https://github.com/PixelStereo/NyxMap/releases/tag/v0.8.6)**
@@ -23,27 +34,52 @@ Every effect can be applied to a layer or through an RGBA mask — compositing a
 
 </div>
 
+## From one screen to the whole stage
+
+Design the image, write the sound and run the show without switching tools. NyxMap starts as simply as a clip on a projector and keeps up when the show grows into several outputs, DMX fixtures and timecode.
+
+### 🎬 Anything can be a layer
+Video (HAP included), image sequences, Photoshop and SVG files, cameras, network streams (RTSP, RTMP, HLS, and SRT on Windows and Linux), NDI, OMT, Syphon and Spout, ISF shaders, text, clocks and countdowns, and handwriting that writes itself on screen.
+
+### 🎭 Effects exactly where you want them
+Apply any effect to a whole layer or through an **RGBA mask**. Group layers, reuse one layer's picture in another, correct colours per layer.
+
+### 📽 Mapping that holds up in the room
+Corner pin, mesh warp and shared zones. Several viewports with **soft-edge blending**, warping, flip and alignment patterns to line up your projectors. DeckLink outputs for broadcast hardware.
+
+### 🧊 Real-time 3D
+Drop in FBX, glTF or OBJ models, or start from primitives. Physically based materials, up to eight lights per scene, instancing, and your layers wrapped onto the models.
+
+### 💡 Pixel mapping
+Place fixtures on the composition and drive them from the picture over **Art-Net or sACN**.
+
+### 🔊 Sound that is part of the picture
+Real-time Faust instruments (FM, granular, noise, video sonification), audio effect chains on every layer, and audio-reactive control of anything on screen.
+
+### 🎛 Everything is a parameter
+Drive any setting with LFOs, envelopes, timelines, MIDI, OSC, the keyboard, the camera or the sound itself. Store snapshots and presets, chain them into cue sequences, fire them with **GO** or on **timecode** (LTC, MTC, ATC).
+
+### 📱 Run the show from anywhere
+Build your own control page and play it from a phone, put your cues on a **Stream Deck** with the Companion module, or talk to NyxMap over OSC and OSCQuery.
+
 <p align="center">
-  <img src="docs/assets/readme-mapping.png" alt="NyxMap projection mapping and real-time visuals" width="100%">
+  <img src="docs/assets/readme-show.png" alt="NyxMap's show interface" width="100%">
 </p>
 
----
+## Get started
 
-## Create. Map. Perform.
+1. **Download** the build for your computer, above.
+2. **Drag a media file** from the Media Bin onto the Layers list.
+3. **Map it** in the layer's Spatial tab, then send it to a viewport.
 
-NyxMap is a real-time visual instrument for building and performing immersive shows — from a single projector to complex multi-output installations.
+The macOS build is not notarized by Apple: on first launch you may need to allow it in *System Settings → Privacy & Security*. Platform requirements are in [Install and launch](docs/getting-started/install.md); known problems are listed in [Limitations](docs/project/limitations.md).
 
-- **Visual engine** — video, live inputs, NDI, Syphon / Spout, HAP, ISF shaders, 3D scenes and effects.
-- **Projection mapping** — corner pin, mesh warping, shared mapping zones and multi-output workflows.
-- **Audio engine** — synthesis, granular sound, modular instruments and audio-reactive visuals.
-- **Modulation** — LFOs, envelopes, tracking, audio followers and MIDI / OSC control. Colours are published over OSCQuery as colours, so a client can offer a colour picker.
-- **Live performance** — presets, snapshots, cues, timelines and timecode.
+**[Read the documentation →](https://pixelstereo.github.io/NyxMap/)**
 
 ## Build from source
 
-Clone the repository, then run `./build.sh` or `build.cmd` on Windows.  
-[Build instructions](docs/developers/build.md)
+Clone with `git clone --recurse-submodules`, then run `./build.sh` (`build.cmd` on Windows). See the [build instructions](docs/developers/build.md).
 
 ## License
 
-[GNU AGPL v3 or later](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md) and the [NDI runtime exception](LICENSE-EXCEPTION.md).
+[GNU AGPL v3 or later](LICENSE). See the [third-party notices](THIRD-PARTY-NOTICES.md) and the [NDI runtime exception](LICENSE-EXCEPTION.md). A [Pixel Stereo](https://github.com/PixelStereo) project.
