@@ -39,7 +39,7 @@ Free and open source, for macOS, Windows and Linux.
 Design the image, write the sound and run the show without switching tools. NyxMap starts as simply as a clip on a projector and keeps up when the show grows into several outputs, DMX fixtures and timecode.
 
 ### 🎬 Anything can be a layer
-Video (HAP included), image sequences, Photoshop and SVG files, cameras, network streams (RTSP, RTMP, SRT, HLS), NDI, OMT, Syphon and Spout, ISF shaders, text, clocks and countdowns, and handwriting that writes itself on screen.
+Video (HAP included), image sequences, Photoshop and SVG files, cameras, network streams (RTSP, RTMP, HLS, and SRT on Windows and Linux), NDI, OMT, Syphon and Spout, ISF shaders, text, clocks and countdowns, and handwriting that writes itself on screen.
 
 ### 🎭 Effects exactly where you want them
 Apply any effect to a whole layer or through an **RGBA mask**. Group layers, reuse one layer's picture in another, correct colours per layer.
