@@ -95,7 +95,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     TimelineEditor timeline(&engine, &undo); timeline.setTimeline(engine.animation(gi).id); timeline.resize(1000, 350); timeline.show(); pump();
     auto *numericMode = timeline.findChild<QPushButton *>("startFromCurrent");
     check(numericMode && numericMode->isVisible() && numericMode->isChecked() && numericMode->text().contains("CURRENT VALUE") &&
-          numericMode->styleSheet().contains("#f6c453"), "numeric current-value mode has a persistent highlighted badge");
+          numericMode->property("tone").toString() == "warn", "numeric current-value mode has a persistent highlighted badge");
     auto inlineTarget = [&](const Engine::AnimParam &target) -> QAction * {
         // The one value picker: Layers ▸ the layer ▸ its categories ▸ the value, each menu filled as it opens
         const int cut = target.label.lastIndexOf(QStringLiteral(" › "));
@@ -147,7 +147,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
             for (auto *editor : inspector.findChildren<ParamAnimEditor *>()) if (editor->param() == target.path)
                 for (auto *button : editor->findChildren<QPushButton *>("startFromCurrent"))
                     visibleMode |= button->isVisible() && button->isChecked() && button->text().contains("CURRENT VALUE") &&
-                                   button->styleSheet().contains("#f6c453");
+                                   button->property("tone").toString() == "warn";
             check(visibleMode, "RGB current-value mode stays visible in the inspector header");
         }
         undo.undo(); pump(); check(!engine.layerAnim(id, target.path, nullptr), "Undo removes the complete color animation");
