@@ -1,5 +1,7 @@
 #include "Naming.h"
 #include "SnapshotPanel.h"
+#include "ValueCells.h"
+#include <ColorPicker.h>
 #include "LibraryRail.h"
 #include "FittedTableHeader.h"
 #include "AdaptiveSplitter.h"
@@ -65,6 +67,7 @@ enum {
     UsesRole = Qt::UserRole + 13, // the steps that use it
     ChangedRole = Qt::UserRole + 14, // a value row whose stored value is not the show's
     DetailRowRole = Qt::UserRole + 16, // the row of the value chosen, opened under it: its editor, in the table itself
+    ColorRole = Qt::UserRole + 17, // a group row that is a color: its address (its row in the snapshot is in the map)
     DiffRole = Qt::UserRole + 15 // a row of the library: how many of its values differ from the show (-1: not known yet)
 };
 // Columns of the tree of what a snapshot holds
@@ -649,14 +652,14 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_layers->setUniformRowHeights(true);
     m_layers->setAlternatingRowColors(true);
     m_layers->header()->setStretchLastSection(false);
-    m_layers->setColumnWidth(ColValue, 72);
+    m_layers->setColumnWidth(ColValue, 96);
     m_layers->setColumnWidth(ColTime, 53);
     m_layers->setColumnWidth(ColDelay, 53);
     new FittedTableHeader(m_layers, m_layers->header(), 0);
     m_layers->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_layers->setToolTip(QStringLiteral("Unchecked layers are left alone when the snapshot is recalled; layers the snapshot "
-                                        "does not know are hidden.\nClick a value to see it, change it and choose how it "
-                                        "gets there (right)."));
+                                        "does not know are hidden.\nValues are changed in their row; select a row to choose "
+                                        "how it gets there."));
     iv->addWidget(m_layers, 1);
 
     m_middle = new QStackedWidget;
@@ -791,6 +794,8 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     });
     connect(m_changedOnly, &QPushButton::toggled, this, [this](bool) { applyChangedOnly(); });
     // Return in the sheet goes on to the editor of the value chosen (its first field), as a form does; Esc there comes back to the sheet
+    m_layerCells = new ValueCells(m_layers, ColValue, [this](QTreeWidgetItem *it) { return snapshotCell(it); });
+    m_presetCells = new ValueCells(m_presetValues, ColValue, [this](QTreeWidgetItem *it) { return presetCell(it); });
     for (QTreeWidget *sheet : {m_layers, m_presetValues}) new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
 
 
@@ -1377,6 +1382,22 @@ void SnapshotPanel::revealValue(const QString &owner, const QString &path)
 // The first field of the editor of the value chosen takes the focus
 void SnapshotPanel::focusDetail()
 {
+    QTreeWidget *sheet = m_middle->currentIndex() == 1 ? m_presetValues : m_layers;
+    if (QTreeWidgetItem *it = sheet->currentItem())
+        if (QWidget *cell = sheet->itemWidget(it, ColValue)) {
+            // A number alone: ready to be typed
+            if (auto *number = cell->findChild<QAbstractSpinBox *>()) {
+                number->setAttribute(Qt::WA_TransparentForMouseEvents, false);
+                number->setFocus(Qt::TabFocusReason);
+                number->selectAll();
+                return;
+            }
+            if (cell->focusPolicy() == Qt::NoFocus)
+                for (QWidget *w : cell->findChildren<QWidget *>())
+                    if (w->focusPolicy() != Qt::NoFocus) { cell = w; break; }
+            cell->setFocus(Qt::TabFocusReason);
+            return;
+        }
     if (!m_detail) return;
     for (QWidget *w : m_detail->findChildren<QWidget *>())
         if (w->focusPolicy() != Qt::NoFocus && w->isEnabled() && w->isVisibleTo(m_detail) && !qobject_cast<QLabel *>(w)) {
@@ -1512,6 +1533,7 @@ void SnapshotPanel::refreshRows()
         }
     };
     walk(m_layers->invisibleRootItem());
+    if (m_layerCells) m_layerCells->refresh();
 }
 
 // The selected value: what the snapshot holds (editable), and how it gets there at the recall
@@ -1601,58 +1623,12 @@ void SnapshotPanel::showDetail(QTreeWidgetItem *it)
     title->setWordWrap(true);
     m_detailLayout->addWidget(title);
 
-    // The value
-    switch (f.kind) {
-    case MemField::Number: {
-        const bool bounded = f.max - f.min < 1e5;
-        if (bounded) {
-            auto *s = new SliderField;
-            s->setRange(f.min * f.scale, f.max * f.scale);
-            s->setDecimals(f.decimals);
-            s->setSuffix(f.suffix);
-            s->setSingleStep(f.step * f.scale);
-            s->setValue(value.toDouble() * f.scale);
-            m_detailLayout->addWidget(s);
-            connect(s, &SliderField::editingFinished, this,
-                    [this, f](double v) { applyField(f, QJsonValue(v / (f.scale != 0 ? f.scale : 1))); });
-        } else {
-            auto *b = new NumberBox;
-            b->setRange(f.min * f.scale, f.max * f.scale);
-            b->setDecimals(f.decimals);
-            b->setSingleStep(f.step * f.scale);
-            b->setSuffix(f.suffix);
-            b->setKeyboardTracking(false);
-            b->setValue(value.toDouble() * f.scale);
-            m_detailLayout->addWidget(b);
-            connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
-                    [this, f](double v) { applyField(f, QJsonValue(v / (f.scale != 0 ? f.scale : 1))); });
-        }
-        break;
-    }
-    case MemField::Bool: {
-        auto *c = new FlagBox(f.label);
-        c->setChecked(value.toBool());
-        m_detailLayout->addWidget(c);
-        connect(c, &QCheckBox::toggled, this, [this, f](bool on) { applyField(f, QJsonValue(on)); });
-        break;
-    }
-    case MemField::Choice: {
-        auto *c = new QComboBox;
-        for (int k = 0; k < f.keys.size(); ++k) c->addItem(f.labels.value(k, f.keys[k]), f.keys[k]);
-        c->setCurrentIndex(std::max(0, c->findData(value.toString())));
-        m_detailLayout->addWidget(c);
-        connect(c, qOverload<int>(&QComboBox::activated), this,
-                [this, f, c](int k) { applyField(f, QJsonValue(c->itemData(k).toString())); });
-        break;
-    }
-    default: {
+    if (f.kind == MemField::Info) { // what has no widget in its row, in full
         auto *l = new QLabel(it->text(ColValue));
         l->setWordWrap(true);
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         l->setToolTip(it->toolTip(ColValue));
         m_detailLayout->addWidget(l);
-        break;
-    }
     }
     hint(QStringLiteral("The snapshot changes, the composition does not, until the snapshot is recalled."));
     const QString delayKey = delayAddress(f);
@@ -1945,12 +1921,16 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
     // The values of one address together ("position": x y), unless that is their whole category's
     QHash<QString, int> siblings; // category + address → how many values
     for (const ParamInfo &i : list) ++siblings[categoryOf(i) + '\n' + parentOf(i.path)];
+    QHash<QString, ParamInfo> colors; // by the address above their channels
+    for (const ParamInfo &color : m_engine->animatableColors(o.value("id").toString().toULongLong()))
+        if (params.contains(color.path + "/r") && params.contains(color.path + "/g") && params.contains(color.path + "/b"))
+            colors.insert(color.path, color);
     QHash<QString, QTreeWidgetItem *> groups;
     for (const ParamInfo &i : list) {
         const QString c = categoryOf(i), up = parentOf(i.path);
         QTreeWidgetItem *p = categoryNode(c);
         const QString gk = c + '\n' + up;
-        if (!up.isEmpty() && siblings.value(gk) >= 2 && up != sharedAddress(pathsIn.value(c))) {
+        if (!up.isEmpty() && (colors.contains(up) || (siblings.value(gk) >= 2 && up != sharedAddress(pathsIn.value(c))))) {
             QTreeWidgetItem *&g = groups[gk];
             if (!g) {
                 // Its name: what its values' names share ("Position X", "Position Y": "Position")
@@ -1965,7 +1945,9 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
                         name.truncate(k);
                     }
                 name = name.trimmed();
+                if (colors.contains(up)) name = colors.value(up).name();
                 g = node(p, name.isEmpty() ? up.section('/', -1) : name, QStringLiteral("addr/") + up, up);
+                if (colors.contains(up)) g->setData(0, ColorRole, QVariantMap{{"row", row}, {"path", up}});
             }
             p = g;
         }
@@ -1988,7 +1970,8 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
             f.kind = MemField::Choice;
             f.keys = f.labels = i.choices;
             break;
-        default: f.kind = MemField::Info; break; // a text: shown
+        case ParamInfo::Type::Text: f.kind = MemField::Text; break;
+        default: f.kind = MemField::Info; break; // shown
         }
         if ((i.isNumber() && i.ramp != ParamInfo::Ramp::Cut) || i.ramp == ParamInfo::Ramp::Typed) f.timeKey = i.path;
         QTreeWidgetItem *it = addField(p, f, v);
@@ -1999,17 +1982,26 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
 }
 
 // Writes a value into the selected snapshot: what the recall will apply changes, the composition does not move.
-void SnapshotPanel::applyField(const MemField &f, const QJsonValue &value)
+void SnapshotPanel::editSnapshot(const Engine::Snapshot &m, const QString &text, const QString &merge)
+{
+    const int i = selected();
+    if (i < 0) return;
+    m_applying = true;
+    cmd::editSnapshotLibrary(m_undo, m_engine, text, [&] { m_engine->setSnapshot(i, m); }, merge);
+    m_applying = false;
+    emit edited();
+    refreshRows();
+}
+
+void SnapshotPanel::applyField(const MemField &f, const QJsonValue &value, const QString &merge)
 {
     const int i = selected();
     if (i < 0) return;
     Engine::Snapshot m = m_engine->snapshot(i);
-    if (!setRowObject(m, f.row, jsonWith(rowObject(m, f.row), f.path, value).toObject())) return;
-    m_applying = true;
-    m_engine->setSnapshot(i, m);
-    m_applying = false;
-    emit edited();
-    refreshRows();
+    const QJsonObject before = rowObject(m, f.row), after = jsonWith(before, f.path, value).toObject();
+    if (after == before || !setRowObject(m, f.row, after)) return;
+    editSnapshot(m, QStringLiteral("Snapshot Value"),
+                 merge.isEmpty() ? QString() : QStringLiteral("%1:%2:%3").arg(merge).arg(f.row).arg(f.path.join('/')));
 }
 
 // The time of a stored value, in the selected snapshot (< 0: FOLLOW, the snapshot's fade; 0: CUT)
@@ -2026,11 +2018,7 @@ void SnapshotPanel::applyTime(int row, const QString &key, double seconds)
     if (timing.isEmpty()) o.remove("timing");
     else o["timing"] = timing;
     setRowObject(m, row, o);
-    m_applying = true;
-    m_engine->setSnapshot(i, m);
-    m_applying = false;
-    emit edited();
-    refreshRows();
+    editSnapshot(m, QStringLiteral("Snapshot Time"));
 }
 
 void SnapshotPanel::applyDelay(int row, const QString &key, double seconds)
@@ -2046,11 +2034,7 @@ void SnapshotPanel::applyDelay(int row, const QString &key, double seconds)
     if (delays.isEmpty()) o.remove("delay");
     else o.insert("delay", delays);
     if (!setRowObject(m, row, o)) return;
-    m_applying = true;
-    m_engine->setSnapshot(i, m);
-    m_applying = false;
-    emit edited();
-    refreshRows();
+    editSnapshot(m, QStringLiteral("Snapshot Delay"));
 }
 
 // The easing of a value (or of a group of values) in the selected snapshot (empty: none of its own)
@@ -2067,11 +2051,7 @@ void SnapshotPanel::applyEasingCurve(int row, const QString &key, const QString 
     if (easing.isEmpty()) o.remove("easing");
     else o["easing"] = easing;
     setRowObject(m, row, o);
-    m_applying = true;
-    m_engine->setSnapshot(i, m);
-    m_applying = false;
-    emit edited();
-    refreshRows();
+    editSnapshot(m, QStringLiteral("Snapshot Easing"));
     showDetail(m_layers->currentItem());
 }
 
@@ -2723,13 +2703,14 @@ QWidget *SnapshotPanel::buildPresetView()
     m_presetValues->setIndentation(12);
     m_presetValues->setAlternatingRowColors(true);
     m_presetValues->header()->setStretchLastSection(false);
-    m_presetValues->setColumnWidth(1, 72);
+    m_presetValues->setColumnWidth(1, 96);
     m_presetValues->setColumnWidth(2, 53);
     m_presetValues->setColumnWidth(3, 53);
     new FittedTableHeader(m_presetValues, m_presetValues->header(), 0);
     m_presetValues->setContextMenuPolicy(Qt::CustomContextMenu);
     m_presetValues->setToolTip(QStringLiteral("What the preset holds. Time: Follow (the preset's fade), 0 (a cut) or seconds "
-                                              "of its own. Delete: takes the value out."));
+                                              "of its own. Delete: takes the value out.\nValues are changed in their row: drag a number sideways "
+                                              "or double-click to type it."));
     v->addWidget(m_presetValues, 1);
     return w;
 }
@@ -3033,12 +3014,42 @@ void SnapshotPanel::showPreset()
         layers[key] = it;
         return it;
     };
+    // The channels of a color under one row, which shows it
+    QHash<QString, QString> colorNames; // "layer:address" of the colors the preset holds whole
+    QHash<quint64, QList<ParamInfo>> colorsOf;
+    for (const Engine::PresetValue &v : p.values) {
+        if (!v.path.endsWith(QLatin1String("/r"))) continue;
+        const QString up = v.path.chopped(2);
+        if (p.indexOf(v.layer, up + "/g") < 0 || p.indexOf(v.layer, up + "/b") < 0) continue;
+        if (!colorsOf.contains(v.layer)) colorsOf.insert(v.layer, [&] {
+            QList<ParamInfo> list;
+            for (const ParamInfo &c : m_engine->animatableColors(v.layer)) list << c;
+            return list;
+        }());
+        for (const ParamInfo &c : std::as_const(colorsOf[v.layer]))
+            if (c.path == up) colorNames.insert(QStringLiteral("%1:%2").arg(v.layer).arg(up), c.name());
+    }
+    QHash<QString, QTreeWidgetItem *> colorRows;
+    auto parentOfValue = [&](const Engine::PresetValue &v) {
+        QTreeWidgetItem *top = layerItem(v.layer, v.path);
+        const QString up = v.path.section('/', 0, -2), key = QStringLiteral("%1:%2").arg(v.layer).arg(up);
+        const QString channel = v.path.section('/', -1);
+        if (!colorNames.contains(key) || (channel != "r" && channel != "g" && channel != "b")) return top;
+        QTreeWidgetItem *&row = colorRows[key];
+        if (!row) {
+            row = new QTreeWidgetItem(top, {colorNames.value(key)});
+            row->setData(0, IdRole, v.layer);
+            row->setData(0, ColorRole, up);
+            row->setToolTip(0, up);
+        }
+        return row;
+    };
     for (const Engine::PresetValue &v : p.values) {
         ParamInfo info;
         const bool known = m_engine->parameterInfo(v.layer, v.path, &info);
         const bool interaction = !v.layer && v.path.startsWith(QLatin1String("interaction/"));
         const QString label = known ? (interaction ? info.name() : info.label) : v.path;
-        auto *it = new QTreeWidgetItem(layerItem(v.layer, v.path), {label, presetValueText(v.value)});
+        auto *it = new QTreeWidgetItem(parentOfValue(v), {label, presetValueText(v.value)});
         it->setData(0, IdRole, v.layer);
         it->setData(0, KeyRole, v.path);
         it->setData(1, KeyRole, v.easing);
@@ -3060,6 +3071,7 @@ void SnapshotPanel::showPreset()
         const quint64 layer = v.layer, id = p.id;
         const QString path = v.path;
         connect(time, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, layer, id, path](double t) {
+            m_applying = true;
             cmd::editPresets(
                 m_undo, m_engine, QStringLiteral("Preset Value Time"),
                 [&](std::vector<Engine::Preset> &all) {
@@ -3070,6 +3082,7 @@ void SnapshotPanel::showPreset()
                     }
                 },
                 QStringLiteral("presetTime:%1:%2").arg(layer).arg(path));
+            m_applying = false;
             emit edited();
         });
         m_presetValues->setItemWidget(it, 2, time);
@@ -3082,6 +3095,7 @@ void SnapshotPanel::showPreset()
         delay->setValue(v.delay);
         delay->setToolTip(QStringLiteral("Delay before this preset value starts changing (0 = immediately)"));
         connect(delay, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, layer, id, path](double d) {
+            m_applying = true;
             cmd::editPresets(m_undo, m_engine, QStringLiteral("Preset Value Delay"),
                 [&](std::vector<Engine::Preset> &all) {
                     for (Engine::Preset &x : all) {
@@ -3090,6 +3104,7 @@ void SnapshotPanel::showPreset()
                         if (k >= 0) x.values[size_t(k)].delay = d;
                     }
                 }, QStringLiteral("presetDelay:%1:%2").arg(layer).arg(path));
+            m_applying = false;
             emit edited();
         });
         m_presetValues->setItemWidget(it, 3, delay);
@@ -3149,7 +3164,6 @@ void SnapshotPanel::editPresetValue(quint64 layer, const QString &path, const QS
     const int i = selectedPreset();
     if (i < 0) return;
     const quint64 id = m_engine->preset(i).id;
-    m_presetDetailEditing = true;
     cmd::editPresets(
         m_undo, m_engine, text,
         [&](std::vector<Engine::Preset> &all) {
@@ -3160,7 +3174,6 @@ void SnapshotPanel::editPresetValue(quint64 layer, const QString &path, const QS
             }
         },
         merge);
-    m_presetDetailEditing = false;
     emit edited();
 }
 
@@ -3197,47 +3210,7 @@ void SnapshotPanel::showPresetDetail(QTreeWidgetItem *it)
     title->setWordWrap(true);
     m_detailLayout->addWidget(title);
     const QString merge = QStringLiteral("presetDetail:%1:%2:").arg(layer).arg(path);
-    auto setValue = [this, layer, path, merge](const QJsonValue &value) {
-        editPresetValue(layer, path, QStringLiteral("Preset Value"), merge + QStringLiteral("value"),
-                        [&](Engine::PresetValue &x) { x.value = value; });
-    };
-
-    // The value
-    if (known && info.isNumber()) {
-        if (info.max - info.min < 1e5) {
-            auto *s = new SliderField;
-            s->setRange(info.min, info.max);
-            s->setDecimals(info.type == ParamInfo::Type::Int ? 0 : 3);
-            s->setSingleStep(info.step);
-            s->setValue(v.value.toDouble());
-            m_detailLayout->addWidget(s);
-            connect(s, &SliderField::editingFinished, this, [setValue](double x) { setValue(QJsonValue(x)); });
-        } else {
-            auto *b = new NumberBox;
-            b->setRange(info.lo, info.hi);
-            b->setDecimals(info.type == ParamInfo::Type::Int ? 0 : 3);
-            b->setSingleStep(info.step);
-            b->setKeyboardTracking(false);
-            b->setValue(v.value.toDouble());
-            m_detailLayout->addWidget(b);
-            connect(b, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [setValue](double x) { setValue(QJsonValue(x)); });
-        }
-    } else if (known && info.type == ParamInfo::Type::Bool) {
-        auto *c = new FlagBox(info.name());
-        c->setChecked(v.value.toBool());
-        m_detailLayout->addWidget(c);
-        connect(c, &QCheckBox::toggled, this, [setValue](bool on) { setValue(QJsonValue(on)); });
-    } else if (known && info.type == ParamInfo::Type::Choice) {
-        auto *c = new QComboBox;
-        c->addItems(info.choices);
-        c->setCurrentIndex(std::max(0, int(info.choices.indexOf(v.value.toString()))));
-        m_detailLayout->addWidget(c);
-        connect(c, &QComboBox::textActivated, this, [setValue](const QString &key) { setValue(QJsonValue(key)); });
-    } else if (known && info.type == ParamInfo::Type::Text) {
-        auto *e = new QLineEdit(v.value.toString());
-        m_detailLayout->addWidget(e);
-        connect(e, &QLineEdit::editingFinished, this, [setValue, e] { setValue(QJsonValue(e->text())); });
-    } else {
+    if (!known) {
         auto *l = new QLabel(it->text(1));
         l->setWordWrap(true);
         m_detailLayout->addWidget(l);
@@ -3619,7 +3592,8 @@ void SnapshotPanel::setupContentEditing()
     m_layers->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_layers->setContextMenuPolicy(Qt::CustomContextMenu);
     m_layers->setToolTip(QStringLiteral("Checked: included on recall. Unchecked: retained but left alone. Delete "
-                                        "removes stored elements. Copy / Cut / Paste preserve their timing."));
+                                        "removes stored elements. Copy / Cut / Paste preserve their timing.\nValues are changed in their row: drag a "
+                                        "number sideways or double-click to type it."));
     connect(m_layers, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &point) {
         if (auto *item = m_layers->itemAt(point); item && !item->isSelected())
             m_layers->setCurrentItem(item);
@@ -3670,3 +3644,223 @@ void SnapshotPanel::setupContentEditing()
             }
     }
 }
+
+// A value's widget, by its kind. `read` gives it as stored; `write` is told a new one, and whether more of the same drag may follow
+ValueCell SnapshotPanel::fieldCell(const MemField &f, std::function<QJsonValue()> read, std::function<void(const QJsonValue &, bool)> write)
+{
+    const double scale = f.scale != 0 ? f.scale : 1;
+    switch (f.kind) {
+    case MemField::Number: {
+        auto *cell = new QWidget;
+        auto *h = new QHBoxLayout(cell);
+        h->setContentsMargins(0, 0, 0, 0);
+        if (f.max - f.min < 1e5) {
+            auto *field = new SliderField;
+            field->setObjectName(QStringLiteral("cellNumber"));
+            field->setRange(f.min * f.scale, f.max * f.scale);
+            field->setDecimals(f.decimals);
+            field->setSuffix(f.suffix);
+            field->setSingleStep(f.step * f.scale);
+            field->setCompact(true);
+            field->setNumberOnly(true);
+            h->addWidget(field);
+            const auto shown = std::make_shared<double>(0);
+            // Once, when the drag is let go or the number typed: one step to undo
+            connect(field, &SliderField::editingFinished, this, [write, shown, scale](double v) {
+                if (std::abs(v - *shown) < 1e-12) return;
+                *shown = v;
+                write(QJsonValue(v / scale), false);
+            });
+            return {cell, [field, shown, read, factor = f.scale] {
+                if (field->isEditing()) return;
+                field->setValue(read().toDouble() * factor);
+                *shown = field->value();
+            }};
+        }
+        auto *box = new NumberBox;
+        box->setObjectName(QStringLiteral("cellNumber"));
+        box->setRange(f.min * f.scale, f.max * f.scale);
+        box->setDecimals(f.decimals);
+        box->setSingleStep(f.step * f.scale);
+        box->setSuffix(f.suffix);
+        box->setKeyboardTracking(false);
+        h->addWidget(box);
+        connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                [write, scale](double v) { write(QJsonValue(v / scale), true); });
+        return {cell, [box, read, factor = f.scale] {
+            if (box->hasFocus()) return;
+            const QSignalBlocker block(box);
+            box->setValue(read().toDouble() * factor);
+        }};
+    }
+    case MemField::Bool: {
+        auto *check = new FlagBox(QString());
+        check->setObjectName(QStringLiteral("cellSwitch"));
+        connect(check, &QCheckBox::toggled, this, [write](bool on) { write(QJsonValue(on), false); });
+        return {check, [check, read] {
+            const QSignalBlocker block(check);
+            check->setChecked(read().toBool());
+        }};
+    }
+    case MemField::Choice: {
+        auto *combo = new QComboBox;
+        combo->setObjectName(QStringLiteral("cellMenu"));
+        combo->setProperty("compact", true); // its item alone (the theme)
+        combo->setFrame(false);
+        for (int k = 0; k < f.keys.size(); ++k) combo->addItem(f.labels.value(k, f.keys[k]), f.keys[k]);
+        connect(combo, qOverload<int>(&QComboBox::activated), this,
+                [write, combo](int k) { write(QJsonValue(combo->itemData(k).toString()), false); });
+        return {combo, [combo, read] { combo->setCurrentIndex(combo->findData(read().toString())); }};
+    }
+    case MemField::Text: {
+        auto *edit = new QLineEdit;
+        edit->setObjectName(QStringLiteral("cellText"));
+        edit->setFrame(false);
+        connect(edit, &QLineEdit::editingFinished, this, [write, edit] { write(QJsonValue(edit->text()), false); });
+        return {edit, [edit, read] {
+            if (!edit->hasFocus()) edit->setText(read().toString());
+        }};
+    }
+    default: return {};
+    }
+}
+
+ValueCell SnapshotPanel::colorCell(std::function<QColor()> read, std::function<void(const QColor &)> write)
+{
+    auto *cell = new QWidget;
+    auto *h = new QHBoxLayout(cell);
+    h->setContentsMargins(0, 0, 0, 0);
+    auto *chip = new ColorChip(false);
+    chip->setObjectName(QStringLiteral("cellColor"));
+    h->addWidget(chip);
+    h->addStretch(1);
+    connect(chip, &ColorChip::colorEdited, this, write);
+    return {cell, [chip, read] { chip->setColor(read()); }};
+}
+
+static QColor colorOf(double r, double g, double b)
+{
+    const auto level = [](double v) { return float(std::clamp(v, 0.0, 1.0)); };
+    return QColor::fromRgbF(level(r), level(g), level(b));
+}
+
+void SnapshotPanel::setSnapshotColor(int row, const QString &path, const QColor &color)
+{
+    const int i = selected();
+    if (i < 0) return;
+    Engine::Snapshot m = m_engine->snapshot(i);
+    QJsonObject o = rowObject(m, row);
+    QJsonObject params = o.value("params").toObject();
+    params[path + "/r"] = double(color.redF());
+    params[path + "/g"] = double(color.greenF());
+    params[path + "/b"] = double(color.blueF());
+    o["params"] = params;
+    if (o == rowObject(m, row) || !setRowObject(m, row, o)) return;
+    editSnapshot(m, QStringLiteral("Snapshot Color"), QStringLiteral("color:%1:%2").arg(row).arg(path));
+}
+
+ValueCell SnapshotPanel::snapshotCell(QTreeWidgetItem *it)
+{
+    const auto stored = [this](int row) {
+        const int i = selected();
+        return i < 0 ? QJsonObject() : rowObject(m_engine->snapshot(i), row);
+    };
+    const QVariantMap color = it->data(0, ColorRole).toMap();
+    if (!color.isEmpty()) {
+        const int row = color.value("row").toInt();
+        const QString path = color.value("path").toString();
+        return colorCell(
+            [stored, row, path] {
+                const QJsonObject params = stored(row).value("params").toObject();
+                return colorOf(params.value(path + "/r").toDouble(), params.value(path + "/g").toDouble(),
+                               params.value(path + "/b").toDouble());
+            },
+            [this, row, path](const QColor &c) { setSnapshotColor(row, path, c); });
+    }
+    const QVariant fi = it->data(0, FieldRole);
+    if (!fi.isValid()) return {};
+    const MemField f = m_fields[size_t(fi.toInt())];
+    return fieldCell(
+        f, [stored, f] { return jsonAt(stored(f.row), f.path); },
+        [this, f](const QJsonValue &v, bool more) { applyField(f, v, more ? QStringLiteral("drag") : QString()); });
+}
+
+// Several values of one layer in the selected preset, written where the sheet already shows them
+void SnapshotPanel::setPresetValues(quint64 layer, const std::vector<std::pair<QString, QJsonValue>> &values, const QString &merge)
+{
+    const int i = selectedPreset();
+    if (i < 0) return;
+    const Engine::Preset before = m_engine->preset(i);
+    if (std::all_of(values.begin(), values.end(), [&](const auto &v) {
+            const int k = before.indexOf(layer, v.first);
+            return k < 0 || before.values[size_t(k)].value == v.second;
+        }))
+        return;
+    m_applying = true;
+    cmd::editPresets(
+        m_undo, m_engine, QStringLiteral("Preset Value"),
+        [&](std::vector<Engine::Preset> &all) {
+            for (Engine::Preset &p : all) {
+                if (p.id != before.id) continue;
+                for (const auto &[path, value] : values)
+                    if (const int k = p.indexOf(layer, path); k >= 0) p.values[size_t(k)].value = value;
+            }
+        },
+        merge);
+    m_applying = false;
+    emit edited();
+    for (QTreeWidgetItemIterator x(m_presetValues); *x; ++x)
+        for (const auto &[path, value] : values)
+            if ((*x)->data(0, IdRole).toULongLong() == layer && (*x)->data(0, KeyRole).toString() == path)
+                (*x)->setText(ColValue, presetValueText(value));
+    markPresetChanged();
+    if (m_presetCells) m_presetCells->refresh();
+}
+
+ValueCell SnapshotPanel::presetCell(QTreeWidgetItem *it)
+{
+    const quint64 layer = it->data(0, IdRole).toULongLong();
+    const auto stored = [this, layer](const QString &path) {
+        const int i = selectedPreset();
+        if (i < 0) return QJsonValue(QJsonValue::Undefined);
+        const Engine::Preset p = m_engine->preset(i);
+        const int k = p.indexOf(layer, path);
+        return k < 0 ? QJsonValue(QJsonValue::Undefined) : p.values[size_t(k)].value;
+    };
+    const QString color = it->data(0, ColorRole).toString();
+    if (!color.isEmpty())
+        return colorCell(
+            [stored, color] {
+                return colorOf(stored(color + "/r").toDouble(), stored(color + "/g").toDouble(), stored(color + "/b").toDouble());
+            },
+            [this, layer, color](const QColor &c) {
+                setPresetValues(layer, {{color + "/r", double(c.redF())}, {color + "/g", double(c.greenF())}, {color + "/b", double(c.blueF())}},
+                                QStringLiteral("presetColor:%1:%2").arg(layer).arg(color));
+            });
+    const QString path = it->data(0, KeyRole).toString();
+    ParamInfo info;
+    if (path.isEmpty() || path.startsWith(QLatin1Char('@')) || stored(path).isUndefined() || !m_engine->parameterInfo(layer, path, &info))
+        return {};
+    MemField f;
+    if (info.isNumber()) {
+        f.kind = MemField::Number;
+        f.min = info.max - info.min < 1e5 ? info.min : info.lo;
+        f.max = info.max - info.min < 1e5 ? info.max : info.hi;
+        f.step = info.step > 0 ? info.step : 0.01;
+        f.decimals = info.type == ParamInfo::Type::Int ? 0 : 3;
+    } else if (info.type == ParamInfo::Type::Bool) {
+        f.kind = MemField::Bool;
+    } else if (info.type == ParamInfo::Type::Choice) {
+        f.kind = MemField::Choice;
+        f.keys = f.labels = info.choices;
+    } else if (info.type == ParamInfo::Type::Text) {
+        f.kind = MemField::Text;
+    } else {
+        return {};
+    }
+    const QString merge = QStringLiteral("presetCell:%1:%2").arg(layer).arg(path);
+    return fieldCell(f, [stored, path] { return stored(path); }, [this, layer, path, merge](const QJsonValue &v, bool more) {
+        setPresetValues(layer, {{path, v}}, more ? merge : QString());
+    });
+}
+

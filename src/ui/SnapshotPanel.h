@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 #include <QHash>
 #include <QJsonObject>
 #include <QPointer>
@@ -22,6 +23,8 @@ class QPushButton;
 class QVBoxLayout;
 
 class QTableWidget;
+class ValueCells;
+struct ValueCell;
 // A stored content (a preset, or a snapshot through StoredContent::toPreset) as lists: where a value is named, how it reads, and the
 // table of the values that differ between two of them (a dash: not in it). The comparison window and the step inspector show the same
 QString contentValueText(const QJsonValue &value);
@@ -47,7 +50,7 @@ inline constexpr const char *kSnapshotMime = "application/x-nyxmap-snapshot";
 
 // One editable (or informative) value stored in a snapshot, found by its path inside the layer's JSON.
 struct MemField {
-    enum Kind { Info, Bool, Number, Choice };
+    enum Kind { Info, Bool, Number, Choice, Text };
     Kind kind = Info;
     int row = 0;          // index of the layer in the snapshot (-1: the snapshot's composition; -2 - k: its interaction k)
     QStringList path;     // inside the layer object, e.g. {"enable"} or {"params", "position/x"} (a parameter's address)
@@ -116,7 +119,16 @@ private:
     QTreeWidgetItem *addField(QTreeWidgetItem *parent, const MemField &f, const QJsonValue &value);
     void showTime(QTreeWidgetItem *it, const MemField &f); // its time in the time column
     void showDelay(QTreeWidgetItem *it, const MemField &f); // parameter's delayed start (0 by default)
-    void applyField(const MemField &f, const QJsonValue &value); // writes it into the selected snapshot
+    void applyField(const MemField &f, const QJsonValue &value, const QString &merge = QString()); // writes it into the selected snapshot
+    // The selected snapshot as `m` (undoable); the sheet shows it already, it is not filled again
+    void editSnapshot(const Engine::Snapshot &m, const QString &text, const QString &merge = QString());
+    // The widgets of the Value column
+    ValueCell snapshotCell(QTreeWidgetItem *it);
+    ValueCell presetCell(QTreeWidgetItem *it);
+    ValueCell fieldCell(const MemField &f, std::function<QJsonValue()> read, std::function<void(const QJsonValue &, bool)> write);
+    ValueCell colorCell(std::function<QColor()> read, std::function<void(const QColor &)> write);
+    void setSnapshotColor(int row, const QString &path, const QColor &color);
+    void setPresetValues(quint64 layer, const std::vector<std::pair<QString, QJsonValue>> &values, const QString &merge);
     void applyTime(int row, const QString &key, double seconds); // < 0: FOLLOW (the snapshot's fade)
     void applyDelay(int row, const QString &key, double seconds); // per-value delay (0: immediately)
     void applyEasingCurve(int row, const QString &paramKey, const QString &curveKey); // easing curve of a parameter
@@ -159,7 +171,6 @@ private:
     void editPresetValue(quint64 layer, const QString &path, const QString &text, const QString &merge,
                          const std::function<void(Engine::PresetValue &)> &fn);
     QPair<quint64, QString> m_presetCurrent{0, QString()}; // the preset value shown on the right, kept across rebuilds
-    bool m_presetDetailEditing = false;                     // an edit from the right pane: it is not rebuilt meanwhile
 
     Engine *m_engine;
     QUndoStack *m_undo;
@@ -175,6 +186,7 @@ private:
     class QStackedWidget *m_middle;                  // the snapshot's contents, or the preset's
     class LibraryList *m_presets;
     QTreeWidget *m_presetValues;
+    ValueCells *m_layerCells = nullptr, *m_presetCells = nullptr;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
     QWidget *m_inspector;
     QPointer<QWidget> m_detail;

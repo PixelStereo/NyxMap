@@ -398,6 +398,7 @@ set(UI_SOURCES
   src/ui/ViewportOutput.cpp
   src/ui/SettingsPanel.cpp
   src/ui/SnapshotPanel.cpp
+  src/ui/ValueCells.cpp
   src/ui/SequencePanel.cpp
   src/ui/LibraryRail.cpp
   src/ui/MiddleDragPan.cpp
@@ -758,6 +759,7 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_ui_tests show_editing_ui test/show_editing_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests recall_delay_ui test/recall_delay_ui.cpp)
   nyxmap_test_main(nyxmap_ui_tests color_picker_ui test/color_picker_ui.cpp)
+  nyxmap_test_main(nyxmap_ui_tests value_cells_ui test/value_cells_ui.cpp)
   nyxmap_test_program(nyxmap_ui_tests)
   target_link_libraries(nyxmap_ui_tests PRIVATE nyxmap_ui)
 
