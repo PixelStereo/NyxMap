@@ -133,40 +133,33 @@ struct TimecodeIo::Impl {
 
     void startNdiIn()
     {
-        const QString defaultFolders; // a named argument: the reference returned is not to a temporary's
-        const ndi::Lib &lib = ndi::lib(defaultFolders);
-        if (!lib.ok || !lib.canReceive()) {
-            clock->setInputStatus(lib.ok ? QStringLiteral("this NDI library cannot receive") : lib.error);
+        const pxs::av::Runtime runtime = pxs::av::ndi::runtime();
+        if (!runtime.ok) {
+            clock->setInputStatus(QString::fromStdString(runtime.error));
             return;
         }
         if (s.input.isEmpty()) {
             clock->setInputStatus(QStringLiteral("no NDI source chosen"));
             return;
         }
+        pxs::av::ReceiverOptions o;
+        o.name = "NyxMap timecode";
+        o.preferred = pxs::av::PixelFormat::Rgba;
+        o.lowBandwidth = true; // only its timecode is read
+        std::string error;
+        auto receiver = pxs::av::ndi::createReceiver(s.input.toStdString(), o, &error);
+        if (!receiver) {
+            clock->setInputStatus(QString::fromStdString(error));
+            return;
+        }
         clock->setInputStatus(s.input);
-        ndiThread = std::thread([this, &lib] {
-            const QByteArray name = s.input.toUtf8();
-            ndi::RecvCreateV3 c{};
-            c.source_to_connect_to.p_ndi_name = name.constData();
-            c.color_format = ndi::kRecvRGBX_RGBA;
-            c.bandwidth = 0; // the lowest: only its timecode is read
-            c.allow_video_fields = false;
-            c.p_ndi_recv_name = "NyxMap timecode";
-            void *recv = lib.recv_create_v3(&c);
-            if (!recv) {
-                clock->setInputStatus(QStringLiteral("cannot receive %1").arg(s.input));
-                return;
-            }
+        ndiThread = std::thread([this, receiver = std::move(receiver)] {
             while (!quit) {
-                ndi::VideoFrameV2 v{};
-                if (lib.recv_capture_v2(recv, &v, nullptr, nullptr, 100) != ndi::kFrameVideo) continue;
-                const int64_t t = v.timecode;
-                lib.recv_free_video_v2(recv, &v);
-                if (t == INT64_MAX || t < 0) continue; // none
-                const double secs = std::fmod(double(t) / 1e7, 86400.0);
+                const pxs::av::VideoFrame *f = receiver->capture(100);
+                if (!f || f->timecode == pxs::av::kNoTimecode || f->timecode < 0) continue;
+                const double secs = std::fmod(double(f->timecode) / 1e7, 86400.0);
                 clock->received(Timecode::fromSeconds(secs, s.rate));
             }
-            lib.recv_destroy(recv);
         });
     }
 

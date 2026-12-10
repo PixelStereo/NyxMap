@@ -1,5 +1,4 @@
-// Live inputs (LiveInput.h): cameras, screens and windows through Qt Multimedia, NDI and OMT through their libraries
-// loaded at run time, DeckLink through its driver (DeckLink.cpp), Syphon in LiveInputSyphon.mm, Spout in
+// Live inputs (LiveInput.h): cameras, screens and windows through Qt Multimedia, NDI and OMT through pxs-av, DeckLink through its driver (DeckLink.cpp), Syphon in LiveInputSyphon.mm, Spout in
 // LiveInputSpout.cpp.
 #include "LiveInput.h"
 #include "DeckLink.h"
@@ -122,127 +121,85 @@ private:
     LatestFrame m_frame;
 };
 
-// --- NDI
-class NdiInput : public LiveInput
+// --- NDI and OMT (pxs-av): pulled by a thread of its own
+class NetInput : public LiveInput
 {
 public:
-    NdiInput(const ndi::Lib *lib, const QString &name) : m_lib(lib), m_name(name.toUtf8())
+    using Open = std::function<std::unique_ptr<pxs::av::VideoReceiver>(std::string *error)>;
+    // `open` runs in the input's thread: a library may take a while to make its receiver
+    NetInput(Open open, const QString &transport) : m_transport(transport)
     {
-        m_thread = std::thread([this] { run(); });
+        m_thread = std::thread([this, open = std::move(open)] { run(open); });
     }
-    ~NdiInput() override
+    ~NetInput() override
     {
         m_quit = true;
         if (m_thread.joinable()) m_thread.join();
     }
     bool takeFrame(QImage *image) override { return m_frame.takeImage(image); }
-    QString status() const override { return m_connected ? QString() : QStringLiteral("Waiting for the NDI source"); }
+    QString status() const override
+    {
+        QMutexLocker lk(&m_mutex);
+        if (!m_error.isEmpty()) return m_error;
+        return m_connected ? QString() : QStringLiteral("Waiting for the %1 source").arg(m_transport);
+    }
 
 private:
-    void run()
+    void run(const Open &open)
     {
-        ndi::RecvCreateV3 c{};
-        c.source_to_connect_to.p_ndi_name = m_name.constData();
-        c.color_format = ndi::kRecvRGBX_RGBA;
-        c.bandwidth = ndi::kRecvBandwidthHighest;
-        c.allow_video_fields = false;
-        c.p_ndi_recv_name = "NyxMap";
-        void *recv = m_lib->recv_create_v3(&c);
-        if (!recv) return;
-        while (!m_quit) {
-            ndi::VideoFrameV2 v{};
-            if (m_lib->recv_capture_v2(recv, &v, nullptr, nullptr, 100) != ndi::kFrameVideo) continue;
-            m_connected = true;
-            const bool bgra = v.FourCC == ndi::kBGRA || v.FourCC == ndi::fourcc('B', 'G', 'R', 'X');
-            if (v.FourCC == ndi::kRGBA || v.FourCC == ndi::kRGBX || bgra)
-                m_frame.put(v.p_data, v.xres, v.yres, v.line_stride_in_bytes, bgra);
-            m_lib->recv_free_video_v2(recv, &v);
+        using pxs::av::PixelFormat;
+        std::string error;
+        const auto receiver = open(&error);
+        if (!receiver) {
+            QMutexLocker lk(&m_mutex);
+            m_error = QString::fromStdString(error);
+            return;
         }
-        m_lib->recv_destroy(recv);
+        while (!m_quit) {
+            const pxs::av::VideoFrame *f = receiver->capture(100);
+            if (!f) continue;
+            const bool bgra = f->format == PixelFormat::Bgra || f->format == PixelFormat::Bgrx;
+            if (!bgra && f->format != PixelFormat::Rgba && f->format != PixelFormat::Rgbx) continue;
+            m_connected = true;
+            m_frame.put(f->data, f->width, f->height, f->stride, bgra);
+        }
     }
-    const ndi::Lib *m_lib;
-    QByteArray m_name;
+    const QString m_transport;
+    mutable QMutex m_mutex; // m_error
+    QString m_error;
     LatestFrame m_frame;
     std::atomic<bool> m_quit{false}, m_connected{false};
     std::thread m_thread;
 };
 
-// The NDI sources on the network: one finder for the program's life (it keeps listening)
-std::vector<LiveInputInfo> ndiSources(const QString &folder)
+// The sources on the network: one finder for the program's life per transport (it keeps listening), never destroyed
+static std::vector<LiveInputInfo> netSources(pxs::av::Finder *finder, const QString &prefix, const QString &kind)
 {
     std::vector<LiveInputInfo> out;
-    const ndi::Lib &lib = ndi::lib(folder);
-    if (!lib.canReceive()) return out;
-    static void *finder = nullptr;
-    static QMutex mutex;
-    QMutexLocker lk(&mutex);
-    if (!finder) {
-        const ndi::FindCreate f{true, nullptr, nullptr};
-        finder = lib.find_create_v2(&f);
-        if (!finder) return out;
-    }
-    uint32_t n = 0;
-    const ndi::Source *s = lib.find_get_current_sources(finder, &n);
-    for (uint32_t k = 0; s && k < n; ++k) {
-        const QString name = QString::fromUtf8(s[k].p_ndi_name);
-        if (!name.isEmpty()) out.push_back({QStringLiteral("input:ndi:") + name, name, QStringLiteral("NDI")});
+    if (!finder) return out;
+    for (const pxs::av::Source &s : finder->sources()) {
+        const QString id = QString::fromStdString(s.id);
+        out.push_back({prefix + id, QString::fromStdString(s.name), kind});
     }
     return out;
 }
 
-// --- OMT
-class OmtInput : public LiveInput
+std::vector<LiveInputInfo> ndiSources(const QString &folder)
 {
-public:
-    OmtInput(const omt::Lib *lib, const QString &address) : m_lib(lib), m_address(address.toUtf8())
-    {
-        m_thread = std::thread([this] { run(); });
-    }
-    ~OmtInput() override
-    {
-        m_quit = true;
-        if (m_thread.joinable()) m_thread.join();
-    }
-    bool takeFrame(QImage *image) override { return m_frame.takeImage(image); }
-    QString status() const override { return m_connected ? QString() : QStringLiteral("Waiting for the OMT source"); }
-
-private:
-    void run()
-    {
-        void *recv = m_lib->receive_create(m_address.constData(), omt::kVideo, omt::kPreferBGRA, omt::kReceiveDefault);
-        if (!recv) return;
-        while (!m_quit) {
-            const omt::MediaFrame *f = m_lib->receive(recv, omt::kVideo, 100);
-            if (!f || f->Type != omt::kVideo || f->Codec != omt::kBGRA) continue;
-            m_connected = true;
-            m_frame.put(static_cast<const uint8_t *>(f->Data), f->Width, f->Height, f->Stride, true);
-        }
-        m_lib->receive_destroy(recv);
-    }
-    const omt::Lib *m_lib;
-    QByteArray m_address;
-    LatestFrame m_frame;
-    std::atomic<bool> m_quit{false}, m_connected{false};
-    std::thread m_thread;
-};
+    static pxs::av::Finder *finder = nullptr;
+    static QMutex mutex;
+    QMutexLocker lk(&mutex);
+    if (!finder) finder = pxs::av::ndi::createFinder(loadOptions(folder)).release();
+    return netSources(finder, QStringLiteral("input:ndi:"), QStringLiteral("NDI"));
+}
 
 std::vector<LiveInputInfo> omtSources(const QString &folder)
 {
-    std::vector<LiveInputInfo> out;
-#if defined(Q_OS_LINUX) // libomt's discovery needs Avahi, and aborts without it
-    if (!QFile::exists(QStringLiteral("/run/avahi-daemon/socket")) && !QFile::exists(QStringLiteral("/var/run/avahi-daemon/socket")))
-        return out;
-#endif
-    const omt::Lib &lib = omt::lib(folder);
-    if (!lib.canReceive()) return out;
-    int n = 0;
-    char **a = lib.discovery_getaddresses(&n);
-    for (int k = 0; a && k < n; ++k) {
-        if (!a[k]) continue;
-        const QString address = QString::fromUtf8(a[k]);
-        out.push_back({QStringLiteral("input:omt:") + address, address, QStringLiteral("OMT")});
-    }
-    return out;
+    static pxs::av::Finder *finder = nullptr;
+    static QMutex mutex;
+    QMutexLocker lk(&mutex);
+    if (!finder) finder = pxs::av::omt::createFinder(loadOptions(folder)).release();
+    return netSources(finder, QStringLiteral("input:omt:"), QStringLiteral("OMT"));
 }
 
 #ifdef NYXMAP_HAS_CAMERA
@@ -640,17 +597,18 @@ std::unique_ptr<LiveInput> createLiveInput(const QString &uri, const QString &fo
         const QStringList c = what.split(QLatin1Char(','));
         return std::make_unique<TestInput>(QColor(c.value(0).toInt(), c.value(1).toInt(), c.value(2).toInt()));
     }
-    if (kind == QLatin1String("ndi")) {
-        const ndi::Lib &lib = ndi::lib(folder);
-        if (!lib.ok) return fail(lib.error);
-        if (!lib.canReceive()) return fail(QStringLiteral("This NDI library cannot receive: ") + lib.path);
-        return std::make_unique<NdiInput>(&lib, what);
-    }
-    if (kind == QLatin1String("omt")) {
-        const omt::Lib &lib = omt::lib(folder);
-        if (!lib.ok) return fail(lib.error);
-        if (!lib.canReceive()) return fail(QStringLiteral("This OMT library cannot receive: ") + lib.path);
-        return std::make_unique<OmtInput>(&lib, what);
+    if (kind == QLatin1String("ndi") || kind == QLatin1String("omt")) {
+        pxs::av::ReceiverOptions o;
+        o.name = "NyxMap";
+        o.load = loadOptions(folder);
+        o.preferred = pxs::av::PixelFormat::Rgba; // OMT gives BGRA
+        const bool ndi = kind == QLatin1String("ndi");
+        const pxs::av::Runtime runtime = ndi ? pxs::av::ndi::runtime(o.load) : pxs::av::omt::runtime(o.load);
+        if (!runtime.ok) return fail(QString::fromStdString(runtime.error));
+        auto open = [ndi, id = what.toStdString(), o](std::string *error) {
+            return ndi ? pxs::av::ndi::createReceiver(id, o, error) : pxs::av::omt::createReceiver(id, o, error);
+        };
+        return std::make_unique<NetInput>(std::move(open), liveInputKind(uri));
     }
     if (kind == QLatin1String("camera")) {
 #ifdef NYXMAP_HAS_CAMERA

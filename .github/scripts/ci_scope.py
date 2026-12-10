@@ -27,7 +27,7 @@ def classify(paths, event="pull_request", ref_type="branch", full=False):
     package_inputs = any(
         p.startswith(("packaging/", "licenses/", "third_party/", "assets/")) or
         p in (".gitmodules", "THIRD-PARTY-NOTICES.md") or
-        p.startswith(("scripts/package_", "scripts/smoke_", "scripts/build_ffmpeg", "scripts/build_omt", "scripts/fetch_ndi",
+        p.startswith(("scripts/package_", "scripts/smoke_", "scripts/build_ffmpeg",
                       "scripts/build_tiff", "scripts/linux_", "scripts/macos_"))
         for p in paths
     )

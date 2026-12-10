@@ -9,7 +9,7 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(scope["build"] and scope["ui"] and scope["memory"])
         self.assertFalse(scope["tsan"] or scope["fuzz"] or scope["valgrind"] or scope["package"])
     def test_packaging_rebuilds_the_packages(self):
-        for path in ("packaging/linux/AppRun", "packaging/ndi-sdk.json", "licenses/LGPL-3.0.txt", "THIRD-PARTY-NOTICES.md"):
+        for path in ("packaging/linux/AppRun", "third_party/pxs-av", "licenses/LGPL-3.0.txt", "THIRD-PARTY-NOTICES.md"):
             self.assertTrue(classify([path])["package"], path)
     def test_threading_keeps_tsan(self):
         self.assertTrue(classify(["src/engine/Sequencer.cpp"])["tsan"])

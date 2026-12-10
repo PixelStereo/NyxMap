@@ -12,9 +12,7 @@ on:
       - .github/scripts/configure_linux_apt.sh
       - .github/scripts/test_windows_build_config.py
       - cmake/**
-      - scripts/build_omt.py
-      - scripts/fetch_ndi.py
-      - packaging/ndi-sdk.json
+      - third_party/pxs-av
       - .github/workflows/build-scripts.yml
   push:
     branches: [main]
@@ -26,9 +24,7 @@ on:
       - .github/scripts/configure_linux_apt.sh
       - .github/scripts/test_windows_build_config.py
       - cmake/**
-      - scripts/build_omt.py
-      - scripts/fetch_ndi.py
-      - packaging/ndi-sdk.json
+      - third_party/pxs-av
       - .github/workflows/build-scripts.yml
   schedule:
     - cron: '41 3 * * 1'

@@ -659,11 +659,11 @@ jobs:
           rm -f "$APP"/Contents/PlugIns/position/libqtposition_nmea*.dylib
 
           # Open Media Transport (MIT, built from source, universal): in Frameworks, where NyxMap looks for it first
-          python3 scripts/build_omt.py "$RUNNER_TEMP/omt"
+          python3 third_party/pxs-av/scripts/build_omt.py "$RUNNER_TEMP/omt"
           cp "$RUNNER_TEMP/omt/libomt.dylib" "$RUNNER_TEMP/omt/libvmx.dylib" "$APP/Contents/Frameworks/"
           cp "$RUNNER_TEMP/omt/OMT-LICENSES.txt" "$APP/Contents/Resources/"
           # The NDI runtime from the NDI SDK (its EULA accepted for NyxMap), with its licences and notice
-          python3 scripts/fetch_ndi.py "$RUNNER_TEMP/ndi"
+          python3 third_party/pxs-av/scripts/fetch_ndi.py --accept-ndi-sdk-license "$RUNNER_TEMP/ndi"
           cp "$RUNNER_TEMP/ndi/libndi.dylib" "$APP/Contents/Frameworks/"
           cp "$RUNNER_TEMP/ndi/Processing.NDI.Lib.Licenses.txt" "$RUNNER_TEMP/ndi/NDI-NOTICE.txt" "$APP/Contents/Resources/"
           cat "$RUNNER_TEMP/ndi/NDI-SDK.txt" >> deps-macos.txt
@@ -929,12 +929,12 @@ jobs:
           $ffmpegLicence = $ffmpegCheck[-1]
 
           # Open Media Transport (MIT, built from source): next to NyxMap.exe, where NyxMap looks for it first
-          python scripts/build_omt.py "$env:RUNNER_TEMP\omt"
+          python third_party/pxs-av/scripts/build_omt.py "$env:RUNNER_TEMP\omt"
           if ($LASTEXITCODE -ne 0) { throw "OMT build failed" }
           Copy-Item "$env:RUNNER_TEMP\omt\libomt.dll", "$env:RUNNER_TEMP\omt\libvmx.dll", "$env:RUNNER_TEMP\omt\OMT-LICENSES.txt" -Destination dist -Force
 
           # The NDI runtime from the NDI SDK (its EULA accepted for NyxMap), with its licences and notice
-          python scripts/fetch_ndi.py "$env:RUNNER_TEMP\ndi"
+          python third_party/pxs-av/scripts/fetch_ndi.py --accept-ndi-sdk-license "$env:RUNNER_TEMP\ndi"
           if ($LASTEXITCODE -ne 0) { throw "NDI fetch failed" }
           Copy-Item "$env:RUNNER_TEMP\ndi\Processing.NDI.Lib.x64.dll", "$env:RUNNER_TEMP\ndi\Processing.NDI.Lib.Licenses.txt", "$env:RUNNER_TEMP\ndi\NDI-NOTICE.txt" -Destination dist -Force
 
