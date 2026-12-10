@@ -1,9 +1,6 @@
 #include "AudioEffects.h"
 #include "FaustInterpreter.h"
 #include "ParameterKey.h"
-#include "faust/dsp/dsp.h"
-#include "faust/gui/UI.h"
-#include "faust/gui/meta.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -20,46 +17,8 @@ QString text(std::string_view value)
 }
 }
 
-struct AudioEffect::Backend : UI {
-    AudioEffect &owner;
-    std::unique_ptr<dsp> processor;
-    std::array<float *, 128> zones{};
-    bool unsupported = false;
-    explicit Backend(AudioEffect &effect) : owner(effect) {}
-    void add(const char *label, float *zone, float initial, float low, float high, float step)
-    {
-        const size_t i = owner.m_parameters.size();
-        if (i >= zones.size() || !std::isfinite(initial) || !std::isfinite(low) || !std::isfinite(high) || low > high) {
-            unsupported = true;
-            return;
-        }
-        for (size_t j = 0; j < i; ++j)
-            if (zones[j] == zone)
-                return;
-        QStringList taken;
-        for (const auto &p : owner.m_parameters) taken << p.key;
-        owner.m_parameters.push_back({faustControlKey(QString::fromUtf8(label), taken, int(i)), QString::fromUtf8(label), low, high, initial, step, {}});
-        owner.m_values[i] = std::clamp(double(initial), double(low), double(high));
-        zones[i] = zone;
-    }
-    void openTabBox(const char *) override {}
-    void openHorizontalBox(const char *) override {}
-    void openVerticalBox(const char *) override {}
-    void closeBox() override {}
-    void addButton(const char *l, float *z) override { add(l, z, 0, 0, 1, 1); }
-    void addCheckButton(const char *l, float *z) override { add(l, z, 0, 0, 1, 1); }
-    void addVerticalSlider(const char *l, float *z, float v, float lo, float hi, float step) override
-    {
-        add(l, z, v, lo, hi, step);
-    }
-    void addHorizontalSlider(const char *l, float *z, float v, float lo, float hi, float step) override
-    {
-        add(l, z, v, lo, hi, step);
-    }
-    void addNumEntry(const char *l, float *z, float v, float lo, float hi, float step) override { add(l, z, v, lo, hi, step); }
-    void addHorizontalBargraph(const char *, float *, float, float) override {}
-    void addVerticalBargraph(const char *, float *, float, float) override {}
-    void addSoundfile(const char *, const char *, Soundfile **) override { unsupported = true; }
+struct AudioEffect::Backend {
+    std::unique_ptr<pxs::faust::Processor> processor;
 };
 AudioEffect::AudioEffect()
 {
@@ -175,20 +134,27 @@ std::shared_ptr<AudioEffect> AudioEffect::load(const QJsonObject &state, int rat
     }
 
     auto &backend = effect->m_backend;
-    backend = std::make_unique<Backend>(*effect);
+    backend = std::make_unique<Backend>();
     QFile file(effect->m_path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > 65536)
         return fail("Cannot read Faust FX program (maximum 64 KiB)");
     QString message;
-    backend->processor = compileFaustProgram(QString::fromUtf8(file.readAll()), QFileInfo(file).absolutePath(), &message);
+    backend->processor =
+        compileFaustProgram(QString::fromUtf8(file.readAll()), QFileInfo(file).absolutePath(), rate, &message);
     if (!backend->processor)
         return fail(message);
-    if (backend->processor->getNumInputs() != 2 || backend->processor->getNumOutputs() != 2)
+    if (backend->processor->inputs() != 2 || backend->processor->outputs() != 2)
         return fail("Audio FX must have exactly two inputs and two outputs (stereo)");
-    backend->processor->init(rate);
-    backend->processor->buildUserInterface(backend.get());
-    if (backend->unsupported)
+    if (!backend->processor->supported())
         return fail("Unsupported Faust FX controls (maximum 128; soundfile widgets unavailable)");
+    QStringList keys;
+    for (const auto &control : backend->processor->controls()) {
+        const auto label = QString::fromStdString(control.label);
+        const int i = int(keys.size());
+        keys.append(faustControlKey(label, keys, i));
+        effect->m_parameters.push_back({keys.back(), label, control.minimum, control.maximum, control.initial, control.step, {}});
+        effect->m_values[size_t(i)] = std::clamp(control.initial, control.minimum, control.maximum);
+    }
     effect->restoreControls(state);
     effect->m_blend = effect->enabled() ? effect->wet() : 0;
     return effect;
@@ -206,7 +172,7 @@ void AudioEffect::process(float *stereo, int frames)
     }
     auto &b = *m_backend;
     for (size_t i = 0; i < m_parameters.size(); ++i)
-        *b.zones[i] = float(value(int(i)));
+        b.processor->set(i, float(value(int(i))));
     constexpr int block = 64;
     float left[block], right[block], outLeft[block], outRight[block];
     float *in[] = {left, right}, *out[] = {outLeft, outRight};

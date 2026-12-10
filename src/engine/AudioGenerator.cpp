@@ -9,10 +9,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "faust/dsp/dsp.h"
-#include "faust/gui/UI.h"
-#include "faust/gui/meta.h"
-#include "generated/NyxFaustSynth.h"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -109,72 +105,35 @@ const QStringList &AudioGenerator::envelopeNames()
                                    QStringLiteral("ahdsre"), QStringLiteral("ahdsr_bias"), QStringLiteral("ahdsrf_bias")};
     return names;
 }
-struct AudioGenerator::Backend : UI {
-    std::unique_ptr<dsp> processor;
-    AudioGenerator *owner = nullptr;
-    std::array<float *, 128> zones{};
-    int externalGate = -1;
-    bool custom = false, unsupported = false;
-
-    float *kind = nullptr, *speed = nullptr, *hasSample = nullptr;
+// What drives which control of the program, by its index there (-1: it has none)
+struct AudioGenerator::Backend {
+    std::unique_ptr<pxs::faust::Processor> processor;
+    std::array<int, 128> controls;
+    int externalGate = -1, kind = -1, speed = -1, hasSample = -1;
     int rate = 48000;
-    Backend() = default;
-    void collect(const char *label, float *zone, float initial, float low, float high)
+    Backend() { controls.fill(-1); }
+    void set(int control, float value)
     {
-        if (!custom) {
-            add(label, zone);
-            return;
+        if (control >= 0)
+            processor->set(size_t(control), value);
+    }
+    // NyxSynth's controls are the generator's parameters, by name
+    void bind()
+    {
+        const auto &declared = processor->controls();
+        for (int c = 0; c < int(declared.size()); ++c) {
+            const auto label = QString::fromStdString(declared[size_t(c)].label);
+            for (int i = 0; i < Count; ++i)
+                if (label == QLatin1String(parameters[i].key))
+                    controls[size_t(i)] = c;
+            if (label == "_kind")
+                kind = c;
+            if (label == "_speed")
+                speed = c;
+            if (label == "_hasSample")
+                hasSample = c;
         }
-        if (owner->m_parameters.size() >= 128 || !std::isfinite(initial) || !std::isfinite(low) ||
-            !std::isfinite(high) || low > high) {
-            unsupported = true;
-            return;
-        }
-        const int i = int(owner->m_parameters.size());
-        QStringList taken;
-        for (int j = 0; j < i; ++j) taken << QString::fromUtf8(owner->m_parameters[size_t(j)].key);
-        owner->m_names.push_back(faustControlKey(QString::fromUtf8(label), taken, i).toStdString());
-        const char *key = owner->m_names.back().c_str();
-        owner->m_names.push_back(label);
-        owner->m_parameters.push_back({key, owner->m_names.back().c_str(), low, high, initial});
-        owner->m_values[i] = initial;
-        zones[i] = zone;
-        if (QString::fromUtf8(label) == "gate")
-            externalGate = i;
     }
-    void add(const char *label, float *zone)
-    {
-        for (int i = 0; i < Count; ++i)
-            if (QString::fromUtf8(label) == QLatin1String(parameters[i].key))
-                zones[i] = zone;
-        if (QString::fromUtf8(label) == "_kind")
-            kind = zone;
-        if (QString::fromUtf8(label) == "_speed")
-            speed = zone;
-        if (QString::fromUtf8(label) == "_hasSample")
-            hasSample = zone;
-    }
-    void openTabBox(const char *) override {}
-    void openHorizontalBox(const char *) override {}
-    void openVerticalBox(const char *) override {}
-    void closeBox() override {}
-    void addButton(const char *l, float *z) override { collect(l, z, 0, 0, 1); }
-    void addCheckButton(const char *l, float *z) override { collect(l, z, 0, 0, 1); }
-    void addVerticalSlider(const char *l, float *z, float initial, float low, float high, float) override
-    {
-        collect(l, z, initial, low, high);
-    }
-    void addHorizontalSlider(const char *l, float *z, float initial, float low, float high, float) override
-    {
-        collect(l, z, initial, low, high);
-    }
-    void addNumEntry(const char *l, float *z, float initial, float low, float high, float) override
-    {
-        collect(l, z, initial, low, high);
-    }
-    void addHorizontalBargraph(const char *, float *, float, float) override {}
-    void addVerticalBargraph(const char *, float *, float, float) override {}
-    void addSoundfile(const char *, const char *, Soundfile **) override { unsupported = true; }
 };
 AudioGenerator::~AudioGenerator() = default;
 AudioGenerator::AudioGenerator()
@@ -193,7 +152,7 @@ bool AudioGenerator::isRecipe(const QString &path)
 }
 bool AudioGenerator::sonification() const
 {
-    return m_kind == 2 || (external() && m_backend && m_backend->processor->getNumInputs() == 4);
+    return m_kind == 2 || (external() && m_backend && m_backend->processor->inputs() == 4);
 }
 void AudioGenerator::setValue(int i, double v)
 {
@@ -223,21 +182,32 @@ std::unique_ptr<AudioGenerator> AudioGenerator::load(const QString &path, QStrin
         synth->m_parameters.clear();
         auto &backend = synth->m_backend;
         backend = std::make_unique<Backend>();
-        backend->owner = synth.get();
-        backend->custom = true;
         backend->rate = rate;
         QString error;
         backend->processor =
-            compileFaustProgram(QString::fromUtf8(file.readAll()), QFileInfo(path).absolutePath(), &error);
+            compileFaustProgram(QString::fromUtf8(file.readAll()), QFileInfo(path).absolutePath(), rate, &error);
         if (!backend->processor)
             return fail(error);
-        const int inputs = backend->processor->getNumInputs(), outputs = backend->processor->getNumOutputs();
+        const int inputs = backend->processor->inputs(), outputs = backend->processor->outputs();
         if ((inputs != 0 && inputs != 4) || (outputs != 1 && outputs != 2))
             return fail("Faust generators require 0 or 4 inputs and 1 or 2 outputs");
-        backend->processor->init(rate);
-        backend->processor->buildUserInterface(backend.get());
-        if (backend->unsupported)
+        if (!backend->processor->supported())
             return fail("unsupported Faust controls (maximum 128; soundfile widgets unsupported)");
+        // A program of its own brings its controls
+        QStringList keys;
+        for (const auto &control : backend->processor->controls()) {
+            const int i = int(synth->m_parameters.size());
+            keys.append(faustControlKey(QString::fromStdString(control.label), keys, i));
+            synth->m_names.push_back(keys.back().toStdString());
+            const char *key = synth->m_names.back().c_str();
+            synth->m_names.push_back(control.label);
+            synth->m_parameters.push_back(
+                {key, synth->m_names.back().c_str(), control.minimum, control.maximum, control.initial});
+            synth->m_values[size_t(i)] = control.initial;
+            backend->controls[size_t(i)] = i;
+            if (control.label == "gate")
+                backend->externalGate = i;
+        }
         return synth;
 #else
         return fail("this build has no libfaust compiler; built-in generators remain available");
@@ -307,11 +277,10 @@ std::unique_ptr<AudioGenerator> AudioGenerator::load(const QString &path, QStrin
         return fail("unsupported sample rate");
     synth->m_backend = std::make_unique<Backend>();
     synth->m_backend->rate = rate;
-    synth->m_backend->processor = std::make_unique<NyxFaustSynth>();
-    synth->m_backend->processor->buildUserInterface(synth->m_backend.get());
-    synth->m_backend->processor->init(rate);
-    *synth->m_backend->kind = float(synth->m_kind);
-    *synth->m_backend->hasSample = synth->m_sample.empty() ? 0.f : 1.f;
+    synth->m_backend->processor = pxs::faust::makeSynth(rate);
+    synth->m_backend->bind();
+    synth->m_backend->set(synth->m_backend->kind, float(synth->m_kind));
+    synth->m_backend->set(synth->m_backend->hasSample, synth->m_sample.empty() ? 0.f : 1.f);
     return synth;
 }
 float AudioGenerator::mix(float *out, int frames, int rate, bool playing, double speed, float gain)
@@ -323,13 +292,12 @@ float AudioGenerator::mix(float *out, int frames, int rate, bool playing, double
     speed = std::isfinite(speed) ? std::clamp(std::abs(speed), 0., 8.) : 0;
     const double target = (external() && !playing) ? 0 : std::isfinite(gain) ? std::clamp(double(gain), 0., 2.) : 0;
     for (int i = 0; i < parameterCount(); ++i)
-        if (b.zones[i])
-            *b.zones[i] = float(value(i));
+        b.set(b.controls[size_t(i)], float(value(i)));
     if (!external()) {
-        *b.zones[Gate] = playing && speed > 0 ? float(value(Gate)) : 0.f;
-        *b.speed = float(speed);
+        b.set(b.controls[Gate], playing && speed > 0 ? float(value(Gate)) : 0.f);
+        b.set(b.speed, float(speed));
     } else if (b.externalGate >= 0 && (!playing || speed == 0))
-        *b.zones[b.externalGate] = 0;
+        b.set(b.externalGate, 0);
 
     const double position = value(Position) * std::max(0., double(m_sample.size()) - 1);
     const float rgb[] = {m_color[0].load(), m_color[1].load(), m_color[2].load()};
@@ -359,7 +327,7 @@ float AudioGenerator::mix(float *out, int frames, int rate, bool playing, double
             m_level += std::clamp(target - m_level, -1. / (.008 * rate), 1. / (.008 * rate));
             const float s = std::isfinite(audio[i]) ? float(std::clamp(audio[i] * m_level, -1., 1.)) : 0.f;
             out[2 * (offset + i)] += s;
-            const float r = b.processor->getNumOutputs() == 2
+            const float r = b.processor->outputs() == 2
                                 ? (std::isfinite(right[i]) ? float(std::clamp(right[i] * m_level, -1., 1.)) : 0.f)
                                 : s;
             out[2 * (offset + i) + 1] += r;
