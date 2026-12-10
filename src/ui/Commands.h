@@ -505,5 +505,7 @@ void editFixtures(QUndoStack *undo, Engine *e, const QString &text, const std::f
                   const QString &mergeKey = QString());
 
 // Definition edits retain stable identities across undo/redo.
-void editSnapshotLibrary(QUndoStack *undo, Engine *engine, const QString &text, const std::function<void()> &edit);
+// `merge`: edits with the same one, one after the other, are one step of the undo stack
+void editSnapshotLibrary(QUndoStack *undo, Engine *engine, const QString &text, const std::function<void()> &edit,
+                         const QString &merge = QString());
 } // namespace cmd

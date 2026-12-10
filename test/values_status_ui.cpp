@@ -141,7 +141,7 @@ int main(int argc, char **argv)
             check(visibleLeaves(snapshotValues) == all, "emptied, all are back");
         }
     }
-    // Return in the sheet: the editor of the value chosen takes the focus
+    // Return in the sheet: the value chosen takes the focus, in its row
     {
         choose(Qt::UserRole + 6, cueId);
         QTreeWidgetItem *opacityRow = nullptr;
@@ -156,11 +156,12 @@ int main(int argc, char **argv)
             QApplication::sendEvent(snapshotValues, &ask);
             QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
             QApplication::sendEvent(snapshotValues, &down);
-            QWidget *next = panel.detailPanel()->focusWidget();
-            check(ask.isAccepted() && next && next != panel.detailPanel(), "Return in the sheet: the editor of the value takes the focus");
+            QWidget *cell = snapshotValues->itemWidget(opacityRow, 1);
+            QWidget *next = panel.window()->focusWidget();
+            check(ask.isAccepted() && cell && next && cell->isAncestorOf(next), "Return in the sheet: the value in the row takes the focus");
             // Esc in the editor: back to the sheet
             QShortcut *back = nullptr;
-            for (QShortcut *s : panel.detailPanel()->findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly))
+            for (QShortcut *s : cell ? cell->findChildren<QShortcut *>(QString(), Qt::FindDirectChildrenOnly) : QList<QShortcut *>())
                 if (s->key() == QKeySequence(Qt::Key_Escape)) back = s;
             check(back != nullptr, "the editor has an Esc");
             if (back) {

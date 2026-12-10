@@ -706,10 +706,11 @@ class SnapshotLibraryEdit : public QUndoCommand {
     Engine *engine;
     SnapshotLibraryState before, after;
     bool first = true;
+    QString merge;
 
 public:
-    SnapshotLibraryEdit(Engine *e, SnapshotLibraryState b, SnapshotLibraryState a, const QString &text)
-        : engine(e), before(std::move(b)), after(std::move(a))
+    SnapshotLibraryEdit(Engine *e, SnapshotLibraryState b, SnapshotLibraryState a, const QString &text, const QString &key)
+        : engine(e), before(std::move(b)), after(std::move(a)), merge(key)
     {
         setText(text);
     }
@@ -721,10 +722,18 @@ public:
         else
             after.restore(engine);
     }
+    int id() const override { return merge.isEmpty() ? -1 : 0x534e4150; }
+    bool mergeWith(const QUndoCommand *other) override
+    {
+        const auto *next = static_cast<const SnapshotLibraryEdit *>(other);
+        if (next->merge != merge) return false;
+        after = next->after;
+        return true;
+    }
 };
 
 } // namespace
-void editSnapshotLibrary(QUndoStack *undo, Engine *engine, const QString &text, const std::function<void()> &edit)
+void editSnapshotLibrary(QUndoStack *undo, Engine *engine, const QString &text, const std::function<void()> &edit, const QString &merge)
 {
     if (!undo) {
         edit();
@@ -732,7 +741,7 @@ void editSnapshotLibrary(QUndoStack *undo, Engine *engine, const QString &text, 
     }
     SnapshotLibraryState before(engine);
     edit();
-    undo->push(new SnapshotLibraryEdit(engine, std::move(before), SnapshotLibraryState(engine), text));
+    undo->push(new SnapshotLibraryEdit(engine, std::move(before), SnapshotLibraryState(engine), text, merge));
 }
 
 } // namespace cmd

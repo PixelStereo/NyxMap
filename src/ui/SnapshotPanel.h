@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 #include <QHash>
 #include <QJsonObject>
 #include <QPointer>
@@ -22,6 +23,8 @@ class QPushButton;
 class QVBoxLayout;
 
 class QTableWidget;
+class ValueCells;
+struct ValueCell;
 // A stored content (a preset, or a snapshot through StoredContent::toPreset) as lists: where a value is named, how it reads, and the
 // table of the values that differ between two of them (a dash: not in it). The comparison window and the step inspector show the same
 QString contentValueText(const QJsonValue &value);
@@ -47,7 +50,7 @@ inline constexpr const char *kSnapshotMime = "application/x-nyxmap-snapshot";
 
 // One editable (or informative) value stored in a snapshot, found by its path inside the layer's JSON.
 struct MemField {
-    enum Kind { Info, Bool, Number, Choice };
+    enum Kind { Info, Bool, Number, Choice, Text };
     Kind kind = Info;
     int row = 0;          // index of the layer in the snapshot (-1: the snapshot's composition; -2 - k: its interaction k)
     QStringList path;     // inside the layer object, e.g. {"enable"} or {"params", "position/x"} (a parameter's address)
@@ -78,7 +81,7 @@ public:
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
     void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
-    QWidget *detailPanel() const { return m_detail; } // the editor of the value chosen, opened under its row in the sheet (null when none)
+    QWidget *detailPanel() const { return m_detail; } // how the value chosen gets there, opened under its row when asked for (null when closed)
     void refreshDiffs(); // each row's distance from the show (read twice a second)
     void playContent(bool preset, quint64 id);   // recalled, out of any sequence
     // The value of a line of its timing (its owner, "layer:12", and an address) chosen in the sheet: opened, selected, in view
@@ -116,7 +119,16 @@ private:
     QTreeWidgetItem *addField(QTreeWidgetItem *parent, const MemField &f, const QJsonValue &value);
     void showTime(QTreeWidgetItem *it, const MemField &f); // its time in the time column
     void showDelay(QTreeWidgetItem *it, const MemField &f); // parameter's delayed start (0 by default)
-    void applyField(const MemField &f, const QJsonValue &value); // writes it into the selected snapshot
+    void applyField(const MemField &f, const QJsonValue &value, const QString &merge = QString()); // writes it into the selected snapshot
+    // The selected snapshot as `m` (undoable); the sheet shows it already, it is not filled again
+    void editSnapshot(const Engine::Snapshot &m, const QString &text, const QString &merge = QString());
+    // The widgets of the Value column
+    ValueCell snapshotCell(QTreeWidgetItem *it);
+    ValueCell presetCell(QTreeWidgetItem *it);
+    ValueCell fieldCell(const MemField &f, std::function<QJsonValue()> read, std::function<void(const QJsonValue &, bool)> write);
+    ValueCell colorCell(std::function<QColor()> read, std::function<void(const QColor &)> write);
+    void setSnapshotColor(int row, const QString &path, const QColor &color);
+    void setPresetValues(quint64 layer, const std::vector<std::pair<QString, QJsonValue>> &values, const QString &merge);
     void applyTime(int row, const QString &key, double seconds); // < 0: FOLLOW (the snapshot's fade)
     void applyDelay(int row, const QString &key, double seconds); // per-value delay (0: immediately)
     void applyEasingCurve(int row, const QString &paramKey, const QString &curveKey); // easing curve of a parameter
@@ -134,7 +146,15 @@ private:
     int markChanged(); // the stored values no longer at their live value: orange, as in a preset (their number)
     int markPresetChanged(); // a preset's the same
     void applyChangedOnly();
-    void focusDetail(); // Return in the sheet: the editor of the value chosen takes the focus
+    void focusDetail(); // Return in the sheet: the value chosen takes the focus, in its row
+    // The timing panel under a row: asked for from its Time or Delay cell (or Shift+Return), asked again or Esc closes it
+    QString detailKey(const QTreeWidgetItem *it) const;
+    void openDetail(QTreeWidgetItem *it);
+    void toggleDetail(QTreeWidgetItem *it);
+    void closeDetail();
+    void focusPanel();
+    void watchTimingCell(QWidget *cell);
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void refreshStatus();
     void updatePresetSelected();
     void updateWithLive(); // the selected values take their live value
@@ -159,7 +179,6 @@ private:
     void editPresetValue(quint64 layer, const QString &path, const QString &text, const QString &merge,
                          const std::function<void(Engine::PresetValue &)> &fn);
     QPair<quint64, QString> m_presetCurrent{0, QString()}; // the preset value shown on the right, kept across rebuilds
-    bool m_presetDetailEditing = false;                     // an edit from the right pane: it is not rebuilt meanwhile
 
     Engine *m_engine;
     QUndoStack *m_undo;
@@ -175,9 +194,13 @@ private:
     class QStackedWidget *m_middle;                  // the snapshot's contents, or the preset's
     class LibraryList *m_presets;
     QTreeWidget *m_presetValues;
+    ValueCells *m_layerCells = nullptr, *m_presetCells = nullptr;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
     QWidget *m_inspector;
     QPointer<QWidget> m_detail;
+    QString m_detailFor; // the row whose panel was asked for (detailKey); empty: none
+    QPoint m_timingPress;
+    bool m_timingPressed = false, m_timingDouble = false;
     QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
     class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
     QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr, *m_compare = nullptr;
