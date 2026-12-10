@@ -81,7 +81,7 @@ public:
     void recall(int i, double fadeOverride = -1);
     void recall(int i, const StepFade &fade); // as a step times it
     void updateContent(bool preset, quint64 id); // the snapshot or preset takes the show as it is now (undoable)
-    QWidget *detailPanel() const { return m_detail; } // the editor of the value chosen, opened under its row in the sheet (null when none)
+    QWidget *detailPanel() const { return m_detail; } // how the value chosen gets there, opened under its row when asked for (null when closed)
     void refreshDiffs(); // each row's distance from the show (read twice a second)
     void playContent(bool preset, quint64 id);   // recalled, out of any sequence
     // The value of a line of its timing (its owner, "layer:12", and an address) chosen in the sheet: opened, selected, in view
@@ -146,7 +146,15 @@ private:
     int markChanged(); // the stored values no longer at their live value: orange, as in a preset (their number)
     int markPresetChanged(); // a preset's the same
     void applyChangedOnly();
-    void focusDetail(); // Return in the sheet: the editor of the value chosen takes the focus
+    void focusDetail(); // Return in the sheet: the value chosen takes the focus, in its row
+    // The timing panel under a row: asked for from its Time or Delay cell (or Shift+Return), asked again or Esc closes it
+    QString detailKey(const QTreeWidgetItem *it) const;
+    void openDetail(QTreeWidgetItem *it);
+    void toggleDetail(QTreeWidgetItem *it);
+    void closeDetail();
+    void focusPanel();
+    void watchTimingCell(QWidget *cell);
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void refreshStatus();
     void updatePresetSelected();
     void updateWithLive(); // the selected values take their live value
@@ -190,6 +198,9 @@ private:
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;
     QWidget *m_inspector;
     QPointer<QWidget> m_detail;
+    QString m_detailFor; // the row whose panel was asked for (detailKey); empty: none
+    QPoint m_timingPress;
+    bool m_timingPressed = false, m_timingDouble = false;
     QWidget *m_valuesPanel = nullptr, *m_statusBar = nullptr; // the sheet and, above it, its status
     class QLabel *m_statusLabel = nullptr, *m_usageLabel = nullptr;
     QPushButton *m_updateAll = nullptr, *m_updateSelected = nullptr, *m_changedOnly = nullptr, *m_compare = nullptr;

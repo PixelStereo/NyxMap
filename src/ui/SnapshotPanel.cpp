@@ -658,8 +658,8 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     new FittedTableHeader(m_layers, m_layers->header(), 0);
     m_layers->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_layers->setToolTip(QStringLiteral("Unchecked layers are left alone when the snapshot is recalled; layers the snapshot "
-                                        "does not know are hidden.\nValues are changed in their row; select a row to choose "
-                                        "how it gets there."));
+                                        "does not know are hidden.\nValues are changed in their row; click a Time or Delay to choose "
+                                        "how it gets there (Shift+Return)."));
     iv->addWidget(m_layers, 1);
 
     m_middle = new QStackedWidget;
@@ -796,7 +796,15 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     // Return in the sheet goes on to the editor of the value chosen (its first field), as a form does; Esc there comes back to the sheet
     m_layerCells = new ValueCells(m_layers, ColValue, [this](QTreeWidgetItem *it) { return snapshotCell(it); });
     m_presetCells = new ValueCells(m_presetValues, ColValue, [this](QTreeWidgetItem *it) { return presetCell(it); });
-    for (QTreeWidget *sheet : {m_layers, m_presetValues}) new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
+    for (QTreeWidget *sheet : {m_layers, m_presetValues}) {
+        new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
+        sheet->installEventFilter(this); // Shift+Return, Esc: the timing panel
+        // A cell without a widget; one with a field is watched itself (watchTimingCell)
+        connect(sheet, &QTreeWidget::itemPressed, this, [this, sheet](QTreeWidgetItem *it, int column) {
+            if (column >= ColTime && !sheet->itemWidget(it, column) && !(QApplication::mouseButtons() & Qt::RightButton))
+                toggleDetail(it);
+        });
+    }
 
 
     // --- The selected value: its editor opens under its row, in the sheet itself (see beginDetail / attachDetail)
@@ -809,6 +817,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
 
     connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
         if (m_filling) return;
+        m_detailFor.clear(); // another content: its panels are asked for again
         const quint64 preset = it ? it->data(0, PresetRole).toULongLong() : 0;
         // The shared controller may already have been destroyed during window teardown.
         if (PresetEditor *editor = PresetEditor::instance()) editor->select(preset);
@@ -970,6 +979,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     connect(m_layers, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *it) {
         if (m_filling) return;
         m_selectedKey = it ? it->data(0, KeyRole).toString() : QString();
+        if (it && detailKey(it) != m_detailFor) m_detailFor.clear();
         showDetail(it);
         if (it) emit valueSelected();
     });
@@ -1376,6 +1386,7 @@ void SnapshotPanel::revealValue(const QString &owner, const QString &path)
     if (!found) target->setExpanded(true);
     tree->scrollToItem(target);
     tree->setCurrentItem(target);
+    if (found) openDetail(found);
     emit valueSelected(); // (already the one chosen: nothing changed above, and the values must still come forward)
 }
 
@@ -1398,12 +1409,96 @@ void SnapshotPanel::focusDetail()
             cell->setFocus(Qt::TabFocusReason);
             return;
         }
+    focusPanel(); // a row without a field of its own
+}
+
+void SnapshotPanel::focusPanel()
+{
+    QTreeWidget *sheet = m_middle->currentIndex() == 1 ? m_presetValues : m_layers;
+    if (!m_detail) openDetail(sheet->currentItem());
     if (!m_detail) return;
     for (QWidget *w : m_detail->findChildren<QWidget *>())
         if (w->focusPolicy() != Qt::NoFocus && w->isEnabled() && w->isVisibleTo(m_detail) && !qobject_cast<QLabel *>(w)) {
             w->setFocus(Qt::TabFocusReason);
             return;
         }
+}
+
+QString SnapshotPanel::detailKey(const QTreeWidgetItem *it) const
+{
+    if (!it) return {};
+    const bool preset = it->treeWidget() == m_presetValues;
+    const int i = preset ? selectedPreset() : selected();
+    const quint64 content = i < 0 ? 0 : preset ? m_engine->preset(i).id : m_engine->snapshot(i).id;
+    return QStringLiteral("%1:%2:%3:%4").arg(preset ? 'P' : 'S').arg(content).arg(it->data(0, IdRole).toULongLong())
+        .arg(it->data(0, KeyRole).toString());
+}
+
+void SnapshotPanel::openDetail(QTreeWidgetItem *it)
+{
+    if (!it) return;
+    QTreeWidget *sheet = it->treeWidget();
+    m_detailFor = detailKey(it);
+    if (sheet->currentItem() != it) sheet->setCurrentItem(it); // which shows it
+    else if (sheet == m_presetValues) showPresetDetail(it);
+    else showDetail(it);
+}
+
+void SnapshotPanel::toggleDetail(QTreeWidgetItem *it)
+{
+    if (!it) return;
+    if (m_detail && detailKey(it) == m_detailFor) closeDetail();
+    else openDetail(it);
+}
+
+void SnapshotPanel::closeDetail()
+{
+    m_detailFor.clear();
+    clearDetail();
+}
+
+// The Time and Delay fields of a preset's row: a click (not a drag) asks for the row's panel, a second one closes it
+void SnapshotPanel::watchTimingCell(QWidget *cell)
+{
+    cell->installEventFilter(this);
+    for (QWidget *w : cell->findChildren<QWidget *>()) w->installEventFilter(this);
+}
+
+bool SnapshotPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if ((watched == m_layers || watched == m_presetValues) &&
+        (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        const Qt::KeyboardModifiers modifiers = key->modifiers() & ~Qt::KeypadModifier;
+        const bool ask = modifiers == Qt::ShiftModifier && (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter);
+        const bool close = m_detail && modifiers == Qt::NoModifier && key->key() == Qt::Key_Escape;
+        if (ask || close) {
+            if (event->type() == QEvent::ShortcutOverride) event->accept(); // ours: the key press follows
+            else if (ask) focusPanel();
+            else closeDetail();
+            return true;
+        }
+    }
+    const bool press = event->type() == QEvent::MouseButtonPress, twice = event->type() == QEvent::MouseButtonDblClick;
+    if (press || twice || event->type() == QEvent::MouseButtonRelease) {
+        const auto *w = qobject_cast<QWidget *>(watched);
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (w && mouse->button() == Qt::LeftButton && m_presetValues->isAncestorOf(w)) {
+            QTreeWidgetItem *item = m_presetValues->itemAt(w->mapTo(m_presetValues->viewport(), w->rect().center()));
+            if (press || twice) {
+                if (press && item && m_presetValues->currentItem() != item) m_presetValues->setCurrentItem(item);
+                m_timingPressed = true;
+                m_timingDouble = twice;
+                m_timingPress = mouse->globalPosition().toPoint();
+            } else if (m_timingPressed) {
+                m_timingPressed = false;
+                // (the release of a double-click, to type, does not close what its first click opened)
+                if (!m_timingDouble && (mouse->globalPosition().toPoint() - m_timingPress).manhattanLength() < QApplication::startDragDistance())
+                    toggleDetail(item);
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 // How the sheet stands against the show, and who uses it
@@ -1559,7 +1654,11 @@ void SnapshotPanel::beginDetail()
     // Esc in the editor: back to the sheet
     auto *back = new QShortcut(QKeySequence(Qt::Key_Escape), m_detail);
     back->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(back, &QShortcut::activated, this, [this] { (m_middle->currentIndex() == 1 ? m_presetValues : m_layers)->setFocus(Qt::TabFocusReason); });
+    // Queued: closing deletes the editor, and this shortcut with it
+    connect(back, &QShortcut::activated, this, [this] {
+        closeDetail();
+        (m_middle->currentIndex() == 1 ? m_presetValues : m_layers)->setFocus(Qt::TabFocusReason);
+    }, Qt::QueuedConnection);
     m_detailLayout = new QVBoxLayout(m_detail);
     m_detailLayout->setContentsMargins(26, 6, 12, 10);
     m_detailLayout->setSpacing(6);
@@ -1596,6 +1695,10 @@ void SnapshotPanel::showDetail(QTreeWidgetItem *it)
         l->setStyleSheet("color:#888; font-size:11px;");
         m_detailLayout->addWidget(l);
     };
+    if (!it || detailKey(it) != m_detailFor) {
+        attachDetail(m_layers, nullptr);
+        return;
+    }
     const int mi = selected();
     const QVariant fi = it ? it->data(0, FieldRole) : QVariant();
     if (mi < 0 || !fi.isValid()) {
@@ -2710,7 +2813,7 @@ QWidget *SnapshotPanel::buildPresetView()
     m_presetValues->setContextMenuPolicy(Qt::CustomContextMenu);
     m_presetValues->setToolTip(QStringLiteral("What the preset holds. Time: Follow (the preset's fade), 0 (a cut) or seconds "
                                               "of its own. Delete: takes the value out.\nValues are changed in their row: drag a number sideways "
-                                              "or double-click to type it."));
+                                              "or double-click to type it. Click Time or Delay (Shift+Return) for CUT, FOLLOW and the easing."));
     v->addWidget(m_presetValues, 1);
     return w;
 }
@@ -2858,6 +2961,7 @@ void SnapshotPanel::connectPresets()
         if (m_filling) return;
         m_presetCurrent = it ? qMakePair(it->data(0, IdRole).toULongLong(), it->data(0, KeyRole).toString())
                              : qMakePair(quint64(0), QString());
+        if (it && detailKey(it) != m_detailFor) m_detailFor.clear();
         showPresetDetail(it);
         if (it) emit valueSelected();
     });
@@ -3083,8 +3187,10 @@ void SnapshotPanel::showPreset()
                 },
                 QStringLiteral("presetTime:%1:%2").arg(layer).arg(path));
             m_applying = false;
+            if (m_detail) showPresetDetail(m_presetValues->currentItem());
             emit edited();
         });
+        watchTimingCell(time);
         m_presetValues->setItemWidget(it, 2, time);
         auto *delay = new NumberBox;
         delay->setRange(0, 600);
@@ -3105,8 +3211,10 @@ void SnapshotPanel::showPreset()
                     }
                 }, QStringLiteral("presetDelay:%1:%2").arg(layer).arg(path));
             m_applying = false;
+            if (m_detail) showPresetDetail(m_presetValues->currentItem());
             emit edited();
         });
+        watchTimingCell(delay);
         m_presetValues->setItemWidget(it, 3, delay);
     }
     auto extra = [&](quint64 layer, const QString &key, const QString &label, const QString &summary) {
@@ -3188,6 +3296,10 @@ void SnapshotPanel::showPresetDetail(QTreeWidgetItem *it)
         l->setStyleSheet("color:#888; font-size:11px;");
         m_detailLayout->addWidget(l);
     };
+    if (!it || detailKey(it) != m_detailFor) {
+        attachDetail(m_presetValues, nullptr);
+        return;
+    }
     const int pi = selectedPreset();
     const QString path = it ? it->data(0, KeyRole).toString() : QString();
     if (pi < 0 || path.isEmpty() || path.startsWith(QLatin1Char('@'))) {
@@ -3593,7 +3705,7 @@ void SnapshotPanel::setupContentEditing()
     m_layers->setContextMenuPolicy(Qt::CustomContextMenu);
     m_layers->setToolTip(QStringLiteral("Checked: included on recall. Unchecked: retained but left alone. Delete "
                                         "removes stored elements. Copy / Cut / Paste preserve their timing.\nValues are changed in their row: drag a "
-                                        "number sideways or double-click to type it."));
+                                        "number sideways or double-click to type it. Click Time or Delay (Shift+Return) for how it gets there."));
     connect(m_layers, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &point) {
         if (auto *item = m_layers->itemAt(point); item && !item->isSelected())
             m_layers->setCurrentItem(item);

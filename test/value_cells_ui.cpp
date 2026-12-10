@@ -118,6 +118,34 @@ int main(int argc, char **argv)
         }
     }
 
+    // The timing panel is asked for: Time or Delay, Shift+Return; asked again or Esc, it closes
+    {
+        auto *opacityRow = row(snapshot, "opacity");
+        snapshot->setCurrentItem(opacityRow);
+        app.processEvents();
+        check(!panel.detailPanel(), "a row chosen opens nothing");
+        emit snapshot->itemPressed(opacityRow, 1);
+        check(!panel.detailPanel(), "nor does its value");
+        emit snapshot->itemPressed(opacityRow, 3);
+        check(panel.detailPanel() != nullptr, "its Delay opens the panel");
+        emit snapshot->itemPressed(opacityRow, 3);
+        check(!panel.detailPanel(), "again: closed");
+        const auto key = [&](int code, Qt::KeyboardModifiers modifiers) {
+            QKeyEvent ask(QEvent::ShortcutOverride, code, modifiers);
+            ask.ignore();
+            QApplication::sendEvent(snapshot, &ask);
+            QKeyEvent down(QEvent::KeyPress, code, modifiers);
+            QApplication::sendEvent(snapshot, &down);
+            app.processEvents();
+        };
+        snapshot->setFocus();
+        key(Qt::Key_Return, Qt::ShiftModifier);
+        check(panel.detailPanel() != nullptr, "Shift+Return opens it");
+        snapshot->setFocus();
+        key(Qt::Key_Escape, Qt::NoModifier);
+        check(!panel.detailPanel(), "Esc closes it");
+    }
+
     panel.setMode(1);
     app.processEvents();
     choose(Qt::UserRole + 8, engine.preset(pi).id);

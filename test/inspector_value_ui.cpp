@@ -73,7 +73,10 @@ int main(int argc, char **argv)
         values->setCurrentItem(opacity);
         app.processEvents();
         check(tabs->currentIndex() == 1, "a value chosen brings the Value tab (from the timing too)");
-        check(panel.detailPanel() && values->isAncestorOf(panel.detailPanel()) && panel.detailPanel()->isVisibleTo(&inspector), "with its editor, opened under the row in the sheet");
+        check(!panel.detailPanel(), "choosing a value opens nothing under it");
+        emit values->itemPressed(opacity, 2); // its Time
+        app.processEvents();
+        check(panel.detailPanel() && values->isAncestorOf(panel.detailPanel()) && panel.detailPanel()->isVisibleTo(&inspector), "its Time pressed: the timing panel, opened under the row in the sheet");
     }
     // Another row of the library: back to its timing
     for (QTreeWidgetItemIterator it(library); *it; ++it)

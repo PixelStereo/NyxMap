@@ -1,6 +1,7 @@
 #include "Engine.h"
 #include "SnapshotPanel.h"
 #include <QApplication>
+#include <QMouseEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
@@ -42,7 +43,7 @@ int main(int argc, char **argv)
                 if ((*it)->data(0, Qt::UserRole + 3).toString().endsWith("/params/roi/right")) { roi = *it; break; }
             check(roi, "ROI value found in snapshot inspector");
             if (roi) {
-                values->setCurrentItem(roi); app.processEvents();
+                values->setCurrentItem(roi); emit values->itemPressed(roi, 3); app.processEvents();
                 auto *delay = panel.findChild<QDoubleSpinBox *>("snapshotParameterDelay");
                 check(delay && std::abs(delay->value() - .8) < 1e-9, "delay editor displays inherited group delay");
                 if (delay) delay->setValue(0);
@@ -84,6 +85,23 @@ int main(int argc, char **argv)
             if (opacity) {
                 presetValues->setCurrentItem(opacity);
                 app.processEvents();
+                check(!panel.detailPanel(), "choosing a preset's value opens nothing under it");
+                QWidget *field = presetValues->itemWidget(opacity, 2); // its Time, clicked
+                const QPointF at(field->width() / 2., field->height() / 2.);
+                const auto mouse = [&](QEvent::Type type, Qt::MouseButtons held) {
+                    QMouseEvent event(type, at, field->mapToGlobal(at), Qt::LeftButton, held, Qt::NoModifier);
+                    QApplication::sendEvent(field, &event);
+                };
+                const auto click = [&] {
+                    mouse(QEvent::MouseButtonPress, Qt::LeftButton);
+                    mouse(QEvent::MouseButtonRelease, Qt::NoButton);
+                    app.processEvents();
+                };
+                click();
+                check(panel.detailPanel(), "a click on its Time opens the panel");
+                click();
+                check(!panel.detailPanel(), "a second one closes it");
+                click();
                 auto *delay = panel.findChild<QDoubleSpinBox *>("presetParameterDelay");
                 check(delay, "the preset value's delay on the right");
                 if (delay) delay->setValue(0.3);
