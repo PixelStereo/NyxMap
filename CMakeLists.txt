@@ -21,6 +21,12 @@ find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Widgets Network)
 # Shared Pixel Stereo code (the OSC codec), pinned as a submodule
 set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
+# NDI and OMT are pxs-av's. Added before pxs-qt, which would otherwise bring its own pinned copy. Its Syphon, Spout and
+# sound cards are not used yet: NyxMap still has its own.
+set(PXS_AV_SYPHON OFF)
+set(PXS_AV_SPOUT OFF)
+set(PXS_AV_AUDIO OFF)
+add_subdirectory(third_party/pxs-av EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/pxs-faust EXCLUDE_FROM_ALL)
 include(cmake/ControlsPage.cmake)
@@ -185,7 +191,7 @@ qt_add_shaders(nyxmap_engine "nyxmap_shaders"
         src/engine/shaders/scenelit_noglow.frag src/engine/shaders/sceneglowdown.frag src/engine/shaders/sceneglowup.frag
         src/engine/shaders/scenebackground.frag src/engine/shaders/scenesky.vert src/engine/shaders/scenesky.frag
         src/engine/shaders/scenesky_noglow.frag src/engine/shaders/scenefog.frag src/engine/shaders/scenefogblur.frag)
-target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::osc pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode PRIVATE pxs::oscquery)
+target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::osc pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode pxs-av::ndi pxs-av::omt PRIVATE pxs::oscquery)
 if(WIN32)
   target_link_libraries(nyxmap_engine PRIVATE psapi pdh) # resource usage (ProcessMemory.cpp)
 endif()
@@ -250,7 +256,7 @@ target_include_directories(nyxmap_engine PRIVATE "${CMAKE_SOURCE_DIR}/third_part
 
 # ---------------------------------------------------------------------------
 # Output publishing
-#  - NDI and OMT: loaded at runtime (no build-time dependency)
+#  - NDI and OMT: pxs-av's, which loads their runtimes when used (no build-time dependency on them)
 #  - Syphon (macOS) and Spout (Windows): sources downloaded and built with NyxMap
 # ---------------------------------------------------------------------------
 option(NYXMAP_SYPHON "Syphon publishing (macOS)" ON)
@@ -545,9 +551,9 @@ if(WIN32 AND FFMPEG_ROOT)
   endif()
 endif()
 
-# NDI and OMT next to the program, as in the packages: NyxMap looks there first (Publish.cpp). Built once into
-# build/runtimes: OMT from source (scripts/build_omt.py: git, the .NET SDK 8 or later, clang++), the NDI runtime from the
-# NDI SDK (scripts/fetch_ndi.py, which accepts the NDI SDK licence agreement on your behalf: only with
+# NDI and OMT next to the program, as in the packages: pxs-av looks there first. Built once into
+# build/runtimes: OMT from source (pxs-av's scripts/build_omt.py: git, the .NET SDK 8 or later, clang++), the NDI runtime from the
+# NDI SDK (its scripts/fetch_ndi.py, which accepts the NDI SDK licence agreement on your behalf: only with
 # NYXMAP_ACCEPT_NDI_SDK_LICENSE). Off on CI, whose packaging steps do it themselves.
 if(DEFINED ENV{CI})
   set(_runtimes_default OFF)
@@ -580,7 +586,7 @@ if(NYXMAP_BUNDLE_RUNTIMES)
   set(RUNTIME_FILES)
   if(NYXMAP_ACCEPT_NDI_SDK_LICENSE)
     add_custom_command(OUTPUT "${RUNTIMES}/ndi/${NDI_FILE}"
-      COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/scripts/fetch_ndi.py" "${RUNTIMES}/ndi"
+      COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/third_party/pxs-av/scripts/fetch_ndi.py" --accept-ndi-sdk-license "${RUNTIMES}/ndi"
       COMMENT "NDI runtime from the NDI SDK" VERBATIM)
     list(APPEND RUNTIME_FILES "${RUNTIMES}/ndi/${NDI_FILE}")
   else()
@@ -588,7 +594,7 @@ if(NYXMAP_BUNDLE_RUNTIMES)
                    "Agreement (https://ndi.video/sdk/). If you accept it, configure again with "
                    "-DNYXMAP_ACCEPT_NDI_SDK_LICENSE=ON, or set an NDI library folder in NyxMap.")
   endif()
-  # What scripts/build_omt.py runs: git, the .NET SDK and clang++ (Xcode's on macOS)
+  # What build_omt.py runs: git, the .NET SDK and clang++ (Xcode's on macOS)
   find_program(DOTNET dotnet)
   find_program(NYXMAP_OMT_CLANGXX clang++)
   find_program(NYXMAP_OMT_GIT git)
@@ -601,8 +607,8 @@ if(NYXMAP_BUNDLE_RUNTIMES)
   if(NOT _omt_missing)
     list(TRANSFORM OMT_FILES PREPEND "${RUNTIMES}/omt/" OUTPUT_VARIABLE OMT_PATHS)
     add_custom_command(OUTPUT ${OMT_PATHS}
-      COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/scripts/build_omt.py" "${RUNTIMES}/omt"
-      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_omt.py"
+      COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/third_party/pxs-av/scripts/build_omt.py" "${RUNTIMES}/omt"
+      DEPENDS "${CMAKE_SOURCE_DIR}/third_party/pxs-av/scripts/build_omt.py"
       COMMENT "OMT (libomt, libvmx) from source" VERBATIM)
     list(APPEND RUNTIME_FILES ${OMT_PATHS})
   else()

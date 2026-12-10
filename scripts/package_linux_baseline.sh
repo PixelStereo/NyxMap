@@ -21,8 +21,8 @@ if ! xvfb-run -a ctest --test-dir "$TASK_WORK/build" --output-on-failure --timeo
     done
     exit 1
 fi
-python3 scripts/build_omt.py "$TASK_WORK/omt"
-python3 scripts/fetch_ndi.py "$TASK_WORK/ndi"
+python3 third_party/pxs-av/scripts/build_omt.py "$TASK_WORK/omt"
+python3 third_party/pxs-av/scripts/fetch_ndi.py --accept-ndi-sdk-license "$TASK_WORK/ndi"
 {
     cat /etc/os-release
     dpkg-query -W -f='${Package} ${Version}\n' qt6-base-dev qt6-multimedia-dev qt6-svg-dev qt6-webengine-dev libasound2-dev cmake gcc

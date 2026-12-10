@@ -3,17 +3,10 @@
 #include <cstring>
 #include "NetVideo.h"
 
-#include <QCoreApplication>
 #include <cmath>
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonArray>
-#include <QLibrary>
-#include <QMutex>
-#include <QStringList>
 #include <QtGlobal>
 #include <algorithm>
-#include <climits>
 
 QString publishKindName(PublishKind k)
 {
@@ -256,322 +249,65 @@ void CpuSendThread::run()
 }
 
 // ---------------------------------------------------------------------------
-// Library loading
+// NDI and OMT (pxs-av)
 // ---------------------------------------------------------------------------
 
-static QStringList appFolders()
+QString ndiLibraryPath(const QString &extra) { return QString::fromStdString(pxs::av::ndi::locate(loadOptions(extra))); }
+QString omtLibraryPath(const QString &extra) { return QString::fromStdString(pxs::av::omt::locate(loadOptions(extra))); }
+
+// A read-back picture as pxs-av sends it
+static pxs::av::VideoFrame netFrame(const CpuFrame &f, pxs::av::PixelFormat format)
 {
-    const QString app = QCoreApplication::applicationDirPath();
-    QStringList f;
-    if (app.isEmpty()) return f;
-    f << app;
-#ifdef Q_OS_MACOS
-    f << QDir::cleanPath(app + "/../Frameworks") << QDir::cleanPath(app + "/../Resources");
-#endif
-    return f;
+    pxs::av::VideoFrame v;
+    v.data = f.bgra.data();
+    v.width = f.width;
+    v.height = f.height;
+    v.stride = f.stride;
+    v.format = format;
+    v.fpsN = f.fpsN;
+    v.fpsD = f.fpsD;
+    v.timestamp = f.timestamp100ns;
+    return v;
 }
 
-// Tries a list of paths / names; returns the loaded library (never unloaded). failedOut: the first file there that
-// would not load, with the system's reason (a library found but refused is not a missing one)
-static QLibrary *loadFirst(const QStringList &candidates, QString *failedOut)
-{
-    QString failed;
-    for (const QString &c : candidates) {
-        if (c.isEmpty()) continue;
-        const bool file = QFileInfo(c).isAbsolute();
-        if (file && !QFileInfo::exists(c)) continue;
-        auto *lib = new QLibrary(c);
-        lib->setLoadHints(QLibrary::ExportExternalSymbolsHint);
-        if (lib->load()) return lib;
-        if (file && failed.isEmpty()) failed = QDir::toNativeSeparators(c) + ": " + lib->errorString();
-        delete lib;
-    }
-    if (failedOut) *failedOut = failed;
-    return nullptr;
-}
-
-static QStringList ndiCandidates(const QString &extra)
-{
-    QStringList c;
-#if defined(Q_OS_WIN)
-    const QString name = QStringLiteral("Processing.NDI.Lib.x64.dll");
-#elif defined(Q_OS_MACOS)
-    const QString name = QStringLiteral("libndi.dylib");
-#else
-    const QString name = QStringLiteral("libndi.so.6");
-#endif
-    if (!extra.isEmpty()) c << QDir(extra).filePath(name);
-    for (const char *env : {"NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5"}) {
-        const QString d = qEnvironmentVariable(env);
-        if (!d.isEmpty()) c << QDir(d).filePath(name);
-    }
-    for (const QString &d : appFolders()) c << QDir(d).filePath(name);
-#if defined(Q_OS_WIN)
-    c << QStringLiteral("C:/Program Files/NDI/NDI 6 Runtime/v6/") + name << QStringLiteral("C:/Program Files/NDI/NDI 6 Tools/Runtime/") + name;
-    c << name;
-#elif defined(Q_OS_MACOS)
-    c << QStringLiteral("/usr/local/lib/libndi.dylib") << QStringLiteral("/Library/NDI SDK for Apple/lib/macOS/libndi.dylib")
-      << QStringLiteral("/opt/homebrew/lib/libndi.dylib");
-#else
-    c << name << QStringLiteral("libndi.so.5") << QStringLiteral("/usr/local/lib/libndi.so.6") << QStringLiteral("/usr/lib/libndi.so.6");
-#endif
-    return c;
-}
-
-static QStringList omtCandidates(const QString &extra, QString *vmxOut)
-{
-#if defined(Q_OS_WIN)
-    const QString name = QStringLiteral("libomt.dll"), vmx = QStringLiteral("libvmx.dll");
-#elif defined(Q_OS_MACOS)
-    const QString name = QStringLiteral("libomt.dylib"), vmx = QStringLiteral("libvmx.dylib");
-#else
-    const QString name = QStringLiteral("libomt.so"), vmx = QStringLiteral("libvmx.so");
-#endif
-    QStringList dirs;
-    if (!extra.isEmpty()) dirs << extra;
-    const QString env = qEnvironmentVariable("OMT_LIBRARY_DIR");
-    if (!env.isEmpty()) dirs << env;
-    dirs << appFolders();
-#if defined(Q_OS_MACOS)
-    dirs << QStringLiteral("/usr/local/lib") << QStringLiteral("/opt/homebrew/lib");
-#elif !defined(Q_OS_WIN)
-    dirs << QStringLiteral("/usr/local/lib") << QStringLiteral("/usr/lib");
-#endif
-    QStringList c;
-    for (const QString &d : dirs) c << QDir(d).filePath(name);
-    c << name;
-    if (vmxOut) *vmxOut = vmx;
-    return c;
-}
-
-QString ndiLibraryPath(const QString &extra)
-{
-    for (const QString &c : ndiCandidates(extra))
-        if (QFileInfo(c).isAbsolute() && QFileInfo::exists(c)) return c;
-    return {};
-}
-
-QString omtLibraryPath(const QString &extra)
-{
-    for (const QString &c : omtCandidates(extra, nullptr))
-        if (QFileInfo(c).isAbsolute() && QFileInfo::exists(c)) return c;
-    return {};
-}
-
-// ---------------------------------------------------------------------------
-// NDI (structures matching Processing.NDI.structs.h / Send.h, SDK v5 and v6)
-// ---------------------------------------------------------------------------
-namespace ndi {
-// Each attempt fills a record of its own, published under the lock and never written again: a caller keeps
-// reading the one it was given (outside the lock) while a retry with another folder makes the next. A loaded
-// library is never replaced; the records of failed attempts (a few, made by the user) are kept, as the libraries.
-const Lib &lib(const QString &extra)
-{
-    static QMutex mutex;
-    static const Lib *current = nullptr;
-    QMutexLocker lk(&mutex);
-    if (current && (current->ok || extra.isEmpty())) return *current;
-    Lib &l = *new Lib;
-    current = &l;
-    QString failed;
-    QLibrary *q = loadFirst(ndiCandidates(extra), &failed);
-    if (!q) {
-        l.error = failed.isEmpty() ? QStringLiteral("NDI library not found: it comes with NyxMap's packages, next to the "
-                                                    "application; or install the NDI Runtime (ndi.video).")
-                                   : QStringLiteral("NDI library found but not loaded: ") + failed;
-        return l;
-    }
-    l.path = q->fileName();
-    l.initialize = reinterpret_cast<bool (*)()>(q->resolve("NDIlib_initialize"));
-    l.send_create = reinterpret_cast<void *(*)(const SendCreate *)>(q->resolve("NDIlib_send_create"));
-    l.send_destroy = reinterpret_cast<void (*)(void *)>(q->resolve("NDIlib_send_destroy"));
-    l.send_video_async_v2 = reinterpret_cast<void (*)(void *, const VideoFrameV2 *)>(q->resolve("NDIlib_send_send_video_async_v2"));
-    l.send_video_v2 = reinterpret_cast<void (*)(void *, const VideoFrameV2 *)>(q->resolve("NDIlib_send_send_video_v2"));
-    l.send_get_no_connections = reinterpret_cast<int (*)(void *, uint32_t)>(q->resolve("NDIlib_send_get_no_connections"));
-    l.find_create_v2 = reinterpret_cast<void *(*)(const FindCreate *)>(q->resolve("NDIlib_find_create_v2"));
-    l.find_destroy = reinterpret_cast<void (*)(void *)>(q->resolve("NDIlib_find_destroy"));
-    l.find_get_current_sources = reinterpret_cast<const Source *(*)(void *, uint32_t *)>(q->resolve("NDIlib_find_get_current_sources"));
-    l.recv_create_v3 = reinterpret_cast<void *(*)(const RecvCreateV3 *)>(q->resolve("NDIlib_recv_create_v3"));
-    l.recv_destroy = reinterpret_cast<void (*)(void *)>(q->resolve("NDIlib_recv_destroy"));
-    l.recv_capture_v2 = reinterpret_cast<int (*)(void *, VideoFrameV2 *, void *, void *, uint32_t)>(q->resolve("NDIlib_recv_capture_v2"));
-    l.recv_free_video_v2 = reinterpret_cast<void (*)(void *, const VideoFrameV2 *)>(q->resolve("NDIlib_recv_free_video_v2"));
-    if (!l.initialize || !l.send_create || !l.send_destroy || !l.send_video_async_v2) {
-        l.error = QStringLiteral("Incompatible NDI library: ") + l.path;
-        return l;
-    }
-    if (!l.initialize()) {
-        l.error = QStringLiteral("NDI cannot initialize on this processor.");
-        return l;
-    }
-    l.ok = true;
-    return l;
-}
-} // namespace ndi
-
-class NdiPublisher : public CpuPublisher
+class NetPublisher : public CpuPublisher
 {
 public:
-    ~NdiPublisher() override
-    {
-        if (m_send) m_lib->send_destroy(m_send); // also syncs the pending asynchronous send
-    }
+    explicit NetPublisher(PublishKind kind) : m_kind(kind) {}
     bool start(const QString &name, const PublishSettings &s, QString *err) override
     {
-        m_lib = &ndi::lib(s.libraryFolder);
-        if (!m_lib->ok) {
-            if (err) *err = m_lib->error;
-            return false;
-        }
-        m_name = name.toUtf8();
-        ndi::SendCreate c{m_name.constData(), nullptr, false, false};
-        m_send = m_lib->send_create(&c);
-        if (!m_send) {
-            if (err) *err = QStringLiteral("Failed to create the NDI source.");
-            return false;
-        }
-        return true;
+        pxs::av::SenderOptions o;
+        o.name = name.toStdString();
+        o.load = loadOptions(s.libraryFolder);
+        o.async = true; // NDI: the buffer stays valid until the next send, or flush() (handled by CpuSendThread)
+        o.quality = s.omtQuality;
+        std::string error;
+        m_send = m_kind == PublishKind::Ndi ? pxs::av::ndi::createSender(o, &error) : pxs::av::omt::createSender(o, &error);
+        if (!m_send && err) *err = QString::fromStdString(error);
+        return m_send != nullptr;
     }
     void send(const CpuFrame &f) override
     {
-        ndi::VideoFrameV2 v{};
-        v.xres = f.width;
-        v.yres = f.height;
-        v.FourCC = ndi::kBGRA;
-        v.frame_rate_N = f.fpsN;
-        v.frame_rate_D = f.fpsD;
-        v.picture_aspect_ratio = f.height ? float(f.width) / float(f.height) : 0.f;
-        v.frame_format_type = ndi::kProgressive;
-        // ATC: the picture's timecode, in 100 ns from midnight; else NDI makes one (NDIlib_send_timecode_synthesize)
-        v.timecode = f.timecode ? int64_t(std::llround(f.timecode->toSeconds() * 1e7)) : INT64_MAX;
-        v.p_data = const_cast<uint8_t *>(f.bgra.data());
-        v.line_stride_in_bytes = f.stride;
-        // The buffer stays valid until the next send, or flush() (handled by CpuSendThread)
-        m_lib->send_video_async_v2(m_send, &v);
-        if (m_lib->send_get_no_connections && (++m_count % 30) == 1) m_receivers = m_lib->send_get_no_connections(m_send, 0);
+        // OMT: BGRX, the picture sent without its alpha
+        pxs::av::VideoFrame v = netFrame(f, m_kind == PublishKind::Ndi ? pxs::av::PixelFormat::Bgra : pxs::av::PixelFormat::Bgrx);
+        // ATC, over NDI: the picture's timecode, in 100 ns from midnight; else NDI makes one
+        if (m_kind == PublishKind::Ndi && f.timecode) v.timecode = int64_t(std::llround(f.timecode->toSeconds() * 1e7));
+        m_send->send(v);
+        if ((++m_count % 30) == 1) m_receivers = m_send->receivers();
     }
     void flush() override
     {
-        // A null frame: NDI waits until the previous asynchronous send no longer needs its buffer
-        if (m_send) m_lib->send_video_async_v2(m_send, nullptr);
+        if (m_send) m_send->flush();
     }
 
 private:
-    const ndi::Lib *m_lib = nullptr;
-    void *m_send = nullptr;
-    QByteArray m_name;
+    const PublishKind m_kind;
+    std::unique_ptr<pxs::av::VideoSender> m_send;
     unsigned m_count = 0;
 };
 
-std::unique_ptr<CpuPublisher> createNdiPublisher() { return std::make_unique<NdiPublisher>(); }
-
-// ---------------------------------------------------------------------------
-// OMT (structures matching libomt.h, Open Media Transport, MIT license)
-// ---------------------------------------------------------------------------
-namespace omt {
-// As ndi::lib(): one record per attempt, never written again once published
-const Lib &lib(const QString &extra)
-{
-    static QMutex mutex;
-    static const Lib *current = nullptr;
-    QMutexLocker lk(&mutex);
-    if (current && (current->ok || extra.isEmpty())) return *current;
-    Lib &l = *new Lib;
-    current = &l;
-    QString vmxName;
-    const QStringList candidates = omtCandidates(extra, &vmxName);
-    // libomt loads the libvmx codec: preload it from the same folder.
-    for (const QString &c : candidates) {
-        if (!QFileInfo(c).isAbsolute() || !QFileInfo::exists(c)) continue;
-        const QString vmx = QFileInfo(c).dir().filePath(vmxName);
-        if (QFileInfo::exists(vmx)) {
-            auto *v = new QLibrary(vmx);
-            v->setLoadHints(QLibrary::ExportExternalSymbolsHint);
-            if (!v->load()) delete v;
-        }
-        break;
-    }
-    QString failed;
-    QLibrary *q = loadFirst(candidates, &failed);
-    if (!q) {
-        l.error = failed.isEmpty() ? QStringLiteral("OMT library not found: it comes with NyxMap's packages, next to the "
-                                                    "application; or place libomt and libvmx (github.com/openmediatransport) "
-                                                    "in the chosen folder.")
-                                   : QStringLiteral("OMT library found but not loaded: ") + failed;
-        return l;
-    }
-    l.path = q->fileName();
-    l.send_create = reinterpret_cast<void *(*)(const char *, int)>(q->resolve("omt_send_create"));
-    l.send_destroy = reinterpret_cast<void (*)(void *)>(q->resolve("omt_send_destroy"));
-    l.send = reinterpret_cast<int (*)(void *, MediaFrame *)>(q->resolve("omt_send"));
-    l.send_connections = reinterpret_cast<int (*)(void *)>(q->resolve("omt_send_connections"));
-    l.discovery_getaddresses = reinterpret_cast<char **(*)(int *)>(q->resolve("omt_discovery_getaddresses"));
-    l.receive_create = reinterpret_cast<void *(*)(const char *, int, int, int)>(q->resolve("omt_receive_create"));
-    l.receive_destroy = reinterpret_cast<void (*)(void *)>(q->resolve("omt_receive_destroy"));
-    l.receive = reinterpret_cast<MediaFrame *(*)(void *, int, int)>(q->resolve("omt_receive"));
-    if (!l.send_create || !l.send_destroy || !l.send) {
-        l.error = QStringLiteral("Incompatible OMT library: ") + l.path;
-        return l;
-    }
-    l.ok = true;
-    return l;
-}
-} // namespace omt
-
-class OmtPublisher : public CpuPublisher
-{
-public:
-    ~OmtPublisher() override
-    {
-        if (m_send) m_lib->send_destroy(m_send);
-    }
-    bool start(const QString &name, const PublishSettings &s, QString *err) override
-    {
-#if defined(Q_OS_LINUX)
-        // On Linux, libomt uses Avahi for discovery and aborts the program if it is not running.
-        if (!QFileInfo::exists(QStringLiteral("/run/avahi-daemon/socket"))
-            && !QFileInfo::exists(QStringLiteral("/var/run/avahi-daemon/socket"))) {
-            if (err) *err = QStringLiteral("OMT requires the Avahi service (avahi-daemon), which is not running.");
-            return false;
-        }
-#endif
-        m_lib = &omt::lib(s.libraryFolder);
-        if (!m_lib->ok) {
-            if (err) *err = m_lib->error;
-            return false;
-        }
-        m_send = m_lib->send_create(name.toUtf8().constData(), s.omtQuality);
-        if (!m_send) {
-            if (err) *err = QStringLiteral("Failed to create the OMT source.");
-            return false;
-        }
-        return true;
-    }
-    void send(const CpuFrame &f) override
-    {
-        omt::MediaFrame m{};
-        m.Type = omt::kVideo;
-        m.Timestamp = f.timestamp100ns;
-        m.Codec = omt::kBGRA;
-        m.Width = f.width;
-        m.Height = f.height;
-        m.Stride = f.stride;
-        m.FrameRateN = f.fpsN;
-        m.FrameRateD = f.fpsD;
-        m.AspectRatio = f.height ? float(f.width) / float(f.height) : 0.f;
-        m.ColorSpace = omt::kBT709;
-        m.Data = const_cast<uint8_t *>(f.bgra.data());
-        m.DataLength = f.stride * f.height;
-        m_lib->send(m_send, &m);
-        if (m_lib->send_connections && (++m_count % 30) == 1) m_receivers = m_lib->send_connections(m_send);
-    }
-
-private:
-    const omt::Lib *m_lib = nullptr;
-    void *m_send = nullptr;
-    unsigned m_count = 0;
-};
-
-std::unique_ptr<CpuPublisher> createOmtPublisher() { return std::make_unique<OmtPublisher>(); }
+std::unique_ptr<CpuPublisher> createNdiPublisher() { return std::make_unique<NetPublisher>(PublishKind::Ndi); }
+std::unique_ptr<CpuPublisher> createOmtPublisher() { return std::make_unique<NetPublisher>(PublishKind::Omt); }
 
 // ---------------------------------------------------------------------------
 

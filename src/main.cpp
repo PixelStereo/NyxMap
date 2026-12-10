@@ -104,10 +104,9 @@ int main(int argc, char *argv[])
 
     // The packages ship NDI and OMT: their smoke test checks that both load from where they were put
     if (cli.isSet(libsOpt)) {
-        const QString defaultRuntimePath;
-        const ndi::Lib &n = ndi::lib(defaultRuntimePath);
-        const omt::Lib &o = omt::lib(defaultRuntimePath);
-        std::printf("NDI: %s\nOMT: %s\n", qPrintable(n.ok ? n.path : n.error), qPrintable(o.ok ? o.path : o.error));
+        const pxs::av::Runtime n = pxs::av::ndi::runtime();
+        const pxs::av::Runtime o = pxs::av::omt::runtime();
+        std::printf("NDI: %s\nOMT: %s\n", (n.ok ? n.path : n.error).c_str(), (o.ok ? o.path : o.error).c_str());
         return n.ok && o.ok ? 0 : 5;
     }
 
