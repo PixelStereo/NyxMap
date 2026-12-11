@@ -4,6 +4,7 @@
 #include "MaterialX.h"
 #include "Model3D.h"
 #include "RhiDevice.h"
+#include "RhiResources.h"
 #include "RhiScene.h"
 #include <rhi/qrhi.h>
 #include <QBuffer>
@@ -40,7 +41,11 @@ class SceneProbe
 {
 public:
     SceneProbe() : m_rhi(rhidevice::create()) {}
-    ~SceneProbe() { releaseRhi(); }
+    ~SceneProbe()
+    {
+        releaseRhi();
+        if (m_rhi) RhiResources::release(m_rhi.get());
+    }
     bool ok() const { return m_rhi != nullptr; }
     QString renderer() const { return m_rhi ? QString::fromUtf8(m_rhi->driverInfo().deviceName) : QString(); }
     QImage draw(const SceneSettings &s, const std::vector<Scene3D::Item> &items, const std::vector<Scene3D::Lamp> &lamps, int w, int h,
