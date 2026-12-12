@@ -21,6 +21,8 @@ find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Widgets Network)
 # Shared Pixel Stereo code (the OSC codec), pinned as a submodule
 set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
+option(NYXMAP_DECKLINK "DeckLink capture and playout (Blackmagic Desktop Video)" ON)
+set(PXS_AV_DECKLINK ${NYXMAP_DECKLINK})
 # Add network transports before pxs-qt for pxs::atc.
 add_subdirectory(third_party/pxs-av EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
@@ -288,45 +290,9 @@ if(TARGET pxs-texshare::syphon)
   target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_SYPHON)
 endif()
 
-# DeckLink (Blackmagic SDI / HDMI cards): the SDK's headers are in third_party/decklink (Boost license), the driver
-# (Desktop Video) is loaded at run time. Windows: its interfaces come from the SDK's IDL, compiled by MIDL.
-option(NYXMAP_DECKLINK "DeckLink outputs (Blackmagic Desktop Video)" ON)
-if(NYXMAP_DECKLINK)
-  set(DECKLINK_SDK "${CMAKE_SOURCE_DIR}/third_party/decklink")
-  if(APPLE)
-    target_include_directories(nyxmap_engine PRIVATE "${DECKLINK_SDK}/mac")
-    target_sources(nyxmap_engine PRIVATE "${DECKLINK_SDK}/mac/DeckLinkAPIDispatch.cpp")
-    set_source_files_properties("${DECKLINK_SDK}/mac/DeckLinkAPIDispatch.cpp" PROPERTIES COMPILE_OPTIONS "-w")
-    target_link_libraries(nyxmap_engine PRIVATE "-framework CoreFoundation")
-    target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_DECKLINK)
-  elseif(WIN32)
-    find_program(MIDL_EXE midl)
-    if(MIDL_EXE)
-      set(DECKLINK_GEN "${CMAKE_BINARY_DIR}/decklink")
-      file(MAKE_DIRECTORY "${DECKLINK_GEN}")
-      file(GLOB DECKLINK_IDL "${DECKLINK_SDK}/win/*.idl")
-      add_custom_command(
-        OUTPUT "${DECKLINK_GEN}/DeckLinkAPI_h.h" "${DECKLINK_GEN}/DeckLinkAPI_i.c"
-        COMMAND "${MIDL_EXE}" /nologo /env x64 /I "${DECKLINK_SDK}/win" /out "${DECKLINK_GEN}"
-                /h DeckLinkAPI_h.h /iid DeckLinkAPI_i.c /tlb DeckLinkAPI.tlb /proxy DeckLinkAPI_p.c /dlldata dlldata.c
-                "${DECKLINK_SDK}/win/DeckLinkAPI.idl"
-        DEPENDS ${DECKLINK_IDL}
-        COMMENT "DeckLink SDK interfaces (MIDL)")
-      add_custom_target(decklink_idl DEPENDS "${DECKLINK_GEN}/DeckLinkAPI_h.h" "${DECKLINK_GEN}/DeckLinkAPI_i.c")
-      add_dependencies(nyxmap_engine decklink_idl)
-      target_include_directories(nyxmap_engine PRIVATE "${DECKLINK_GEN}")
-      target_link_libraries(nyxmap_engine PRIVATE ole32 oleaut32)
-      target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_DECKLINK)
-    else()
-      message(WARNING "MIDL not found (run from a Visual Studio developer prompt): built without DeckLink outputs")
-    endif()
-  else()
-    target_include_directories(nyxmap_engine PRIVATE "${DECKLINK_SDK}/linux")
-    target_sources(nyxmap_engine PRIVATE "${DECKLINK_SDK}/linux/DeckLinkAPIDispatch.cpp")
-    set_source_files_properties("${DECKLINK_SDK}/linux/DeckLinkAPIDispatch.cpp" PROPERTIES COMPILE_OPTIONS "-w")
-    target_link_libraries(nyxmap_engine PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
-    target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_DECKLINK)
-  endif()
+if(TARGET pxs-av::decklink)
+  target_link_libraries(nyxmap_engine PRIVATE pxs-av::decklink)
+  target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_DECKLINK)
 endif()
 
 if(TARGET pxs-texshare::spout)

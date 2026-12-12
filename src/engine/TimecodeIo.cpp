@@ -129,7 +129,7 @@ struct TimecodeIo::Impl {
     // ATC
     std::atomic<bool> quit{false};
     std::thread ndiThread;
-    std::unique_ptr<decklink::TimecodeInput> deckLinkIn;
+    std::unique_ptr<pxs::av::decklink::Input> deckLinkIn;
 
     void startNdiIn()
     {
@@ -212,13 +212,10 @@ TimecodeIo::TimecodeIo(TimecodeClock *clock, const TimecodeSettings &s) : d(std:
         break;
     case Src::AtcNdi: d->startNdiIn(); break;
     case Src::AtcDeckLink:
-        d->deckLinkIn = std::make_unique<decklink::TimecodeInput>();
-        if (d->deckLinkIn->open(s.input, [clock](const Timecode &tc) { clock->received(tc); }, &err)) {
-            clock->setInputStatus(d->deckLinkIn->status());
-        } else {
-            clock->setInputStatus(err);
-            d->deckLinkIn.reset();
-        }
+        d->deckLinkIn = decklink::openInput(s.input, [clock](const pxs::av::decklink::InputFrame &frame) {
+            if (const auto tc = decklink::inputTimecode(frame)) clock->received(*tc);
+        }, &err);
+        clock->setInputStatus(d->deckLinkIn ? decklink::inputStatus(d->deckLinkIn->status()) : err);
         break;
     }
 }
@@ -228,7 +225,7 @@ TimecodeIo::~TimecodeIo() = default;
 QString TimecodeIo::status() const
 {
     if (d->deckLinkIn) {
-        const QString in = d->deckLinkIn->status();
+        const QString in = decklink::inputStatus(d->deckLinkIn->status());
         if (!in.isEmpty()) d->clock->setInputStatus(in); // the mode coming in, as it changes
     }
     return QString();

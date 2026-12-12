@@ -504,8 +504,8 @@ void ViewportOutputPanel::refreshDeckLink()
     const QString mode = m_dlMode->count() ? m_dlMode->currentData().toString() : ps.decklinkMode;
     m_dlMode->clear();
     m_dlMode->addItem(QStringLiteral("Auto"), QString());
-    for (const decklink::Mode &m : decklink::outputModes(m_dlPort->currentData().toString())) {
-        m_dlMode->addItem(QStringLiteral("%1  (%2 × %3)").arg(m.name).arg(m.width).arg(m.height), m.key);
+    for (const pxs::av::DisplayMode &m : decklink::outputModes(m_dlPort->currentData().toString())) {
+        m_dlMode->addItem(QStringLiteral("%1  (%2 × %3)").arg(QString::fromStdString(m.name)).arg(m.width).arg(m.height), QString::fromStdString(m.key));
         m_dlMode->setItemData(m_dlMode->count() - 1, QSize(m.width, m.height), Qt::UserRole + 1);
     }
     m_dlMode->setCurrentIndex(std::max(0, m_dlMode->findData(mode)));

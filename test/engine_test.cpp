@@ -5290,16 +5290,16 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         ps.decklinkMode = "Hp25";
         CHECK(PublishSettings::fromJson(ps.toJson()) == ps && PublishSettings::fromJson(QJsonObject()) == PublishSettings());
         CHECK(publishKindName(PublishKind::DeckLink) == "DeckLink");
-        std::vector<decklink::Mode> modes = {{"Hp25", "1080p25", 1920, 1080, 25, false},
+        std::vector<pxs::av::DisplayMode> modes = {{"Hp25", "1080p25", 1920, 1080, 25, false},
                                              {"Hi50", "1080i50", 1920, 1080, 25, true},
                                              {"Hp30", "1080p30", 1920, 1080, 30, false},
                                              {"Hp29", "1080p29.97", 1920, 1080, 30000.0 / 1001, false},
                                              {"hp50", "720p50", 1280, 720, 50, false},
                                              {"4k25", "2160p25", 3840, 2160, 25, false}};
-        CHECK(decklink::bestMode(modes, QSize(1920, 1080), 25)->key == "Hp25");
-        CHECK(decklink::bestMode(modes, QSize(1920, 1080), 60)->key == "Hp30"); // the closest rate, a whole one first
-        CHECK(decklink::bestMode(modes, QSize(1280, 720), 60)->key == "hp50");
-        CHECK(decklink::bestMode(modes, QSize(1000, 500), 25)->key == "Hp25"); // no such size: 1080
+        CHECK(pxs::av::bestMode(modes, 1920, 1080, 25)->key == "Hp25");
+        CHECK(pxs::av::bestMode(modes, 1920, 1080, 60)->key == "Hp30"); // the closest rate, a whole one first
+        CHECK(pxs::av::bestMode(modes, 1280, 720, 60)->key == "hp50");
+        CHECK(pxs::av::bestMode(modes, 1000, 500, 25)->key == "Hp25"); // no such size: 1080
         // The driver is asked for its ports once, not at every look (the interface looks every two seconds): a
         // rescan asks again. Without the SDK or a driver, nothing is asked at all
         {
@@ -5317,7 +5317,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(decklink::lookups() - before <= asked + 1);
             CHECK(!decklink::compiledIn() || decklink::lookups() - before == asked + 1);
         }
-        CHECK(decklink::bestMode({}, QSize(1920, 1080), 25) == nullptr);
+        CHECK(pxs::av::bestMode({}, 1920, 1080, 25) == nullptr);
         // White, black and red (BT.709, video range): Cb Y Cr Y
         auto uyvy = [](QColor c, int h) {
             std::vector<uint8_t> in(2 * 4), out(4);
@@ -5327,7 +5327,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 in[size_t(x * 4 + 2)] = uint8_t(c.red());
                 in[size_t(x * 4 + 3)] = 255;
             }
-            decklink::bgraToUyvy(in.data(), 8, 2, 1, out.data(), 4);
+            pxs::av::bgraToUyvy(in.data(), 8, 2, 1, out.data(), 4);
             (void)h;
             return out;
         };

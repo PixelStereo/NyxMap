@@ -15,7 +15,7 @@ library).
 | bcdec | BC texture decoding (HAP) | MIT or Unlicense | `licenses/bcdec.txt` | https://github.com/iOrange/bcdec |
 | Syphon Framework (macOS) | Syphon input and output | BSD 3-clause | `licenses/syphon.txt` | https://github.com/Syphon/Syphon-Framework |
 | Spout2 (Windows) | Spout input and output | BSD 2-clause | `licenses/spout2.txt` | https://github.com/leadedge/Spout2 |
-| Blackmagic DeckLink SDK headers | DeckLink output (the driver is installed separately) | Boost Software License 1.0 | `licenses/decklink.txt` | https://www.blackmagicdesign.com/developer |
+| Blackmagic DeckLink SDK headers | DeckLink capture and playout via pxs-av (the driver is installed separately) | Boost Software License 1.0 | `licenses/decklink.txt` | https://www.blackmagicdesign.com/developer |
 | Open Media Transport: libomtnet, libomt, libvmx | OMT input and output | MIT | `OMT-LICENSES.txt` (in the package) | https://github.com/openmediatransport |
 | TouchEngine SDK (Windows/macOS, opt-in) | TouchDesigner .tox components | Derivative Shared Use License; use requires acceptance of the TouchDesigner licence | `licenses/touchengine.txt` | https://github.com/TouchDesigner/TouchEngine-Windows and https://github.com/TouchDesigner/TouchEngine-macOS |
 | NDI® runtime | NDI input and output | NDI SDK License Agreement | `NDI-NOTICE.txt`, `Processing.NDI.Lib.Licenses.txt` (in the package) | https://ndi.video |
