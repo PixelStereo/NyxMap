@@ -13,6 +13,7 @@ on:
       - .github/scripts/test_windows_build_config.py
       - cmake/**
       - third_party/pxs-av
+      - third_party/pxs-texshare
       - .github/workflows/build-scripts.yml
   push:
     branches: [main]
@@ -25,6 +26,7 @@ on:
       - .github/scripts/test_windows_build_config.py
       - cmake/**
       - third_party/pxs-av
+      - third_party/pxs-texshare
       - .github/workflows/build-scripts.yml
   schedule:
     - cron: '41 3 * * 1'

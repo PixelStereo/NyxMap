@@ -104,7 +104,7 @@ have git || fail "git is not installed"
 if [[ -d .git ]]; then
   step "Fetching the submodules"
   git submodule update --init --recursive
-elif [[ ! -f third_party/pxs-av/third_party/miniaudio/miniaudio.h ]]; then
+elif [[ ! -f third_party/pxs-qt/third_party/pxs-core/third_party/miniaudio/miniaudio.h ]]; then
   fail "third_party/ is empty: clone the repository with git (git clone --recurse-submodules https://github.com/PixelStereo/NyxMap.git)"
 fi
 
