@@ -158,7 +158,7 @@ if (-not (Test-Path "$ffDir\bin")) {
 if (Test-Path .git) {
     Step "Fetching the submodules"
     git submodule update --init --recursive; Native "git submodule update"
-} elseif (-not (Test-Path third_party\pxs-av\third_party\miniaudio\miniaudio.h)) {
+} elseif (-not (Test-Path third_party\pxs-qt\third_party\pxs-core\third_party\miniaudio\miniaudio.h)) {
     Fail "third_party\ is empty: clone the repository with git (git clone --recurse-submodules https://github.com/PixelStereo/NyxMap.git)"
 }
 

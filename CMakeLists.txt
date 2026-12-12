@@ -21,11 +21,7 @@ find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Widgets Network)
 # Shared Pixel Stereo code (the OSC codec), pinned as a submodule
 set(PXS_BUILD_TESTS OFF)
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
-# NDI and OMT are pxs-av's. Added before pxs-qt, which builds pxs::atc only if these targets exist. Its Syphon, Spout
-# and sound cards are not used yet: NyxMap still has its own code, built from the sources pxs-av pins.
-set(PXS_AV_SYPHON OFF)
-set(PXS_AV_SPOUT OFF)
-set(PXS_AV_AUDIO OFF)
+# Add network transports before pxs-qt for pxs::atc.
 add_subdirectory(third_party/pxs-av EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/pxs-qt EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/pxs-faust EXCLUDE_FROM_ALL)
@@ -213,8 +209,7 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# Third-party sources: git submodules in third_party/ (git submodule update --init --recursive), built here. The ones
-# pxs-av also uses (miniaudio, Syphon, Spout) are its own copies.
+# Third-party sources: git submodules in third_party/ (git submodule update --init --recursive), built here.
 # ---------------------------------------------------------------------------
 function(nyxmap_submodule name file)
   if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/${name}/${file}")
@@ -225,13 +220,13 @@ endfunction()
 # ---------------------------------------------------------------------------
 # Audio output: miniaudio (single header, public domain / MIT-0), compiled in src/engine/MiniaudioImpl.cpp
 # ---------------------------------------------------------------------------
-set(PXS_AV_THIRD_PARTY "${CMAKE_SOURCE_DIR}/third_party/pxs-av/third_party")
-nyxmap_submodule(pxs-av/third_party/miniaudio miniaudio.h)
+set(PXS_CORE_DIR "${CMAKE_SOURCE_DIR}/third_party/pxs-qt/third_party/pxs-core")
+nyxmap_submodule(pxs-qt/third_party/pxs-core/third_party/miniaudio miniaudio.h)
 # 3D models: ufbx (FBX, OBJ; MIT / public domain) and cgltf (glTF, GLB; MIT), single files (src/engine/Model3D.cpp)
 nyxmap_submodule(ufbx ufbx.c)
 nyxmap_submodule(cgltf cgltf.h)
 target_include_directories(nyxmap_engine PRIVATE "${CMAKE_SOURCE_DIR}/third_party/ufbx" "${CMAKE_SOURCE_DIR}/third_party/cgltf")
-target_include_directories(nyxmap_engine PRIVATE "${PXS_AV_THIRD_PARTY}/miniaudio")
+target_include_directories(nyxmap_engine PRIVATE "${PXS_CORE_DIR}/third_party/miniaudio")
 target_compile_definitions(nyxmap_engine PRIVATE MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION MA_NO_ENGINE
   MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH)
 if(MSVC)
@@ -259,7 +254,7 @@ target_include_directories(nyxmap_engine PRIVATE "${CMAKE_SOURCE_DIR}/third_part
 # ---------------------------------------------------------------------------
 # Output publishing
 #  - NDI and OMT: pxs-av's, which loads their runtimes when used (no build-time dependency on them)
-#  - Syphon (macOS) and Spout (Windows): built with NyxMap from pxs-av's sources
+#  - Syphon (macOS) and Spout (Windows): local GPU textures through pxs-texshare
 # ---------------------------------------------------------------------------
 option(NYXMAP_SYPHON "Syphon publishing (macOS)" ON)
 option(NYXMAP_SPOUT "Spout publishing and inputs (Windows)" ON)
@@ -280,25 +275,16 @@ else()
 endif()
 
 if(APPLE AND NYXMAP_SYPHON)
-  enable_language(C OBJC OBJCXX) # Syphon: C and Objective-C sources
-  nyxmap_submodule(pxs-av/third_party/syphon SyphonServer.h)
-  set(syphon_SOURCE_DIR "${PXS_AV_THIRD_PARTY}/syphon")
-  # The sources import <Syphon/...>: expose the headers under this prefix.
-  file(GLOB SYPHON_HEADERS "${syphon_SOURCE_DIR}/*.h")
-  file(COPY ${SYPHON_HEADERS} DESTINATION "${CMAKE_BINARY_DIR}/syphon-include/Syphon")
-  file(GLOB SYPHON_SOURCES "${syphon_SOURCE_DIR}/*.m" "${syphon_SOURCE_DIR}/*.c")
-  # The base server (an IOSurface), the Metal client (an IOSurface as a texture) and the server directory: neither the
-  # OpenGL servers and clients nor the Metal server (it would require compiling .metal shaders)
-  list(FILTER SYPHON_SOURCES EXCLUDE REGEX "SyphonMetalServer|OpenGL|GLShader|GLVertices|RendererGL|RendererCoreGL|RendererLegacyGL|IOSurfaceImageCore|IOSurfaceImageLegacy|SyphonServer\\.m|SyphonClient\\.m|SyphonImage\\.m")
-  add_library(syphon STATIC ${SYPHON_SOURCES})
-  target_include_directories(syphon PUBLIC "${CMAKE_BINARY_DIR}/syphon-include" PRIVATE "${syphon_SOURCE_DIR}")
-  target_compile_definitions(syphon PRIVATE SYPHON_CORE_SHARE)
-  target_compile_options(syphon PRIVATE -w "SHELL:-include ${syphon_SOURCE_DIR}/Syphon_Prefix.pch"
-    $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
-  target_link_libraries(syphon PUBLIC "-framework Cocoa" "-framework IOSurface" "-framework Foundation" "-framework Metal")
+  enable_language(C OBJC OBJCXX)
+endif()
+set(PXS_TEXSHARE_SYPHON ${NYXMAP_SYPHON})
+set(PXS_TEXSHARE_SPOUT ${NYXMAP_SPOUT})
+add_subdirectory(third_party/pxs-texshare EXCLUDE_FROM_ALL)
+
+if(TARGET pxs-texshare::syphon)
   target_sources(nyxmap_engine PRIVATE src/engine/PublishSyphon.mm src/engine/LiveInputSyphon.mm)
   set_source_files_properties(src/engine/PublishSyphon.mm src/engine/LiveInputSyphon.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(nyxmap_engine PRIVATE syphon)
+  target_link_libraries(nyxmap_engine PRIVATE pxs-texshare::syphon)
   target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_SYPHON)
 endif()
 
@@ -343,22 +329,9 @@ if(NYXMAP_DECKLINK)
   endif()
 endif()
 
-if(WIN32 AND NYXMAP_SPOUT)
-  nyxmap_submodule(pxs-av/third_party/spout2 SPOUTSDK/SpoutGL/SpoutCopy.cpp)
-  set(SPOUT_DIR "${PXS_AV_THIRD_PARTY}/spout2/SPOUTSDK/SpoutGL")
-  # SpoutDX only (Direct3D 11, on QRhi's device): the SDK's OpenGL interop is not built
-  add_library(spout_gl STATIC
-    ${SPOUT_DIR}/SpoutCopy.cpp ${SPOUT_DIR}/SpoutDirectX.cpp ${SPOUT_DIR}/SpoutFrameCount.cpp
-    ${SPOUT_DIR}/SpoutSenderNames.cpp ${SPOUT_DIR}/SpoutSharedMemory.cpp ${SPOUT_DIR}/SpoutUtils.cpp
-    ${PXS_AV_THIRD_PARTY}/spout2/SPOUTSDK/SpoutDirectX/SpoutDX/SpoutDX.cpp)
-  target_include_directories(spout_gl PUBLIC ${SPOUT_DIR} ${PXS_AV_THIRD_PARTY}/spout2/SPOUTSDK/SpoutDirectX/SpoutDX)
-  target_compile_definitions(spout_gl PUBLIC SPOUT_BUILD_STATIC)
-  if(MSVC)
-    target_compile_options(spout_gl PRIVATE /W0)
-  endif()
-  target_link_libraries(spout_gl PUBLIC d3d9 d3d11 dxgi version winmm shlwapi)
+if(TARGET pxs-texshare::spout)
   target_sources(nyxmap_engine PRIVATE src/engine/PublishSpout.cpp src/engine/LiveInputSpout.cpp)
-  target_link_libraries(nyxmap_engine PRIVATE spout_gl)
+  target_link_libraries(nyxmap_engine PRIVATE pxs-texshare::spout)
   target_compile_definitions(nyxmap_engine PRIVATE NYXMAP_HAS_SPOUT)
 endif()
 
