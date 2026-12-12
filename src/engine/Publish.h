@@ -40,7 +40,7 @@ struct PublishSettings {
     PublishSettings() { targets[int(PublishKind::DeckLink)].name.clear(); } // DeckLink: the first port
     int omtQuality = 0;    // 0 = automatic, 1 = low, 50 = medium, 100 = high
     QString libraryFolder; // additional folder in which to look for the NDI / OMT libraries
-    QString decklinkMode;  // DeckLink: its display mode (decklink::Mode::key), empty: the picture's size and rate
+    QString decklinkMode;  // DeckLink: its display mode (pxs::av::DisplayMode::key), empty: the picture's size and rate
 
     PublishTarget &operator[](PublishKind k) { return targets[int(k)]; }
     const PublishTarget &operator[](PublishKind k) const { return targets[int(k)]; }

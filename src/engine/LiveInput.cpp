@@ -1,4 +1,4 @@
-// Live inputs (LiveInput.h): cameras, screens and windows through Qt Multimedia, NDI and OMT through pxs-av, DeckLink through its driver (DeckLink.cpp), Syphon in LiveInputSyphon.mm, Spout in
+// Live inputs (LiveInput.h): cameras, screens and windows through Qt Multimedia, NDI, OMT and DeckLink through pxs-av, Syphon in LiveInputSyphon.mm, Spout in
 // LiveInputSpout.cpp.
 #include "LiveInput.h"
 #include "DeckLink.h"
@@ -312,32 +312,35 @@ class DeckLinkInput : public LiveInput
 public:
     bool open(const QString &port, QString *err)
     {
-        return m_in.open(port, [this](const decklink::InputFrame &f) { receive(f); }, err);
+        m_in = decklink::openInput(port, [this](const pxs::av::decklink::InputFrame &f) { receive(f.video); }, err);
+        return bool(m_in);
     }
     bool takeFrame(QImage *image) override { return m_frame.takeImage(image); }
     QString status() const override
     {
-        if (m_in.hasSignal()) return {};
-        const QString s = m_in.status();
-        return s.endsWith(QLatin1String("no signal")) ? s : s + QStringLiteral(" — waiting for a signal");
+        const auto status = m_in->status();
+        if (status.signal) return {};
+        const QString text = decklink::inputStatus(status);
+        return status.receiving ? text : text + QStringLiteral(" — waiting for a signal");
     }
 
 private:
-    void receive(const decklink::InputFrame &f) // the card's thread
+    void receive(const pxs::av::VideoFrame &f) // the card's thread
     {
         if (!f.data || f.width <= 0 || f.height <= 0) return; // no signal: the last picture stays
-        if (f.format == decklink::InputFrame::Bgra) {
-            m_frame.put(f.data, f.width, f.height, f.rowBytes, true);
+        if (f.format == pxs::av::PixelFormat::Bgra) {
+            m_frame.put(f.data, f.width, f.height, f.stride, true);
             return;
         }
+        if (f.format != pxs::av::PixelFormat::Uyvy && f.format != pxs::av::PixelFormat::V210) return;
         m_rgba.resize(size_t(f.width) * size_t(f.height) * 4);
-        if (f.format == decklink::InputFrame::Uyvy) decklink::uyvyToRgba(f.data, f.rowBytes, f.width, f.height, m_rgba.data(), f.width * 4);
-        else decklink::v210ToRgba(f.data, f.rowBytes, f.width, f.height, m_rgba.data(), f.width * 4);
+        const auto convert = f.format == pxs::av::PixelFormat::Uyvy ? pxs::av::uyvyToRgba : pxs::av::v210ToRgba;
+        convert(f.data, f.stride, f.width, f.height, m_rgba.data(), f.width * 4);
         m_frame.put(m_rgba.data(), f.width, f.height, f.width * 4, false);
     }
     LatestFrame m_frame;
     std::vector<uint8_t> m_rgba; // the card's thread only
-    decklink::VideoInput m_in;   // last: it goes first, and no frame comes after
+    std::unique_ptr<pxs::av::decklink::Input> m_in; // last: it goes first, and no frame comes after
 };
 
 #ifdef NYXMAP_HAS_SPOUT
