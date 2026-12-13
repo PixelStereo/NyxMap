@@ -1,11 +1,13 @@
 // The show's controls: sliders, switches, selectors, buttons, colors as parameters of the show, in the project, in OSC.
 #include "Engine.h"
 #include "Osc.h"
+#include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 static void require(bool ok, const char *why)
@@ -23,6 +25,81 @@ int main(int argc, char **argv)
         require(engine.initialize(&error), qPrintable(error));
         engine.newProject();
         QTemporaryDir dir;
+        {
+            ShowControl pad;
+            pad.name = "Stage";
+            pad.kind = ShowControl::Kind::Pad;
+            pad.min = -180;
+            pad.max = 180;
+            const auto id = engine.addControl(pad);
+            require(id != 0, "add stage pad");
+            OscNamespace ns(&engine);
+            ns.refresh();
+            const QString path = "/control/" + engine.control(id)->key;
+            const auto *node = ns.node(path);
+            require(node && node->type == "ff" && node->get && node->set, "pad exposes two OSC floats");
+            const auto ranges = ns.toJson(path).value("RANGE").toArray();
+            require(ranges.size() == 2 && ranges[0].toObject().value("MIN").toDouble() == -180 &&
+                    ranges[1].toObject().value("MAX").toDouble() == 180, "pad reports native bounds");
+            using pxs::core::ValueList;
+            using pxs::core::Vec2;
+            require(node->set({Vec2{-45.5f, 90.f}}) && node->get() == ValueList{-45.5f, 90.f}, "native Vec2 to OSC ff");
+            require(node->set({75.f, -8.f}) && node->get() == ValueList{75.f, -8.f}, "native float pair");
+            require(!node->set({}) && !node->set({11.f}) && !node->set({1.f, 2.f, 3.f}) &&
+                    !node->set({Vec2{2.f, std::numeric_limits<float>::infinity()}}) &&
+                    !node->set({true, 2.f}) && !node->set({11.f, "35"}) && !node->set({11.f, std::numeric_limits<double>::max()}) &&
+                    !node->set({11.f, std::numeric_limits<float>::quiet_NaN()}) && node->get() == ValueList{75.f, -8.f},
+                    "invalid pairs leave both axes alone");
+            OscServer server(&engine);
+            require(server.handleMessage({path, "ff", {-250.f, 106.f}}) && node->get() == ValueList{-180.f, 106.f},
+                    "OSC pair preserves native coordinates and clips to the declared bounds");
+            engine.removeControl(id);
+        }
+        {
+            OscNamespace ns(&engine);
+            ShowControl points;
+            points.name = "Positions";
+            points.kind = ShowControl::Kind::Points;
+            points.count = 2;
+            const auto id = engine.addControl(points);
+            require(id != 0, "add positions");
+            const QString path = "/control/" + engine.control(id)->key;
+            ns.refresh();
+            require(ns.toJson(path).value("TYPE") == "ffff", "two XY pairs");
+            const int generation = ns.generation();
+            engine.setControlPoints(id, {.2, .4, .6, .8});
+            ns.refresh();
+            require(ns.generation() == generation, "editing values leaves the OSC schema alone");
+            points.count = 3;
+            require(engine.updateControl(id, points), "resize positions");
+            ns.refresh();
+            const auto node = ns.toJson(path);
+            require(node.value("TYPE") == "ffffff" && node.value("RANGE").toArray().size() == 6,
+                    "resizing positions updates both OSC types and bounds");
+            engine.removeControl(id);
+
+            const auto shader = dir.filePath("Bounds.fs");
+            const auto writeShader = [&](int max) {
+                QFile file(shader);
+                const auto source = QByteArray(R"(/*{"INPUTS":[{"NAME":"gain","TYPE":"float","MIN":0,"MAX":)") +
+                                    QByteArray::number(max) + R"(}]}*/
+void main() { gl_FragColor = vec4(gain); })";
+                require(file.open(QIODevice::WriteOnly) && file.write(source) == source.size(), "write shader");
+            };
+            const int layer = engine.addLayer("Bounds");
+            writeShader(2);
+            require(engine.setLayerIsf(layer, shader, &error), qPrintable(error));
+            const auto maximum = [&] {
+                ns.refresh();
+                const auto address = ns.addressOf(engine.layerId(layer), "param/gain");
+                return ns.toJson(address).value("RANGE").toArray().at(0).toObject().value("MAX").toDouble();
+            };
+            require(near(maximum(), 2), "initial shader bounds");
+            writeShader(8);
+            require(engine.reloadIsfFile(shader, &error) == 1, "reload shader bounds");
+            require(near(maximum(), 8), "changing only MAX updates parameter and OSC caches");
+            engine.newProject();
+        }
         auto has = [&](const QString &path) {
             for (const ParamInfo &p : engine.parameters(0))
                 if (p.path == path) return true;

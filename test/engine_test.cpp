@@ -231,6 +231,23 @@ int main(int argc, char **argv)
         failures += runMediaPlayheadTests(e, root);
     } // media_playhead
     if (area("isf_safe")) {
+        {
+            QFile shader(tmp + "/Defaults.fs");
+            const QByteArray source = R"(/*{"INPUTS":[
+                {"NAME":"gain","TYPE":"float","MIN":2,"MAX":8},
+                {"NAME":"mode","TYPE":"long","VALUES":[7,0,9]},
+                {"NAME":"shape","TYPE":"long","VALUES":[7,0,9],"DEFAULT":12},
+                {"NAME":"style","TYPE":"long","VALUES":[7,0,9],"DEFAULT":0}
+            ]}*/ void main(){ gl_FragColor = vec4(gain); })";
+            CHECK(shader.open(QIODevice::WriteOnly) && shader.write(source) == source.size());
+            shader.close();
+            IsfInstance instance;
+            CHECK(instance.load(shader.fileName()));
+            CHECK(instance.input("gain") && instance.input("gain")->fValue == 2.);
+            CHECK(instance.input("mode") && instance.input("mode")->lValue == 7);
+            CHECK(instance.input("shape") && instance.input("shape")->lValue == 7);
+            CHECK(instance.input("style") && instance.input("style")->lValue == 0);
+        }
         // Live reloading or inserting an invalid shader must never take the
         // existing source, its program, its parameters or its image away.
         e.setCompositionSize(QSize(128, 64));
