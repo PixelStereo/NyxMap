@@ -146,8 +146,7 @@ QString OscNamespace::signature() const
                  .arg(l->hasTransport()).arg(bool(l->audio)).arg(bool(l->generator));
         auto isf = [&](const IsfInstance *inst) {
             if (!inst) return;
-            s += inst->name() + ':';
-            for (const IsfInput &in : inst->inputs()) s += in.name + QString::number(int(in.type)) + ',';
+            s += inst->name() + ':' + QString::number(inst->inputSchemaHash()) + ',';
         };
         isf(l->generator.get());
         for (const auto &fx : l->effects) isf(fx.get());
@@ -164,8 +163,7 @@ QString OscNamespace::signature() const
         s += QStringLiteral("preset:%1:%2\n").arg(preset.id).arg(preset.name);
     }
     s += QStringLiteral("cues:%1\n").arg(m_e->sequencer().revision());
-    for (const ShowControl &c : m_e->controls()) // their addresses and kinds, not their values
-        s += QStringLiteral("control:%1:%2:%3:%4:%5:%6\n").arg(c.id).arg(c.key).arg(int(c.kind)).arg(c.min).arg(c.max).arg(c.choices.join(QLatin1Char(',')));
+    s += QStringLiteral("controls:%1\n").arg(m_e->controlsRevision());
     auto kinds = [](const Interaction &it) {
         QStringList k;
         for (const InteractionStage &f : it.filters) k << interactionFilterKey(f.kind);
@@ -478,11 +476,14 @@ void OscNamespace::build()
                 OscNode &n = add(path, "ff", 3, c.name);
                 n.range = {minMax(c.min, c.max), minMax(c.min, c.max)};
                 n.clip = "both";
-                n.get = getter([e, id] {
+                n.get = [e, id] {
                     const auto v = e->control(id);
-                    return QVariantList{v ? v->value : 0.0, v ? v->value2 : 0.0};
-                });
-                n.set = setter([e, id](const QVariantList &a) { return a.size() >= 2 && e->setControlPoint(id, num(a[0]), num(a[1])); });
+                    return pxs::core::ValueList{v ? float(v->value) : 0.f, v ? float(v->value2) : 0.f};
+                };
+                n.set = [e, id](const pxs::core::ValueList &args) {
+                    const auto point = pxs::core::readComponents<pxs::core::Vec2>(args);
+                    return point && e->setControlPoint(id, (*point)[0], (*point)[1]);
+                };
                 break;
             }
             case ShowControl::Kind::Points: {

@@ -47,7 +47,7 @@ quint64 keyOf(const Layer &l)
     auto inputs = [&mix](const IsfInstance *i) {
         if (!i) return;
         mix(quint64(i->isValid()));
-        for (const IsfInput &in : i->inputs()) mix(qHash(in.name) ^ (quint64(in.type) << 40));
+        mix(i->inputSchemaHash());
     };
     mix(quint64(quintptr(l.material.get())));
     mix(quint64(quintptr(l.toxPlayer.get())));

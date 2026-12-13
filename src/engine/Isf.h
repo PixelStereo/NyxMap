@@ -186,6 +186,8 @@ public:
 
     std::vector<IsfInput> &inputs() { return m_inputs; }
     const std::vector<IsfInput> &inputs() const { return m_inputs; }
+    // Hash of INPUTS at load time, including ranges and choices, independent of live values.
+    quint64 inputSchemaHash() const { return m_inputSchemaHash; }
     // Its parameters (Parameter.h), from its inputs as they are now: "speed", "enable" (an effect's switch),
     // "mask/invert", "param/<input>" (a point: /x /y; a color: /r /g /b /a; a boolean, an event). Bound to this
     // instance (an input is found again by its name: a reloaded shader keeps them); labels "<title> › <input>"
@@ -250,6 +252,7 @@ private:
     bool m_isFilter = false;
     bool m_canSkipDraw = false;
     std::vector<IsfInput> m_inputs;
+    quint64 m_inputSchemaHash = 0;
     std::vector<IsfPass> m_passes;
     std::vector<IsfTarget> m_targets;
     std::vector<IsfImported> m_imported;

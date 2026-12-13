@@ -496,6 +496,7 @@ bool IsfInstance::parse(const QString &src, QString *body)
 
     m_description = o.value("DESCRIPTION").toString();
     m_credit = o.value("CREDIT").toString();
+    m_inputSchemaHash = qHash(o.value("INPUTS"));
 
     for (const QJsonValue &v : o.value("INPUTS").toArray()) {
         QJsonObject j = v.toObject();
@@ -524,12 +525,13 @@ bool IsfInstance::parse(const QString &src, QString *body)
         case IsfInput::Long: {
             for (const QJsonValue &x : j.value("VALUES").toArray()) in.lValues << x.toInt();
             for (const QJsonValue &x : j.value("LABELS").toArray()) in.lLabels << x.toVariant().toString();
+            in.lDefault = j.value("DEFAULT").toInt(in.lValues.value(0, j.value("MIN").toInt()));
+            if (!in.lValues.isEmpty() && !in.lValues.contains(in.lDefault)) in.lDefault = in.lValues.first();
             if (in.lValues.isEmpty()) {
                 int mn = j.value("MIN").toInt(0), mx = j.value("MAX").toInt(mn + 10);
                 for (int k = mn; k <= mx && in.lValues.size() < 512; ++k) in.lValues << k;
             }
             while (in.lLabels.size() < in.lValues.size()) in.lLabels << QString::number(in.lValues[in.lLabels.size()]);
-            in.lDefault = j.value("DEFAULT").toInt(in.lValues.value(0));
             in.lValue = in.lDefault;
             break;
         }
@@ -801,6 +803,7 @@ IsfInstance::RhiSources IsfInstance::rhiSourcesOf(const QString &fsBody, const Q
 bool IsfInstance::load(const QString &path)
 {
     m_inputs.clear();
+    m_inputSchemaHash = 0;
     m_passes.clear();
     m_targets.clear();
     m_imported.clear();
@@ -866,6 +869,7 @@ bool IsfInstance::reloadSafely()
     swap(m_usesTime, prepared.m_usesTime);
     swap(m_valid, prepared.m_valid);
     swap(m_inputs, prepared.m_inputs);
+    swap(m_inputSchemaHash, prepared.m_inputSchemaHash);
     swap(m_passes, prepared.m_passes);
     swap(m_targets, prepared.m_targets);
     swap(m_imported, prepared.m_imported);
