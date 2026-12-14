@@ -5155,14 +5155,14 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
     quint64 timeline = 0;
     QStringList driven;
     for (const Animation &a : m_engine->layerAnims(m_layerId))
-        for (const AnimTrack &t : a.tracks)
+        for (const pxanim::Track &t : a.tracks)
             if (t.param.startsWith(prefix)) {
                 if (localPath.isEmpty()) localPath = t.param;
                 driven << paramanim::label(m_engine, m_layerId, t.param);
             }
     for (int i = 0; i < m_engine->animationCount(); ++i) {
         const Animation a = m_engine->animation(i);
-        for (const AnimTrack &t : a.tracks)
+        for (const pxanim::Track &t : a.tracks)
             if (t.layer == m_layerId && t.param.startsWith(prefix)) {
                 if (!timeline) timeline = a.id;
                 driven << QStringLiteral("%1 (%2)").arg(paramanim::label(m_engine, m_layerId, t.param), a.name);

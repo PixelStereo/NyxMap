@@ -418,7 +418,7 @@ void PresetEditor::updateMarks()
         t.state = 0;
         t.driven = false;
         for (const Animation &animation : m_engine->layerAnims(t.layer)) {
-            for (const AnimTrack &track : animation.tracks) {
+            for (const pxanim::Track &track : animation.tracks) {
                 if (track.enabled && std::any_of(t.paths.begin(), t.paths.end(), [&](const QString &p) { return track.drives(p); })) {
                     t.driven = true;
                     break;

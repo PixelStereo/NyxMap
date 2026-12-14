@@ -48,13 +48,13 @@ void OscNamespace::addShowControl()
             return QVariantList{e->animation(e->indexOfAnimation(id)).name};
         });
         const QString base = "/timeline/by-id/" + idText(id);
-        for (const auto &[word, action] : {std::pair{"play", AnimAction::Play}, {"pause", AnimAction::Pause},
-                                         {"stop", AnimAction::Stop}, {"rewind", AnimAction::Rewind}})
+        for (const auto &[word, action] : {std::pair{"play", pxtime::Action::Play}, {"pause", pxtime::Action::Pause},
+                                         {"stop", pxtime::Action::Stop}, {"rewind", pxtime::Action::Rewind}})
             add(base + '/' + word, "N", 2, word).set = setter([e, id, act = action](const QVariantList &args) {
                 if (!trigger(args) || e->indexOfAnimation(id) < 0) return false;
                 e->controlAnimation(id, act); return true;
             });
-        for (const auto &[word, action] : {std::pair{"seek", AnimAction::Seek}, {"speed", AnimAction::Speed}})
+        for (const auto &[word, action] : {std::pair{"seek", pxtime::Action::Seek}, {"speed", pxtime::Action::Speed}})
             add(base + '/' + word, "f", 2, word).set = setter([e, id, act = action](const QVariantList &args) {
                 bool ok = false;
                 const double value = args.value(0).toDouble(&ok);

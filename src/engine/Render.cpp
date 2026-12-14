@@ -133,7 +133,7 @@ bool Engine::timeHasDriver(const Layer &l) const
         for (const Animation &a : l.anims)
             if (!a.tracks.empty() && a.tracks.front().drives(QStringLiteral("time"))) return true;
     for (const Animation &a : m_animations)
-        for (const AnimTrack &t : a.tracks)
+        for (const pxanim::Track &t : a.tracks)
             if (t.layer == l.id && t.drives(QStringLiteral("time"))) return true;
     for (const Interaction &it : m_interactions)
         if (it.enabled && it.layer == l.id && it.drives(QStringLiteral("time"))) return true;
@@ -294,7 +294,7 @@ std::vector<Engine::LayerUse> Engine::layerUses(quint64 id) const
         if (l->sceneEnvironment == id) add(QStringLiteral("environment"));
         if (l->lightLookAt == id) add(QStringLiteral("what is looked at by the light"));
         for (const Animation &a : l->anims)
-            if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const AnimTrack &t) { return t.layer == id; })) add(QStringLiteral("animated by “%1”").arg(a.name));
+            if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.layer == id; })) add(QStringLiteral("animated by “%1”").arg(a.name));
     }
     const auto other = [&](const QString &what) { uses.push_back({0, what, false}); };
     const std::function<bool(const Interaction &)> involves = [&](const Interaction &it) {
@@ -307,7 +307,7 @@ std::vector<Engine::LayerUse> Engine::layerUses(quint64 id) const
     for (const Interaction &it : m_interactions)
         if (involves(it)) other(QStringLiteral("interaction “%1”").arg(it.label()));
     for (const Animation &a : m_animations)
-        if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const AnimTrack &t) { return t.layer == id; })) other(QStringLiteral("timeline “%1”").arg(a.name));
+        if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.layer == id; })) other(QStringLiteral("timeline “%1”").arg(a.name));
     for (const Preset &p : m_presets)
         if (std::any_of(p.values.begin(), p.values.end(), [&](const PresetValue &v) { return v.layer == id; })) other(QStringLiteral("preset “%1”").arg(p.name));
     for (int i = 0; i < m_sequencer->count(); ++i) {

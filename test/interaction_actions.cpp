@@ -5,7 +5,7 @@
 #include "EngineInternal.h"
 #include "InteractionOutput.h"
 #include "Osc.h"
-#include "OscCodec.h"
+#include <pxs/core/osc/codec.h>
 #include <QNetworkDatagram>
 #include <QUdpSocket>
 

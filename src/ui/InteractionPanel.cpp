@@ -9,7 +9,7 @@
 #include "AnimEditor.h"
 #include "PresetEditor.h"
 #include "Osc.h"
-#include "OscCodec.h"
+#include <pxs/core/osc/codec.h>
 #include <pxs/Midi.h>
 #include "SequenceFeedback.h"
 #include "InteractionOutput.h"

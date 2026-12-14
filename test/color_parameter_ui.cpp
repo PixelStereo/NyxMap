@@ -88,7 +88,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     const auto colors = engine.animatableColors(id);
     check(colors.size() == 5, "both gradient colors, both Color adjustments and the FX color are available");
     check(std::any_of(colors.begin(), colors.end(), [&](const auto &p) { return p.path == start; }), "startColor is a whole RGB target");
-    Animation global; AnimTrack opacity; opacity.layer = id; opacity.param = "opacity"; opacity.keys = {{0, 1, 0}};
+    Animation global; pxanim::Track opacity; opacity.layer = id; opacity.param = "opacity"; opacity.keys = {{0, 1, 0}};
     opacity.keys[0].isCurrentValue = true;
     global.tracks = {opacity};
     const int gi = engine.addAnimation(global);
@@ -157,7 +157,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
             animated.tracks.front().keys.front().isCurrentValue = true; // activated during playback, before a fresh capture
             animated.tracks.front().keys.back().rgb = {.1, .8, .3};
             engine.setLayerAnim(id, target.path, &animated);
-            engine.controlLayerAnim(id, target.path, AnimAction::Seek, animated.duration / 2);
+            engine.controlLayerAnim(id, target.path, pxtime::Action::Seek, animated.duration / 2);
             std::array<double, 3> rgb{};
             check(engine.animColorValue(id, target.path, &rgb) && std::abs(rgb[0] - (from[0] + .1) / 2) < 1e-4 &&
                   std::abs(rgb[1] - (from[1] + .8) / 2) < 1e-4, "local RGB animation evaluates all channels together");
@@ -241,13 +241,13 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     // engine transport. Polling must neither resize the editor nor seek it.
     const int transportRow = engine.addLayer("Transport geometry");
     const quint64 transportLayer = engine.layerId(transportRow);
-    Animation transport; transport.duration = 36000; transport.loop = AnimLoop::PingPong;
-    AnimTrack transportTrack; transportTrack.layer = transportLayer; transportTrack.param = "opacity";
+    Animation transport; transport.duration = 36000; transport.loop = pxtime::Loop::PingPong;
+    pxanim::Track transportTrack; transportTrack.layer = transportLayer; transportTrack.param = "opacity";
     transportTrack.keys = {{0, 0, 0}, {36000, 1, 0}}; transport.tracks = {transportTrack};
     const int transportIndex = engine.addAnimation(transport);
     const quint64 transportId = engine.animation(transportIndex).id;
     engine.setLayerAnim(transportLayer, "opacity", &transport);
-    engine.controlLayerAnim(transportLayer, "opacity", AnimAction::Pause); // layer animations start enabled and playing
+    engine.controlLayerAnim(transportLayer, "opacity", pxtime::Action::Pause); // layer animations start enabled and playing
     TimelineEditor wide(&engine, &undo); wide.setTimeline(transportId); wide.resize(1000, 420);
     ParamAnimEditor narrow(&engine, &undo, transportLayer, "opacity", AnimEditor::Layout::Stacked); narrow.resize(420, 520);
     auto checkTransport = [&](AnimEditor &editor, auto seek, auto read, const QString &captureName) {
@@ -270,7 +270,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         slider->setValue(slider->maximum() / 2);
         const Animation sought = read();
         check(std::abs(sought.position() - transport.duration / 2) < 1e-5 && sought.backwardsAt(sought.clock) &&
-              sought.state == AnimState::Paused && undo.count() == undoCount,
+              sought.state == pxtime::State::Paused && undo.count() == undoCount,
               "scrubbing seeks within the backwards pass without resuming playback or creating an edit");
         slider->setValue(0);
         check(std::abs(read().position()) < 1e-5 && read().backwardsAt(read().clock),
@@ -292,9 +292,9 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         }
         editor.hide(); pump();
     };
-    checkTransport(wide, [&](double clock) { engine.controlAnimation(transportId, AnimAction::Seek, clock); },
+    checkTransport(wide, [&](double clock) { engine.controlAnimation(transportId, pxtime::Action::Seek, clock); },
                    [&] { return engine.animation(engine.indexOfAnimation(transportId)); }, "timeline");
-    checkTransport(narrow, [&](double clock) { engine.controlLayerAnim(transportLayer, "opacity", AnimAction::Seek, clock); },
+    checkTransport(narrow, [&](double clock) { engine.controlLayerAnim(transportLayer, "opacity", pxtime::Action::Seek, clock); },
                    [&] { Animation a; engine.layerAnim(transportLayer, "opacity", &a); return a; }, "parameter-animation");
     engine.removeAnimation(engine.indexOfAnimation(transportId)); engine.removeLayer(transportRow);
     check(engine.loadProject(files.filePath("colors.nyxmap"), nullptr, &error), "reload local color animations");

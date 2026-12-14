@@ -51,13 +51,13 @@ int main(int argc, char **argv)
     engine.stopShowPlayback();
     Animation probe;
     const int probeIndex = engine.addAnimation(probe);
-    engine.controlAnimation(engine.animation(probeIndex).id, AnimAction::Play);
+    engine.controlAnimation(engine.animation(probeIndex).id, pxtime::Action::Play);
     check(engine.paused(), "explicit Play never releases an operator Pause");
     engine.setPaused(false);
     engine.stopShowPlayback();
-    engine.controlAnimation(engine.animation(probeIndex).id, AnimAction::Play);
+    engine.controlAnimation(engine.animation(probeIndex).id, pxtime::Action::Play);
     check(!engine.paused(), "explicit Play releases only the emergency hold");
-    engine.controlAnimation(engine.animation(probeIndex).id, AnimAction::Stop);
+    engine.controlAnimation(engine.animation(probeIndex).id, pxtime::Action::Stop);
 
     {
         Sequencer::Step waiting;
@@ -81,7 +81,7 @@ int main(int argc, char **argv)
     // deadline must not count as time already played by that timeline.
     Animation animation;
     animation.duration = 1;
-    animation.loop = AnimLoop::Once;
+    animation.loop = pxtime::Loop::Once;
     const int ai = engine.addAnimation(animation);
     const quint64 id = engine.animation(ai).id;
     Engine::Snapshot snapshot;
@@ -102,7 +102,7 @@ int main(int argc, char **argv)
     seq.setCurrent(0);
     seq.go();
     seq.advance(2); // misses the intended Play deadline by 1.9 seconds
-    check(engine.animation(ai).state == AnimState::Playing, "late Play starts the timeline");
+    check(engine.animation(ai).state == pxtime::State::Playing, "late Play starts the timeline");
     check(recalls == 0 && seq.position() == 0, "late Play cannot consume AutoFollow before playing");
     engine.advanceFades(.75); seq.advance(.75);
     check(recalls == 0, "AutoFollow waits while the timeline plays");
@@ -117,44 +117,44 @@ int main(int argc, char **argv)
 
     // Oscillators use continuous played time, independently of the pass clock
     // rebased by loop edits. Test both timeline and per-parameter animation.
-    AnimTrack oscillator;
+    pxanim::Track oscillator;
     oscillator.param = "opacity";
     oscillator.oscillator = true;
     oscillator.period = .7;
     oscillator.amplitude = .4;
-    animation.loop = AnimLoop::Loop;
+    animation.loop = pxtime::Loop::Loop;
     animation.tracks = {oscillator};
     const int oi = engine.addAnimation(animation);
     const quint64 oscillatorId = engine.animation(oi).id;
-    engine.controlAnimation(oscillatorId, AnimAction::Play);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Play);
     engine.advanceFades(3.11);
     auto value = [&] { return engine.parameterValue(0, "opacity").toDouble(); };
     const double before = value();
-    engine.controlAnimation(oscillatorId, AnimAction::LoopMode, 0, AnimLoop::PingPong);
+    engine.controlAnimation(oscillatorId, pxtime::Action::LoopMode, 0, pxtime::Loop::PingPong);
     engine.advanceFades(0);
     check(std::abs(value() - before) < 1e-10, "loop edit preserves oscillator phase");
     engine.advanceFades(.05);
     check(std::abs(value() - oscillator.valueAt(0, 3.16)) < 1e-10, "oscillator continues at the same speed");
-    engine.controlAnimation(oscillatorId, AnimAction::Pause);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Pause);
     const double paused = value();
-    engine.controlAnimation(oscillatorId, AnimAction::LoopMode, 0, AnimLoop::Loop);
-    engine.controlAnimation(oscillatorId, AnimAction::Play);
+    engine.controlAnimation(oscillatorId, pxtime::Action::LoopMode, 0, pxtime::Loop::Loop);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Play);
     check(std::abs(value() - paused) < 1e-10, "paused loop edit and resume preserve phase");
-    engine.controlAnimation(oscillatorId, AnimAction::Seek, .2);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Seek, .2);
     check(std::abs(value() - oscillator.valueAt(0, .2)) < 1e-10, "explicit seek sets oscillator phase");
-    engine.controlAnimation(oscillatorId, AnimAction::Rewind);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Rewind);
     check(std::abs(value() - oscillator.valueAt(0, 0)) < 1e-10, "rewind resets oscillator phase");
-    engine.controlAnimation(oscillatorId, AnimAction::Stop);
-    engine.controlAnimation(oscillatorId, AnimAction::Play);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Stop);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Play);
     check(std::abs(value() - oscillator.valueAt(0, 0)) < 1e-10, "a fresh Play resets oscillator phase");
     engine.advanceFades(2.31);
     auto edited = engine.animation(oi);
     const double editValue = value();
-    edited.loop = AnimLoop::PingPong;
+    edited.loop = pxtime::Loop::PingPong;
     engine.setAnimation(oi, edited);
     engine.advanceFades(0);
     check(std::abs(value() - editValue) < 1e-10, "editing a timeline retains its runtime phase");
-    engine.controlAnimation(oscillatorId, AnimAction::Stop);
+    engine.controlAnimation(oscillatorId, pxtime::Action::Stop);
 
     const int li = engine.addLayer("Oscillator");
     const quint64 layerId = engine.layerId(li);
@@ -162,7 +162,7 @@ int main(int argc, char **argv)
     engine.setLayerAnims(layerId, {animation});
     engine.advanceFades(3.11);
     const double layerBefore = engine.parameterValue(layerId, "opacity").toDouble();
-    animation.loop = AnimLoop::PingPong;
+    animation.loop = pxtime::Loop::PingPong;
     engine.setLayerAnims(layerId, {animation});
     engine.advanceFades(0);
     check(std::abs(engine.parameterValue(layerId, "opacity").toDouble() - layerBefore) < 1e-6,

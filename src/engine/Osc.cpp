@@ -723,7 +723,7 @@ void OscNamespace::build()
     const std::vector<Interaction> interactions = e->interactions();
     QStringList names;
     for (const Interaction &it : interactions) names << it.name;
-    const QStringList segs = osc::uniqueSegments(names);
+    const QStringList segs = oscUniqueSegments(names);
     for (size_t k = 0; k < interactions.size(); ++k) {
         const Interaction &it = interactions[k];
         const QString P = QStringLiteral("/interaction/") + segs[int(k)];
@@ -1031,7 +1031,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
         L.parameters(P, *l); // its parameters, declared by it
         QStringList fxNames;
         for (const auto &x : l->effects) fxNames << x->name();
-        const QStringList segs = osc::uniqueSegments(fxNames);
+        const QStringList segs = oscUniqueSegments(fxNames);
         for (int k = 0; k < int(l->effects.size()); ++k) effects.emplace_back(k, segs[k]);
         for (const Animation &a : l->anims)
             if (!a.tracks.empty()) animated << a.tracks.front().param;
@@ -1254,10 +1254,10 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
         // Its transport: no value, an action
         struct Cmd {
             const char *key, *label;
-            AnimAction act;
+            pxtime::Action act;
         };
-        for (const Cmd &c : {Cmd{"play", "Play", AnimAction::Play}, Cmd{"pause", "Pause", AnimAction::Pause},
-                             Cmd{"stop", "Stop", AnimAction::Stop}, Cmd{"rewind", "Rewind", AnimAction::Rewind}})
+        for (const Cmd &c : {Cmd{"play", "Play", pxtime::Action::Play}, Cmd{"pause", "Pause", pxtime::Action::Pause},
+                             Cmd{"stop", "Stop", pxtime::Action::Stop}, Cmd{"rewind", "Rewind", pxtime::Action::Rewind}})
             L.method(A + '/' + c.key, "N", 2, c.label, nullptr, [e, id, param, act = c.act](int, const QVariantList &) {
                 if (!e->layerAnim(id, param, nullptr)) return false;
                 e->controlLayerAnim(id, param, act);
@@ -1286,7 +1286,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
         setting("duration", "f", "Duration (s)", [](const Animation &a) { return QVariant(a.duration); },
                 [](Animation &a, const QVariant &v) {
                     a.duration = std::clamp(num(v), 0.05, 36000.0);
-                    for (AnimKey &k : a.tracks.front().keys) k.t = std::min(k.t, a.duration);
+                    for (pxtime::Key &k : a.tracks.front().keys) k.t = std::min(k.t, a.duration);
                     return true;
                 })
             .range = {minMax(0.05, 600)};
@@ -1296,11 +1296,11 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
                     return true;
                 })
             .range = {minMax(0, 10)};
-        setting("loop_mode", "s", "Loop Mode", [](const Animation &a) { return QVariant(animLoopKey(a.loop)); },
+        setting("loop_mode", "s", "Loop Mode", [](const Animation &a) { return QVariant(pxs::timeline::loopKey(a.loop)); },
                 [](Animation &a, const QVariant &v) {
                     const QString k = v.toString().toLower().remove('-');
                     if (!QStringList{"once", "loop", "pingpong"}.contains(k)) return false;
-                    a.loop = animLoopFromKey(k);
+                    a.loop = pxs::timeline::loopFromKey(k);
                     return true;
                 })
             .range = {vals({"once", "loop", "pingpong"})};
@@ -1318,23 +1318,23 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
                         a.tracks.front().oscillator = false;
                         return true;
                     }
-                    const int w = animWaveKeys().indexOf(k);
+                    const int w = pxs::timeline::waveKeys().indexOf(k);
                     if (w < 0) return false;
                     a.tracks.front().oscillator = true;
-                    a.tracks.front().wave = AnimWave(w);
+                    a.tracks.front().wave = pxtime::Wave(w);
                     return true;
                 })
-            .range = {vals(animWaveKeys() << QStringLiteral("keys"))};
+            .range = {vals(pxs::timeline::waveKeys() << QStringLiteral("keys"))};
         struct Num {
             const char *key, *label;
-            double AnimTrack::*field;
+            double pxanim::Track::*field;
             double lo, hi;
         };
-        for (const Num &n : {Num{"period", "Period (s)", &AnimTrack::period, 0.01, 36000},
-                             Num{"center", "Center", &AnimTrack::center, -1e9, 1e9},
-                             Num{"amplitude", "Amplitude", &AnimTrack::amplitude, -1e9, 1e9},
-                             Num{"phase", "Phase (0..1)", &AnimTrack::phase, 0, 1}}) {
-            double AnimTrack::*f = n.field;
+        for (const Num &n : {Num{"period", "Period (s)", &pxanim::Track::period, 0.01, 36000},
+                             Num{"center", "Center", &pxanim::Track::center, -1e9, 1e9},
+                             Num{"amplitude", "Amplitude", &pxanim::Track::amplitude, -1e9, 1e9},
+                             Num{"phase", "Phase (0..1)", &pxanim::Track::phase, 0, 1}}) {
+            double pxanim::Track::*f = n.field;
             const double lo = n.lo, hi = n.hi;
             setting(n.key, "f", n.label, [f](const Animation &a) { return QVariant(a.tracks.front().*f); },
                     [f, lo, hi](Animation &a, const QVariant &v) {

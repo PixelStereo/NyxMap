@@ -1,5 +1,5 @@
 #include "Engine.h"
-#include "OscCodec.h"
+#include <pxs/core/osc/codec.h>
 #include "InteractionOutput.h"
 #include "SequenceFeedback.h"
 #include <pxs/Midi.h>

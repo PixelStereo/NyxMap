@@ -70,7 +70,7 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents();
         require(e.layerClock(ci)->running(), "a preset starts a countdown");
         Engine::AnimationPlayback play;
-        require(e.sampleAnimation(tl, 0, {}, &play) && play.state == AnimState::Playing, "a preset plays a timeline");
+        require(e.sampleAnimation(tl, 0, {}, &play) && play.state == pxtime::State::Playing, "a preset plays a timeline");
         double at = -1;
         QElapsedTimer seeking; // the decoder seeks on its own thread: slower machines take a few frames more
         seeking.start();

@@ -59,7 +59,7 @@ int main(int argc, char **argv)
         check(e.parameterInfo(id, prefix + "wave/amplitude", &info) && info.animatable,
               "amplitude can itself be animated");
         a.tracks.front().oscillator = true;
-        a.tracks.front().wave = AnimWave::Square;
+        a.tracks.front().wave = pxtime::Wave::Square;
         a.tracks.front().period = 4;
         a.tracks.front().center = .5;
         a.tracks.front().amplitude = .4;
@@ -68,7 +68,7 @@ int main(int argc, char **argv)
         auto amplitude = e.makeLayerAnim(id, prefix + "wave/amplitude", -1);
         amplitude.tracks.front().keys = {{0, .1, 0}, {4, .1, 0}};
         e.setLayerAnim(id, prefix + "wave/amplitude", &amplitude);
-        e.controlLayerAnim(id, "opacity", AnimAction::Rewind);
+        e.controlLayerAnim(id, "opacity", pxtime::Action::Rewind);
         e.advanceFades(.1);
         check(e.animParamValue(id, "opacity", &value) && near(std::abs(value - .5), .1),
               "nested amplitude runs before its wave");
@@ -77,7 +77,7 @@ int main(int argc, char **argv)
         const auto smoothId = e.layerId(smoothIndex);
         check(e.setLayerText(smoothIndex), "smoothing fixture");
         auto smooth = e.makeLayerAnim(smoothId, "opacity", -1);
-        smooth.tracks.front().keys = {{0, .1, kAnimHold}, {.1, .9, 0}, {4, .9, 0}};
+        smooth.tracks.front().keys = {{0, .1, pxtime::kHold}, {.1, .9, 0}, {4, .9, 0}};
         auto average = InteractionStage::made(InteractionFilter::Average);
         average.a = .5;
         smooth.tracks.front().filters = {average};
@@ -95,21 +95,21 @@ int main(int argc, char **argv)
             check(e.animParamValue(smoothId, "opacity", &value) && near(value, expected),
                   "animation smoothing retains the existing processor history across frames");
         }
-        e.controlLayerAnim(smoothId, "opacity", AnimAction::Rewind);
+        e.controlLayerAnim(smoothId, "opacity", pxtime::Action::Rewind);
         check(e.animParamValue(smoothId, "opacity", &value) && near(value, .1), "rewind resets filter history");
 
         const auto firstTarget = e.layerId(e.addLayer("First timeline target"));
         const auto secondTarget = e.layerId(e.addLayer("Second timeline target"));
         Animation timeline;
         timeline.id = 42;
-        AnimTrack track;
+        pxanim::Track track;
         track.layer = firstTarget;
         track.param = "opacity";
         track.keys = {{0, .2, 0}};
         track.filters = {math}; // its own filters: x 2
         timeline.tracks = {track};
         e.addAnimation(timeline);
-        e.controlAnimation(timeline.id, AnimAction::Play);
+        e.controlAnimation(timeline.id, pxtime::Action::Play);
         check(e.animParamValue(firstTarget, "opacity", &value) && near(value, .4), "a track drives its destination through its filters");
         // What it drives beyond its destination is an interaction that follows its value (after its filters), as a source of the show
         Interaction follow = Interaction::made(InteractionSource::Internal);

@@ -1,6 +1,11 @@
 #pragma once
-#include "OnsetAnalysis.h"
-#include "Published.h"
+#include "PxsNames.h"
+#include <pxs/core/interaction/onset_analysis.h>
+
+using pxs::core::feed::Published;
+using pxs::core::interaction::OnsetAnalysis;
+using pxs::core::interaction::OnsetFlux;
+#include <pxs/core/feed/published.h>
 #include <algorithm>
 #include <atomic>
 #include <array>

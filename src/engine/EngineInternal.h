@@ -29,15 +29,15 @@ QImage renderTextLayer(const Layer &l, const QString &text, const QColor &fill, 
 // The Text generator's settings in a layer state (Project.cpp)
 // An easing of the snapshots' fades (0 linear, 1 in, 2 out, 3 in-out, 4 in cubic, 5 out cubic) at t in 0..1
 // Keys of a timeline's loop mode in a project ("once", "loop", "pingpong")
-QString animLoopKey(Engine::AnimLoop l);
-Engine::AnimLoop animLoopFromKey(const QString &k);
+QString pxs::timeline::loopKey(Engine::AnimLoop l);
+Engine::AnimLoop pxs::timeline::loopFromKey(const QString &k);
 // Keys of the waves ("sine", "triangle", "saw", "square", "random", "smooth_random")
-QStringList animWaveKeys();
-inline QString animWaveKey(AnimWave w) { return animWaveKeys().value(int(w)); }
+QStringList pxs::timeline::waveKeys();
+inline QString animWaveKey(pxtime::Wave w) { return pxs::timeline::waveKeys().value(int(w)); }
 // A layer's animation of one of its numbers in its layer state ("anims"): its number, transport, keys, oscillator
 QJsonObject layerAnimToJson(const Animation &a);
 Animation layerAnimFromJson(const QJsonObject &o, quint64 layer);
-AnimState animStateFromJson(const QJsonObject &o); // its transport in a file (none: the ones on play)
+pxtime::State animStateFromJson(const QJsonObject &o); // its transport in a file (none: the ones on play)
 // Presets and the snapshots' tree in a project (Presets.cpp)
 QJsonObject presetToJson(const Engine::Preset &p);
 Engine::Preset presetFromJson(const QJsonObject &o);

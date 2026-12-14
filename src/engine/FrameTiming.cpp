@@ -1,22 +1,28 @@
 // Frame timing (FrameTiming.h).
 #include "FrameTiming.h"
 
+#include <pxs/Convert.h>
+
 #include <QJsonArray>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
 
+namespace {
+QJsonObject histogramJson(const FrameTiming::Histogram &h) { return pxs::convert::jsonObjectFromText(h.json()); }
+} // namespace
+
 QJsonObject FrameTiming::Stats::json() const
 {
     return QJsonObject{{"frames", double(frames)},
                        {"presented", double(presented)},
                        {"missed_deadlines", double(missed)},
-                       {"interval", interval.json()},
-                       {"compute", compute.json()},
-                       {"present", present.json()},
-                       {"osc_to_frame", inputToFrame[Osc].json()},
-                       {"cue_to_frame", inputToFrame[Cue].json()}};
+                       {"interval", histogramJson(interval)},
+                       {"compute", histogramJson(compute)},
+                       {"present", histogramJson(present)},
+                       {"osc_to_frame", histogramJson(inputToFrame[Osc])},
+                       {"cue_to_frame", histogramJson(inputToFrame[Cue])}};
 }
 
 qint64 FrameTiming::nowNs()

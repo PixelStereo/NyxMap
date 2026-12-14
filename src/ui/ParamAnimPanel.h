@@ -21,37 +21,36 @@ class QVBoxLayout;
 class FlagBox;
 
 // What the editor of a layer's animation asks: the engine's answers, but a track's filters are kept by the number it animates (a layer
-// has one animation per number, all of them timeline 0), where the editor asks them by the track (AnimPlayer::filterKey)
-class LayerAnimHost : public TimelineHost
+// has one animation per number, all of them timeline 0), where the editor asks them by the track (Player::filterKey)
+class LayerAnimHost : public pxanim::Host
 {
 public:
     LayerAnimHost(Engine *engine, const QString &param) : m_engine(engine), m_param(param) {}
-    std::vector<ParamInfo> animatableParams(quint64 holder) const override { return m_engine->animatableParams(holder); }
-    std::optional<std::pair<double, double>> externalAnimationRange(quint64 holder, const QString &path) const override
+    std::vector<ParamInfo> animatableParams(std::uint64_t holder) const override { return host()->animatableParams(holder); }
+    std::optional<std::pair<double, double>> externalAnimationRange(std::uint64_t holder, const std::string &path) const override
     {
-        return m_engine->externalAnimationRange(holder, path);
+        return host()->externalAnimationRange(holder, path);
     }
-    bool animParamValue(quint64 holder, const QString &path, double *value) const override { return m_engine->animParamValue(holder, path, value); }
-    std::vector<ParamInfo> animatableColors(quint64 holder) const override { return m_engine->animatableColors(holder); }
-    std::vector<ParamInfo> animatablePoints(quint64 holder) const override { return m_engine->animatablePoints(holder); }
-    bool animColorValue(quint64 holder, const QString &path, std::array<double, 3> *value) const override
+    bool animParamValue(std::uint64_t holder, const std::string &path, double *value) const override { return host()->animParamValue(holder, path, value); }
+    std::vector<ParamInfo> animatableColors(std::uint64_t holder) const override { return host()->animatableColors(holder); }
+    std::vector<ParamInfo> animatablePoints(std::uint64_t holder) const override { return host()->animatablePoints(holder); }
+    bool animColorValue(std::uint64_t holder, const std::string &path, std::array<double, 3> *value) const override
     {
-        return m_engine->animColorValue(holder, path, value);
+        return host()->animColorValue(holder, path, value);
     }
-    void waveAround(quint64 holder, const QString &path, double *center, double *amplitude) const override
+    void waveAround(std::uint64_t holder, const std::string &path, double *center, double *amplitude) const override
     {
-        m_engine->waveAround(holder, path, center, amplitude);
+        host()->waveAround(holder, path, center, amplitude);
     }
-    bool parameterInfo(quint64 holder, const QString &path, ParamInfo *info) const override { return m_engine->parameterInfo(holder, path, info); }
-    TrackModes trackModes(quint64 holder, const QString &path) const override { return m_engine->trackModes(holder, path); }
-    bool animationFilterSignal(quint64 holder, quint64, const QString &key, double *input, std::vector<double> *stages) const override
+    bool parameterInfo(std::uint64_t holder, const std::string &path, ParamInfo *info) const override { return host()->parameterInfo(holder, path, info); }
+    pxanim::TrackModes trackModes(std::uint64_t holder, const std::string &path) const override { return host()->trackModes(holder, path); }
+    bool animationFilterSignal(const pxanim::Player::Key &key, double *input, std::vector<double> *stages) const override
     {
-        // "track/0" is the number itself, "track/0/x" and "track/0/y" a point's axes
-        const QString axis = key.section(QLatin1Char('/'), 2);
-        return m_engine->animationFilterSignal(holder, 0, axis.isEmpty() ? m_param : m_param + QLatin1Char('/') + axis, input, stages);
+        return m_engine->animationFilterSignal(Engine::layerFilterKey(key.holder, m_param, key.part), input, stages);
     }
 
 private:
+    pxanim::Host *host() const { return m_engine->animationHost(); }
     Engine *m_engine;
     QString m_param;
 };
@@ -69,7 +68,7 @@ protected:
     bool fetch(Animation *a) const override;
     bool fetchPlayback(Engine::AnimationPlayback *a) const override;
     void store(const Animation &before, const Animation &after, const QString &text, const QString &mergeKey) override;
-    void control(AnimAction action, double time) override;
+    void control(pxtime::Action action, double time) override;
     void loaded() override;
     void bindDriverWidget(QWidget *widget, int axis, const QString &suffix) override;
     void syncDrivenValues() override;

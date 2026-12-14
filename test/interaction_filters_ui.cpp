@@ -285,7 +285,7 @@ int main(int argc, char **argv)
     {
         Interaction g = engine.interactions().back();
         InteractionStage c = InteractionStage::made(InteractionFilter::Curve);
-        c.curve.keys = {AnimKey{0, 0, 0}, AnimKey{0.001, 0.995, 3}, AnimKey{0.999, 1.005, 3}, AnimKey{1, 0, 3}};
+        c.curve.keys = {pxtime::Key{0, 0, 0}, pxtime::Key{0.001, 0.995, 3}, pxtime::Key{0.999, 1.005, 3}, pxtime::Key{1, 0, 3}};
         g.filters = {c};
         engine.setInteraction(g);
         settle();

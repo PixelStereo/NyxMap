@@ -1,4 +1,5 @@
 #include "Isf.h"
+#include "OscQt.h"
 #include <QHash>
 #include "ImageFile.h"
 #include "LineGenerator.h"
@@ -374,49 +375,49 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
     auto *self = const_cast<IsfInstance *>(this); // the parameters write into it
     std::vector<Parameter> out;
     const QString cat = title + QStringLiteral(" › ");
-    out.emplace_back(QStringLiteral("speed"), cat + QStringLiteral("Speed"), T::Float);
-    out.back().range(0, 10).step(0.01).byDefault(1.0).bind([self] { return self->speed; },
-                                                           [self](const QVariant &v) { self->speed = v.toDouble(); });
+    out.push_back(parameter(QStringLiteral("speed"), cat + QStringLiteral("Speed"), T::Float));
+    out.back().range(0, 10).step(0.01).byDefault(1.0).bind(qget([self] { return self->speed; }),
+                                                           qset([self](const QVariant &v) { self->speed = v.toDouble(); }));
     // Rewind: from its first frame, as when it was loaded (an action: a preset or a cue can hold it)
-    out.emplace_back(QStringLiteral("rewind"), cat + QStringLiteral("Rewind"), T::Trigger);
-    out.back().bind(nullptr, [self](const QVariant &) { self->requestRestart(); });
-    out.emplace_back(QStringLiteral("enable"), cat + QStringLiteral("Enable"), T::Bool);
-    out.back().byDefault(true).bind([self] { return self->enabled; }, [self](const QVariant &v) { self->enabled = v.toBool(); });
+    out.push_back(parameter(QStringLiteral("rewind"), cat + QStringLiteral("Rewind"), T::Trigger));
+    out.back().bind(qget(nullptr), qset([self](const QVariant &) { self->requestRestart(); }));
+    out.push_back(parameter(QStringLiteral("enable"), cat + QStringLiteral("Enable"), T::Bool));
+    out.back().byDefault(true).bind(qget([self] { return self->enabled; }), qset([self](const QVariant &v) { self->enabled = v.toBool(); }));
     // How much of the effect goes on: a fade between the picture it was given and its result (under its mask and channels)
-    out.emplace_back(QStringLiteral("mix"), cat + QStringLiteral("Mix"), T::Float);
-    out.back().range(0, 1).byDefault(1.0).bind([self] { return self->mix; },
-                                                [self](const QVariant &v) { self->mix = std::clamp(v.toDouble(), 0.0, 1.0); });
-    out.emplace_back(QStringLiteral("mask/invert"), cat + QStringLiteral("Invert Mask"), T::Bool);
-    out.back().byDefault(false).bind([self] { return self->maskInvert; }, [self](const QVariant &v) { self->maskInvert = v.toBool(); });
-    out.emplace_back(QStringLiteral("mask_only"), cat + QStringLiteral("Mask Only"), T::Bool);
-    out.back().byDefault(false).ramp(Parameter::Ramp::Cut).bind([self] { return self->maskOnly; },
-                                                                [self](const QVariant &v) { self->maskOnly = v.toBool(); });
+    out.push_back(parameter(QStringLiteral("mix"), cat + QStringLiteral("Mix"), T::Float));
+    out.back().range(0, 1).byDefault(1.0).bind(qget([self] { return self->mix; }),
+                                                qset([self](const QVariant &v) { self->mix = std::clamp(v.toDouble(), 0.0, 1.0); }));
+    out.push_back(parameter(QStringLiteral("mask/invert"), cat + QStringLiteral("Invert Mask"), T::Bool));
+    out.back().byDefault(false).bind(qget([self] { return self->maskInvert; }), qset([self](const QVariant &v) { self->maskInvert = v.toBool(); }));
+    out.push_back(parameter(QStringLiteral("mask_only"), cat + QStringLiteral("Mask Only"), T::Bool));
+    out.back().byDefault(false).ramp(Parameter::Ramp::Cut).bind(qget([self] { return self->maskOnly; }),
+                                                                qset([self](const QVariant &v) { self->maskOnly = v.toBool(); }));
     // The channels an effect changes: each one on or off (off: it keeps the picture the effect was given)
     for (int c = 0; c < 4; ++c) {
-        out.emplace_back(QStringLiteral("channel/") + QChar("rgba"[c]), cat + QStringLiteral("Channel ") + QChar("RGBA"[c]), T::Bool);
+        out.push_back(parameter(QStringLiteral("channel/") + QChar("rgba"[c]), cat + QStringLiteral("Channel ") + QChar("RGBA"[c]), T::Bool));
         out.back().byDefault(true).ramp(Parameter::Ramp::Cut).bind(
-            [self, c] { return self->channels[size_t(c)]; }, [self, c](const QVariant &v) { self->channels[size_t(c)] = v.toBool(); });
+            qget([self, c] { return self->channels[size_t(c)]; }), qset([self, c](const QVariant &v) { self->channels[size_t(c)] = v.toBool(); }));
     }
     for (const IsfInput &in : m_inputs) {
         if (in.isInputImage) continue;
         const QString name = in.name;
-        const QString path = QStringLiteral("param/") + osc::safeName(name);
+        const QString path = QStringLiteral("param/") + oscSafeName(name);
         const QString label = cat + (in.label.isEmpty() ? name : in.label);
         // The input, found again by its name
         auto input = [self, name]() -> IsfInput * { return self->input(name); };
         // One number of its value (k: the component of a point or a color, -1: the value)
         auto number = [&](const QString &p, const QString &l, int k, double lo, double hi, double def) {
-            out.emplace_back(p, l, T::Float);
+            out.push_back(parameter(p, l, T::Float));
             const IsfInput::Type type = in.type;
             out.back().range(lo, hi).byDefault(def).bind(
-                [input, k, type]() -> QVariant {
+                qget([input, k, type]() -> QVariant {
                     const IsfInput *x = input();
                     if (!x) return {};
                     if (type == IsfInput::Point2D) return k == 0 ? x->pValue.x() : x->pValue.y();
                     if (type == IsfInput::Color) return double(x->cValue[k]);
                     return x->fValue;
-                },
-                [input, k, type](const QVariant &v) {
+                }),
+                qset([input, k, type](const QVariant &v) {
                     IsfInput *x = input();
                     if (!x) return;
                     IsfValue val = x->value();
@@ -424,7 +425,7 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
                     else if (type == IsfInput::Color) val.c[k] = float(v.toDouble());
                     else val.f = v.toDouble();
                     x->setValue(val);
-                });
+                }));
             return &out.back();
         };
         switch (in.type) {
@@ -436,14 +437,14 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
             if (in.lValues.isEmpty()) out.back().range(0, 100).limits(-1e6, 1e6);
             else out.back().values(QList<int>(in.lValues.begin(), in.lValues.end()));
             out.back().ramp(Parameter::Ramp::Cut).byDefault(in.lDefault).bind(
-                [input]() -> QVariant { const IsfInput *x = input(); return x ? QVariant(x->lValue) : QVariant(); },
-                [input](const QVariant &v) {
+                qget([input]() -> QVariant { const IsfInput *x = input(); return x ? QVariant(x->lValue) : QVariant(); }),
+                qset([input](const QVariant &v) {
                     if (IsfInput *x = input()) {
                         IsfValue val = x->value();
                         val.l = v.toInt();
                         x->setValue(val);
                     }
-                });
+                }));
             break;
         case IsfInput::Point2D: {
             const QPointF lo = in.hasPointRange ? in.pMin : QPointF(0, 0), hi = in.hasPointRange ? in.pMax : QPointF(1, 1);
@@ -458,16 +459,16 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
         case IsfInput::Bool:
             out.emplace_back(path, label, T::Bool);
             out.back().byDefault(in.bDefault).bind(
-                [input]() -> QVariant { const IsfInput *x = input(); return x ? QVariant(x->bValue) : QVariant(); },
-                [input](const QVariant &v) {
+                qget([input]() -> QVariant { const IsfInput *x = input(); return x ? QVariant(x->bValue) : QVariant(); }),
+                qset([input](const QVariant &v) {
                     if (IsfInput *x = input()) x->bValue = v.toBool();
-                });
+                }));
             break;
         case IsfInput::Event:
             out.emplace_back(path, label, T::Trigger);
-            out.back().bind(nullptr, [input](const QVariant &) {
+            out.back().bind(qget(nullptr), qset([input](const QVariant &) {
                 if (IsfInput *x = input()) x->eventFired = true;
-            });
+            }));
             break;
         default: break; // images and sound: not parameters
         }

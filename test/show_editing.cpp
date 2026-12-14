@@ -241,7 +241,7 @@ int main(int argc, char **argv)
         check(engine.sequencer().positionOf(clockIndex) == 1, "future timecode cues resume normally");
         Animation animation;
         animation.duration = 1;
-        animation.loop = AnimLoop::Once;
+        animation.loop = pxtime::Loop::Once;
         const int animationIndex = engine.addAnimation(animation);
         const auto animationId = engine.animation(animationIndex).id;
         Sequencer::Step play;
@@ -257,11 +257,11 @@ int main(int argc, char **argv)
         engine.advanceFades(.3);
         engine.sequencer().advance(.3);
         check(engine.sequencer().positionOf(timedIndex) == 0, "group waits for finite timeline");
-        engine.controlAnimation(animationId, AnimAction::Speed, 0);
+        engine.controlAnimation(animationId, pxtime::Action::Speed, 0);
         engine.advanceFades(.5);
         engine.sequencer().advance(.5);
         check(engine.sequencer().positionOf(timedIndex) == 0, "frozen group timeline holds auto-follow");
-        engine.controlAnimation(animationId, AnimAction::Speed, 2);
+        engine.controlAnimation(animationId, pxtime::Action::Speed, 2);
         engine.advanceFades(.34);
         engine.sequencer().advance(.34);
         check(engine.sequencer().positionOf(timedIndex) == 0, "group tracks actual resumed playback");

@@ -844,7 +844,7 @@ QJsonArray Engine::captureLayers(bool withAnimated) const
         if (!withAnimated) {
             QJsonObject params = o.value("params").toObject();
             for (const Animation &an : m_layers[size_t(i)]->anims)
-                for (const AnimTrack &t : an.tracks)
+                for (const pxanim::Track &t : an.tracks)
                     for (const QString &path : t.drivenParams()) params.remove(path);
             o["params"] = params;
         }
@@ -1176,15 +1176,15 @@ void Engine::recallLayerAnims(Layer &l, const QJsonArray &stored)
     for (Animation &a : l.anims) {
         const QString &param = a.tracks.front().param;
         const auto it = want.constFind(param);
-        const AnimState to = it == want.constEnd() ? AnimState::Stopped : animStateFromJson(it.value());
-        if (to == a.state && to != AnimState::Paused) continue;
-        if (to == AnimState::Stopped || !a.tracks.front().enabled) {
-            controlLocked(&a, AnimAction::Stop, 0, a.loop, a.repeat, &l);
-        } else if (to == AnimState::Playing) {
-            controlLocked(&a, AnimAction::Play, 0, a.loop, a.repeat, &l); // a paused one goes on
+        const pxtime::State to = it == want.constEnd() ? pxtime::State::Stopped : animStateFromJson(it.value());
+        if (to == a.state && to != pxtime::State::Paused) continue;
+        if (to == pxtime::State::Stopped || !a.tracks.front().enabled) {
+            controlLocked(&a, pxtime::Action::Stop, 0, a.loop, a.repeat, &l);
+        } else if (to == pxtime::State::Playing) {
+            controlLocked(&a, pxtime::Action::Play, 0, a.loop, a.repeat, &l); // a paused one goes on
         } else { // paused where the snapshot has it
-            controlLocked(&a, AnimAction::Pause, 0, a.loop, a.repeat, &l);
-            controlLocked(&a, AnimAction::Seek, it.value().value("clock").toDouble(0), a.loop, a.repeat, &l);
+            controlLocked(&a, pxtime::Action::Pause, 0, a.loop, a.repeat, &l);
+            controlLocked(&a, pxtime::Action::Seek, it.value().value("clock").toDouble(0), a.loop, a.repeat, &l);
         }
     }
 }
@@ -1519,7 +1519,7 @@ void Engine::stopShowPlayback()
     m_blackTarget = m_blackLevel;  // freeze a running blackout transition
     m_blackSpeed = 0;
     for (Animation &a : m_animations) {
-        a.state = AnimState::Stopped;
+        a.state = pxtime::State::Stopped;
         a.clock = 0;
         a.oscillatorOffset = 0;
         a.reversed = false;
@@ -1527,7 +1527,7 @@ void Engine::stopShowPlayback()
     for (auto &lp : m_layers) {
         Layer &l = *lp;
         for (Animation &a : l.anims) {
-            a.state = AnimState::Stopped;
+            a.state = pxtime::State::Stopped;
             a.clock = 0;
             a.oscillatorOffset = 0;
             a.reversed = false;
@@ -2248,7 +2248,7 @@ bool Engine::snapshotMatches(quint64 id, QString *reason) const
     const Snapshot snapshot = resolveMedia(m_snapshots[size_t(index)]);
     std::set<std::pair<quint64, QString>> driven;
     auto collect = [&](const Animation &animation) {
-        if (animation.state == AnimState::Stopped) return;
+        if (animation.state == pxtime::State::Stopped) return;
         for (const auto &track : animation.tracks) if (track.enabled)
             for (const auto &path : track.drivenParams()) driven.insert({track.layer, path});
     };

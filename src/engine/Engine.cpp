@@ -75,7 +75,7 @@ public:
         return m_e.presetDuration(id, fade);
     }
     void finishRecalls() override { m_e.finishRecalls(); }
-    void controlAnimation(quint64 id, AnimAction action, double value, AnimLoop loop, int repeat) override
+    void controlAnimation(quint64 id, pxtime::Action action, double value, pxtime::Loop loop, int repeat) override
     {
         m_e.controlAnimation(id, action, value, loop, repeat);
     }

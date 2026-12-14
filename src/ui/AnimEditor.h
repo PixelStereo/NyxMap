@@ -19,7 +19,7 @@ using pxs::timelineview::TimeRuler;
 using pxs::timelineview::XyPathPreview;
 
 // What a track is called while the operator has not named it: what it drives ("Layer 1 › FX › Pixelate › Size (px)")
-inline QString trackDestinationName(Engine *engine, const AnimTrack &track)
+inline QString trackDestinationName(Engine *engine, const pxanim::Track &track)
 {
     return showmenu::valueLabel(engine, track.layer, track.param, QStringLiteral("(choose a parameter)"));
 }
@@ -42,7 +42,7 @@ public:
 
 protected:
     // In the editor's lists of its tracks (the overlay, the track picked): its name, or what it drives
-    QString trackLabel(const AnimTrack &track) const override
+    QString trackLabel(const pxanim::Track &track) const override
     {
         return track.name.isEmpty() ? trackDestinationName(m_engine, track) : track.name;
     }

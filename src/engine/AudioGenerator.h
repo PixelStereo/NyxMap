@@ -1,4 +1,5 @@
 #pragma once
+#include "PxsNames.h"
 #include <QStringList>
 #include <QString>
 #include <array>

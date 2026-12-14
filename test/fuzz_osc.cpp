@@ -7,7 +7,7 @@
 //   cmake --build build-fuzz --target fuzz_osc
 //   ./build-fuzz/fuzz_osc -max_total_time=60 corpus/      (seeds: test/make_fuzz_corpus.sh)
 
-#include "OscCodec.h"
+#include <pxs/core/osc/codec.h>
 
 #include <cstddef>
 #include <cstdint>

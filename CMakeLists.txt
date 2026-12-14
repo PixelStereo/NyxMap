@@ -189,7 +189,7 @@ qt_add_shaders(nyxmap_engine "nyxmap_shaders"
         src/engine/shaders/scenelit_noglow.frag src/engine/shaders/sceneglowdown.frag src/engine/shaders/sceneglowup.frag
         src/engine/shaders/scenebackground.frag src/engine/shaders/scenesky.vert src/engine/shaders/scenesky.frag
         src/engine/shaders/scenesky_noglow.frag src/engine/shaders/scenefog.frag src/engine/shaders/scenefogblur.frag)
-target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::osc pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode pxs-av::ndi pxs-av::omt PRIVATE pxs::oscquery)
+target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::app pxs-core::oscquery pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode pxs-av::ndi pxs-av::omt)
 if(WIN32)
   target_link_libraries(nyxmap_engine PRIVATE psapi pdh) # resource usage (ProcessMemory.cpp)
 endif()

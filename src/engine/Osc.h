@@ -32,14 +32,16 @@
 #include <memory>
 #include <vector>
 
+#include <pxs/Convert.h>
+#include <pxs/core/osc/codec.h>
+#include <pxs/core/oscquery/description.h>
+#include <pxs/core/tree/model.h>
+#include <pxs/core/tree/parameter.h>
+
+#include "OscQt.h"
+
 class Engine;
 class QUdpSocket;
-namespace pxs { class MdnsResponder; class QueryServer; }
-
-#include "OscCodec.h"
-#include <pxs/Convert.h>
-#include <pxs/core/tree/oscquery.h>
-#include <pxs/core/tree/tree.h>
 
 // One node of the namespace (container or method): a pxs-core node, which says what OSCQuery says (type, access, range,
 // description) and how to read and write the value (get, set)
@@ -70,7 +72,7 @@ public:
     QStringList layerPrefixes(quint64 layer) const; // a layer's addresses (by name, by id)
     QJsonObject toJson(const QString &path) const // node and its contents (OSCQuery)
     {
-        return pxs::convert::jsonObjectFromText(pxs::core::tree::describeJson(m_tree, pxs::convert::toUtf8(path)));
+        return pxs::convert::jsonObjectFromText(pxs::core::oscquery::describeJson(m_tree, pxs::convert::toUtf8(path)));
     }
     QStringList problems() const // what the namespace lacks of what every pxs tree must have (for the tests)
     {
@@ -86,7 +88,7 @@ public:
     static QJsonValue jsonValue(const OscNode &n, const QVariant &v, int k)
     {
         const char tag = k >= 0 && std::size_t(k) < n.type.size() ? n.type[std::size_t(k)] : 'f';
-        return pxs::convert::jsonValueFromText(pxs::core::tree::valueJson(tag, pxs::convert::toValue(v)));
+        return pxs::convert::jsonValueFromText(pxs::core::oscquery::valueJson(tag, pxs::convert::toValue(v)));
     }
 
 private:

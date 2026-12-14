@@ -122,7 +122,7 @@ void ParamAnimEditor::loaded()
     }
 }
 
-void ParamAnimEditor::control(AnimAction action, double time) { m_engine->controlLayerAnim(m_layer, m_param, action, time); }
+void ParamAnimEditor::control(pxtime::Action action, double time) { m_engine->controlLayerAnim(m_layer, m_param, action, time); }
 
 // ---------------------------------------------------------------------------
 // Making, switching, removing
@@ -272,7 +272,7 @@ void animate(Engine *e, QUndoStack *undo, quint64 layer, const QString &param, i
         setAnim(e, undo, layer, param, std::nullopt, created, text);
         return;
     }
-    created.state = AnimState::Playing;
+    created.state = pxtime::State::Playing;
     after.push_back(created);
     class ReplaceDrivers final : public QUndoCommand {
     public:
@@ -348,7 +348,7 @@ void fillMenu(QMenu *menu, Engine *e, QUndoStack *undo, quint64 layer, const QSt
         return;
     }
     QMenu *sub = menu;
-    for (int w = 0; w < kAnimWaveCount; ++w) sub->addAction(animWaveName(AnimWave(w)), menu, make(w));
+    for (int w = 0; w < pxtime::kWaveCount; ++w) sub->addAction(animWaveName(pxtime::Wave(w)), menu, make(w));
     sub->addSeparator();
     sub->addAction(QStringLiteral("Keys (draw the curve)"), menu, make(-1));
 }
@@ -367,7 +367,7 @@ AnimateMenu::AnimateMenu(Engine *e, QUndoStack *undo, quint64 layer, std::functi
     for (const Animation &a : e->layerAnims(layer))
         if (!a.tracks.empty()) m_animated << a.tracks.front().param;
     for (const Animation &a : e->captureAnimationTargets(layer).timelines)
-        for (const AnimTrack &t : a.tracks) {
+        for (const pxanim::Track &t : a.tracks) {
             if (t.layer == layer) m_timelined << t.param;
         }
 }
@@ -588,7 +588,7 @@ public:
     // The header from the animation: on, what drives it, whether it plays
     void refresh(const Animation &a)
     {
-        const AnimTrack &t = a.tracks.front();
+        const pxanim::Track &t = a.tracks.front();
         m_filling = true;
         m_on->setChecked(t.enabled);
         m_filling = false;
@@ -596,7 +596,7 @@ public:
                             : t.color ? QStringLiteral("Color Keys · %1 s").arg(a.duration, 0, 'g', 3)
                             : t.oscillator ? QStringLiteral("%1 · %2 s").arg(animWaveName(t.wave)).arg(t.period, 0, 'g', 3)
                                           : QStringLiteral("Keys · %1 s").arg(a.duration, 0, 'g', 3);
-        const bool playing = a.state == AnimState::Playing && t.enabled;
+        const bool playing = a.state == pxtime::State::Playing && t.enabled;
         const bool currentStart = (!t.oscillator && !t.keys.empty() && t.keys.front().isCurrentValue) ||
             std::any_of(t.axes.begin(), t.axes.end(), [](const auto &axis) { return !axis.oscillator && !axis.keys.empty() && axis.keys.front().isCurrentValue; });
         const QString current = currentStart ?

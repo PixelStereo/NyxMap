@@ -58,10 +58,10 @@ int main(int argc, char **argv)
     engine.layer(layer)->name = "Layer 1";
     const quint64 id = engine.layerId(layer);
 
-    AnimTrack opacity;
+    pxanim::Track opacity;
     opacity.layer = id;
     opacity.param = "opacity";
-    opacity.keys = {AnimKey{0, 1, 3}};
+    opacity.keys = {pxtime::Key{0, 1, 3}};
     Animation timeline;
     timeline.name = "Show";
     timeline.duration = 4;

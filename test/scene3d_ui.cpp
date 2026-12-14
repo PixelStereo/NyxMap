@@ -110,7 +110,7 @@ int runScene3dUiTests(Engine &engine)
         engine.addInteraction(reader);
         Animation moved;
         moved.name = "Moves it";
-        AnimTrack track;
+        pxanim::Track track;
         track.layer = sourceId;
         track.param = "opacity";
         moved.tracks.push_back(track);

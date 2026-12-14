@@ -105,17 +105,17 @@ void TimelineWindow::fillValueMenu(QMenu *menu, Engine *engine, QUndoStack *undo
             const bool color = std::any_of(colors.begin(), colors.end(), [&](const auto &p) { return p.path == path; });
             const bool point = std::any_of(points.begin(), points.end(), [&](const auto &p) { return p.path == path; });
             if (!color && !point && std::none_of(numbers.begin(), numbers.end(), [&](const auto &p) { return p.path == path; })) continue;
-            if (std::any_of(after.tracks.begin(), after.tracks.end(), [&](const AnimTrack &t) {
+            if (std::any_of(after.tracks.begin(), after.tracks.end(), [&](const pxanim::Track &t) {
                 return t.layer == layer && t.param == path && t.color == color && t.isPoint() == point;
             })) continue;
             const auto created = engine->makeLayerAnim(layer, path, -1);
-            AnimTrack track = created.tracks.front();
+            pxanim::Track track = created.tracks.front();
             for (auto &key : track.keys) key.t *= after.duration / created.duration;
             for (auto &axis : track.axes) for (auto &key : axis.keys) key.t *= after.duration / created.duration;
             if (!track.isPoint()) for (auto &existing : after.tracks)
                 if (existing.layer == layer && existing.isPoint())
                     for (auto &axis : existing.axes) if (axis.param == path) axis.enabled = false;
-            after.tracks.erase(std::remove_if(after.tracks.begin(), after.tracks.end(), [&](const AnimTrack &t) {
+            after.tracks.erase(std::remove_if(after.tracks.begin(), after.tracks.end(), [&](const pxanim::Track &t) {
                 const auto driven = track.drivenParams();
                 return t.layer == layer && std::any_of(driven.begin(), driven.end(), [&](const auto &p) { return t.drives(p); });
             }), after.tracks.end());
@@ -162,9 +162,9 @@ TimelineList::TimelineList()
 // ---------------------------------------------------------------------------
 // A timeline's track: on or off, the layer (or the composition) and the number it drives, then the common settings
 
-static AnimKey initialKey(double value, int curve)
+static pxtime::Key initialKey(double value, int curve)
 {
-    AnimKey key;
+    pxtime::Key key;
     key.v = value;
     key.curve = curve;
     return key;
@@ -311,7 +311,7 @@ void TimelineTrackRow::selectColor(const QString &path)
     t.interpolate = t.hold = true;
     t.axes.clear();
     t.oscillator = false;
-    AnimKey key;
+    pxtime::Key key;
     m_e->animColorValue(t.layer, path, &key.rgb);
     t.keys = {key};
     fill();
@@ -357,7 +357,7 @@ void TimelineTrackRow::selectEvent(const QString &path)
 void TimelineTrackRow::fill()
 {
     m_filling = true;
-    const AnimTrack &t = track();
+    const pxanim::Track &t = track();
     QString label = t.param.isEmpty() ? QStringLiteral("(choose a parameter)") : showmenu::valueLabel(m_e, t.layer, t.param, QString());
     if (!t.layer && t.param.startsWith(QLatin1String("output/device/"))) {
         const auto output = InteractionOutput::fromPath(t.param);
@@ -393,7 +393,7 @@ TimelineEditor::TimelineEditor(Engine *engine, QUndoStack *undo, QWidget *parent
 
     connect(m_addTrack, &QPushButton::clicked, this, [this] {
         if (!m_has) return;
-        AnimTrack t;
+        pxanim::Track t;
         quint64 layer = m_currentLayer;
         if (m_engine->indexOfId(layer) < 0) { // none selected: the first layer that is not a viewport
             layer = 0;
@@ -482,7 +482,7 @@ void TimelineEditor::store(const Animation &before, const Animation &after, cons
     else m_engine->setAnimation(m_engine->indexOfAnimation(m_id), a);
 }
 
-void TimelineEditor::control(AnimAction action, double time) { m_engine->controlAnimation(m_id, action, time); }
+void TimelineEditor::control(pxtime::Action action, double time) { m_engine->controlAnimation(m_id, action, time); }
 
 TrackRow *TimelineEditor::makeRow(int index) { return new TimelineTrackRow(this, index); }
 
@@ -554,7 +554,7 @@ TimelineWindow::TimelineWindow(Engine *engine, QUndoStack *undo, QWidget *parent
         const QRect r = m_list->visualItemRect(it);
         const int x = m_list->viewport()->mapFromGlobal(QCursor::pos()).x();
         if (x >= r.left() && x < r.left() + kPlayZone && m_engine->indexOfAnimation(id) >= 0)
-            m_engine->controlAnimation(id, AnimAction::Play); // the small play
+            m_engine->controlAnimation(id, pxtime::Action::Play); // the small play
     });
     m_list->setToolTip(QStringLiteral("Drag a timeline onto a step of a sequence (Play by default: the step can also pause, stop, rewind, "
                                       "seek or change its loop), or into a group\n"
@@ -588,7 +588,7 @@ TimelineWindow::TimelineWindow(Engine *engine, QUndoStack *undo, QWidget *parent
         [this] { return m_engine->newSnapshotGroupId(); }});
     connect(m_group, &QPushButton::clicked, this, [this] { m_groups->newGroup(); });
     connect(m_go, &QPushButton::clicked, this, [this] {
-        if (m_engine->indexOfAnimation(m_current) >= 0) m_engine->controlAnimation(m_current, AnimAction::Play);
+        if (m_engine->indexOfAnimation(m_current) >= 0) m_engine->controlAnimation(m_current, pxtime::Action::Play);
     });
     connect(m_list, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *row = m_list->itemAt(pos);
@@ -792,7 +792,7 @@ void TimelineWindow::pollList()
         if (!id) continue;
         const auto found = std::find_if(playback.begin(), playback.end(), [id](const auto &a) { return a.id == id; });
         if (found == playback.end()) continue;
-        const QBrush b = found->state == AnimState::Playing ? QBrush(kPlaying) : QBrush();
+        const QBrush b = found->state == pxtime::State::Playing ? QBrush(kPlaying) : QBrush();
         if (it->foreground(1) != b) {
             const QSignalBlocker blocker(m_list); // not a rename
             it->setForeground(1, b);

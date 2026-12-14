@@ -99,8 +99,8 @@ int runShowControlTests(Engine &e)
     const int si = e.addSnapshot(snapshot); const quint64 sid = e.snapshot(si).id;
     Engine::Preset preset; preset.name = "Live preset"; preset.values.push_back({layer, "opacity", .7, 0, QString()});
     const int pi = e.addPreset(preset); const quint64 pid = e.preset(pi).id;
-    Animation timeline; timeline.name = "Fade"; timeline.duration = 2; timeline.loop = AnimLoop::Once;
-    AnimTrack track; track.layer = layer; track.param = "opacity"; track.keys = {{0, 0, 0}, {2, 1, 0}};
+    Animation timeline; timeline.name = "Fade"; timeline.duration = 2; timeline.loop = pxtime::Loop::Once;
+    pxanim::Track track; track.layer = layer; track.param = "opacity"; track.keys = {{0, 0, 0}, {2, 1, 0}};
     timeline.tracks = {track}; const int ti = e.addAnimation(timeline); const quint64 tid = e.animation(ti).id;
     Sequencer::Sequence sequence; sequence.name = "Main";
     Sequencer::Step first, second; first.snapshot = sid; first.description = "Intro"; first.preWait = 1;

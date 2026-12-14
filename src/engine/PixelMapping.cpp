@@ -34,47 +34,47 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::fixtureParams()
         const QString cat = QStringLiteral("Fixtures › %1 › ").arg(f.name.isEmpty() ? QStringLiteral("Fixture %1").arg(id) : f.name);
         auto find = [this, id] { return m_fixtures.findFixture(id); };
         auto flag = [&](const QString &key, const QString &name, bool def, bool Fixture::*field) {
-            m_fixtureParams.push_back(std::make_unique<Parameter>(prefix + key, cat + name, T::Bool));
+            m_fixtureParams.push_back(std::make_unique<Parameter>(parameter(prefix + key, cat + name, T::Bool)));
             m_fixtureParams.back()->byDefault(def).ramp(Parameter::Ramp::Cut).bind(
-                [find, field] {
+                qget([find, field] {
                     const Fixture *x = find();
                     return x ? QVariant(x->*field) : QVariant();
-                },
-                [this, find, field](const QVariant &v) {
+                }),
+                qset([this, find, field](const QVariant &v) {
                     Fixture *x = find();
                     if (!x || x->*field == v.toBool()) return;
                     x->*field = v.toBool();
                     ++m_fixturesVersion; // the pixels sampled
                     fixtureValuesTouched();
-                });
+                }));
         };
         flag(QStringLiteral("enable"), QStringLiteral("On"), true, &Fixture::enabled);
         flag(QStringLiteral("solo"), QStringLiteral("Solo"), false, &Fixture::solo);
-        m_fixtureParams.push_back(std::make_unique<Parameter>(prefix + QStringLiteral("intensity"), cat + QStringLiteral("Intensity"), T::Float));
+        m_fixtureParams.push_back(std::make_unique<Parameter>(parameter(prefix + QStringLiteral("intensity"), cat + QStringLiteral("Intensity"), T::Float)));
         m_fixtureParams.back()->range(0, 1).limits(0, 1).step(0.01).byDefault(1.0).animatable().bind(
-            [find] {
+            qget([find] {
                 const Fixture *x = find();
                 return x ? QVariant(x->intensity) : QVariant();
-            },
-            [this, find](const QVariant &v) {
+            }),
+            qset([this, find](const QVariant &v) {
                 Fixture *x = find();
                 if (!x) return;
                 x->intensity = std::clamp(v.toDouble(), 0.0, 1.0);
                 fixtureValuesTouched();
-            });
+            }));
         // Each fixed channel ("ch5": the fifth from its address): what it sends, set by the show as any value
         for (const FixedChannel &fc : fixedChannels(m_fixtures, f)) {
             const int channel = fc.channel, typeValue = fc.typeValue;
-            m_fixtureParams.push_back(std::make_unique<Parameter>(prefix + QStringLiteral("ch%1").arg(channel),
-                                                                  cat + QStringLiteral("Channel %1").arg(channel), T::Int));
+            m_fixtureParams.push_back(std::make_unique<Parameter>(parameter(prefix + QStringLiteral("ch%1").arg(channel),
+                                                                  cat + QStringLiteral("Channel %1").arg(channel), T::Int)));
             m_fixtureParams.back()->range(0, 255).limits(0, 255).step(1).byDefault(typeValue).animatable().bind(
-                [find, channel, typeValue] {
+                qget([find, channel, typeValue] {
                     const Fixture *x = find();
                     if (!x) return QVariant();
                     const auto own = x->channels.find(channel);
                     return QVariant(own != x->channels.end() && own->second.role == ChannelRole::Fixed ? int(own->second.value) : typeValue);
-                },
-                [this, find, channel](const QVariant &v) {
+                }),
+                qset([this, find, channel](const QVariant &v) {
                     Fixture *x = find();
                     if (!x) return;
                     const int value = std::clamp(int(std::lround(v.toDouble())), 0, 255);
@@ -82,7 +82,7 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::fixtureParams()
                     if (own != x->channels.end() && own->second.role == ChannelRole::Fixed && own->second.value == value) return;
                     x->channels[channel] = FixtureChannel{ChannelRole::Fixed, false, quint8(value)};
                     fixtureValuesTouched();
-                });
+                }));
         }
     }
     // Each group's values ("fixture/g<id>/…"): on / off, solo, intensity, combined with its fixtures' (effectiveOf)
@@ -96,34 +96,34 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::fixtureParams()
             return nullptr;
         };
         auto flag = [&](const QString &key, const QString &name, bool def, bool FixtureGroup::*field) {
-            m_fixtureParams.push_back(std::make_unique<Parameter>(prefix + key, cat + name, T::Bool));
+            m_fixtureParams.push_back(std::make_unique<Parameter>(parameter(prefix + key, cat + name, T::Bool)));
             m_fixtureParams.back()->byDefault(def).ramp(Parameter::Ramp::Cut).bind(
-                [find, field] {
+                qget([find, field] {
                     const FixtureGroup *x = find();
                     return x ? QVariant(x->*field) : QVariant();
-                },
-                [this, find, field](const QVariant &v) {
+                }),
+                qset([this, find, field](const QVariant &v) {
                     FixtureGroup *x = find();
                     if (!x || x->*field == v.toBool()) return;
                     x->*field = v.toBool();
                     ++m_fixturesVersion; // the pixels sampled
                     fixtureValuesTouched();
-                });
+                }));
         };
         flag(QStringLiteral("enable"), QStringLiteral("On"), true, &FixtureGroup::enabled);
         flag(QStringLiteral("solo"), QStringLiteral("Solo"), false, &FixtureGroup::solo);
-        m_fixtureParams.push_back(std::make_unique<Parameter>(prefix + QStringLiteral("intensity"), cat + QStringLiteral("Intensity"), T::Float));
+        m_fixtureParams.push_back(std::make_unique<Parameter>(parameter(prefix + QStringLiteral("intensity"), cat + QStringLiteral("Intensity"), T::Float)));
         m_fixtureParams.back()->range(0, 1).limits(0, 1).step(0.01).byDefault(1.0).animatable().bind(
-            [find] {
+            qget([find] {
                 const FixtureGroup *x = find();
                 return x ? QVariant(x->intensity) : QVariant();
-            },
-            [this, find](const QVariant &v) {
+            }),
+            qset([this, find](const QVariant &v) {
                 FixtureGroup *x = find();
                 if (!x) return;
                 x->intensity = std::clamp(v.toDouble(), 0.0, 1.0);
                 fixtureValuesTouched();
-            });
+            }));
     }
     return m_fixtureParams;
 }

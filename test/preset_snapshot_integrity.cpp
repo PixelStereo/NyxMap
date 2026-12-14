@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
         check(engine.preset(pi).values[0].delay == .7, "delay-only edit redo");
         edit([&](auto &all) {
             Animation a;
-            AnimTrack t;
+            pxanim::Track t;
             t.layer = layer;
             t.param = "opacity";
             t.oscillator = true;
@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
     animated.name = "Animated";
     animated.fade = 0;
     Animation animation;
-    AnimTrack track;
+    pxanim::Track track;
     track.param = "opacity";
     track.oscillator = true;
     animation.tracks = {track};
@@ -134,11 +134,11 @@ int main(int argc, char **argv) {
     }
     // Runtime phase/transport are Undo state, not new project-format fields.
     animation.duration = 1;
-    animation.loop = AnimLoop::PingPong;
+    animation.loop = pxtime::Loop::PingPong;
     engine.setLayerAnims(layer, {animation});
     engine.advanceFades(1.31);
-    engine.controlLayerAnim(layer, "opacity", AnimAction::LoopMode, 0, AnimLoop::Loop);
-    engine.controlLayerAnim(layer, "opacity", AnimAction::Pause);
+    engine.controlLayerAnim(layer, "opacity", pxtime::Action::LoopMode, 0, pxtime::Loop::Loop);
+    engine.controlLayerAnim(layer, "opacity", pxtime::Action::Pause);
     const auto beforeAnimation = engine.layerAnims(layer)[0];
     const double beforeValue = engine.parameterValue(layer, "opacity").toDouble();
     {
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
         auto running = engine.layerAnims(layer);
         running.push_back(unrelated);
         engine.setLayerAnims(layer, running);
-        engine.controlLayerAnim(layer, "opacity", AnimAction::Play);
+        engine.controlLayerAnim(layer, "opacity", pxtime::Action::Play);
         Engine::Preset drivers;
         drivers.name = "Drivers";
         drivers.fade = 0;

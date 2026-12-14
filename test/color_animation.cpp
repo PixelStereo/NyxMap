@@ -20,12 +20,12 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     check(engine.setLayerIsf(li, root + "/../isf/generators/SolidColor.fs", &error), "load color generator");
     auto colors = engine.animatableColors(layer);
     check(std::any_of(colors.begin(), colors.end(), [](const auto &p) { return p.path == "param/color"; }), "shader color is grouped explicitly");
-    AnimTrack color; color.layer = layer; color.param = "param/color"; color.color = true;
-    AnimKey red{0, 0, 0}, blue{2, 0, 0}; red.rgb = {1, 0, 0}; blue.rgb = {0, 0, 1}; color.keys = {red, blue};
-    Animation timeline; timeline.name = "RGB"; timeline.duration = 2; timeline.loop = AnimLoop::Once; timeline.tracks = {color};
+    pxanim::Track color; color.layer = layer; color.param = "param/color"; color.color = true;
+    pxtime::Key red{0, 0, 0}, blue{2, 0, 0}; red.rgb = {1, 0, 0}; blue.rgb = {0, 0, 1}; color.keys = {red, blue};
+    Animation timeline; timeline.name = "RGB"; timeline.duration = 2; timeline.loop = pxtime::Loop::Once; timeline.tracks = {color};
     const int ti = engine.addAnimation(timeline);
     const quint64 tid = engine.animation(ti).id;
-    engine.controlAnimation(tid, AnimAction::Seek, 1);
+    engine.controlAnimation(tid, pxtime::Action::Seek, 1);
     engine.renderFrame();
     const QImage image = engine.grabViewport(engine.mainViewportId());
     check(!image.isNull(), "RGB animation produces pixels");
@@ -39,7 +39,7 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     check(engine.saveProject(project, {}, &error), "save typed RGB timeline");
     check(engine.loadProject(project, nullptr, &error), "load typed RGB timeline");
     check(engine.animation(engine.indexOfAnimation(tid)).tracks[0].color, "project loader retains color type");
-    engine.controlAnimation(tid, AnimAction::Seek, 1.5);
+    engine.controlAnimation(tid, pxtime::Action::Seek, 1.5);
     std::array<double, 3> rgb;
     check(engine.animColorValue(layer, "param/color", &rgb) && std::abs(rgb[0] - .25) < 1e-4 && std::abs(rgb[2] - .75) < 1e-4,
           "loaded RGB timeline drives its source");
@@ -78,13 +78,13 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     secondAnim.tracks[0].keys = {{0, 77, 0}};
     engine.setLayerAnim(layer, second, &secondAnim);
     Animation fxTimeline; fxTimeline.name = "FX targets";
-    AnimTrack a; a.layer = layer; a.param = first; a.keys = {{0, 11, 0}};
-    AnimTrack b = a; b.param = second; b.keys[0].v = 77;
-    AnimTrack opacity = a; opacity.param = "opacity"; opacity.keys[0].v = .6;
+    pxanim::Track a; a.layer = layer; a.param = first; a.keys = {{0, 11, 0}};
+    pxanim::Track b = a; b.param = second; b.keys[0].v = 77;
+    pxanim::Track opacity = a; opacity.param = "opacity"; opacity.keys[0].v = .6;
     fxTimeline.tracks = {a, b, opacity};
     const int fti = engine.addAnimation(fxTimeline);
     const quint64 ftid = engine.animation(fti).id;
-    engine.controlAnimation(ftid, AnimAction::Seek, .75);
+    engine.controlAnimation(ftid, pxtime::Action::Seek, .75);
     {
         QUndoStack undo;
         const auto before = engine.effectsJson(index);
@@ -133,33 +133,33 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     setRgb("param/color", {.2, .4, .6});
     engine.setParameter(currentId, "param/color/a", .37);
     auto currentAnim = engine.makeLayerAnim(currentId, "param/color", -1);
-    currentAnim.loop = AnimLoop::Once;
+    currentAnim.loop = pxtime::Loop::Once;
     currentAnim.tracks[0].keys[0].rgb = {1, 0, 0}; // deliberately different placeholder
     currentAnim.tracks[0].keys[0].isCurrentValue = true;
     currentAnim.tracks[0].keys[1].rgb = {0, 0, 1};
     const int currentTimeline = engine.addAnimation(currentAnim);
     const quint64 currentTimelineId = engine.animation(currentTimeline).id;
-    engine.controlAnimation(currentTimelineId, AnimAction::Play);
+    engine.controlAnimation(currentTimelineId, pxtime::Action::Play);
     check(engine.animColorValue(currentId, "param/color", &rgb) && nearRgb(rgb, {.2, .4, .6}), "RGB current start has no initial jump");
     engine.advanceFades(2);
     check(engine.animColorValue(currentId, "param/color", &rgb) && nearRgb(rgb, {.1, .2, .8}), "RGB transition uses the captured start in every channel");
     Engine::AnimationPlayback sample;
     check(engine.sampleAnimation(currentTimelineId, 0, {}, &sample) && sample.capturedRgb.size() == 1 &&
           nearRgb(sample.capturedRgb[0], {.2, .4, .6}), "UI telemetry exposes the captured start, not the moving output");
-    engine.controlAnimation(currentTimelineId, AnimAction::Pause);
+    engine.controlAnimation(currentTimelineId, pxtime::Action::Pause);
     setRgb("param/color", {.9, .1, .2});
-    engine.controlAnimation(currentTimelineId, AnimAction::Play);
+    engine.controlAnimation(currentTimelineId, pxtime::Action::Play);
     check(engine.animColorValue(currentId, "param/color", &rgb) && nearRgb(rgb, {.1, .2, .8}), "pause/resume keeps the original color capture");
     auto changed = engine.animation(currentTimeline);
     changed.tracks[0].keys[1].rgb = {0, 1, 0};
     engine.setAnimation(currentTimeline, changed);
     check(nearRgb(engine.animation(currentTimeline).tracks[0].capturedRgb, {.2, .4, .6}), "editing a running color track preserves its capture");
     setRgb("param/color", {.6, .2, .4});
-    engine.controlAnimation(currentTimelineId, AnimAction::Rewind);
+    engine.controlAnimation(currentTimelineId, pxtime::Action::Rewind);
     check(engine.animColorValue(currentId, "param/color", &rgb) && nearRgb(rgb, {.6, .2, .4}), "rewind captures a fresh RGB starting color");
-    engine.controlAnimation(currentTimelineId, AnimAction::Stop);
+    engine.controlAnimation(currentTimelineId, pxtime::Action::Stop);
     setRgb("param/color", {.8, .6, .2});
-    engine.controlAnimation(currentTimelineId, AnimAction::Play);
+    engine.controlAnimation(currentTimelineId, pxtime::Action::Play);
     check(nearRgb(engine.animation(currentTimeline).tracks[0].capturedRgb, {.8, .6, .2}), "restart captures a fresh full color");
     check(std::abs(engine.parameterValue(currentId, "param/color/a").toDouble() - .37) < 1e-4, "current RGB start preserves Alpha");
     setRgb("add", {.3, .5, .7});
@@ -174,7 +174,7 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     Engine::Snapshot cue; cue.layers = engine.captureLayers();
     const int cueIndex = engine.addSnapshot(cue);
     const auto beforeRecall = engine.captureRecallLayers(cueIndex);
-    engine.controlLayerAnim(currentId, "add", AnimAction::Rewind);
+    engine.controlLayerAnim(currentId, "add", pxtime::Action::Rewind);
     engine.restoreRecallLayers(beforeRecall);
     Animation restoredLocal;
     check(engine.layerAnim(currentId, "add", &restoredLocal) && restoredLocal.clock == capturedLocal.clock &&

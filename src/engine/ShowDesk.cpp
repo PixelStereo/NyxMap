@@ -109,7 +109,7 @@ QJsonObject state(Engine *e)
     for (const auto &a : playback) {
         const double remaining = std::isfinite(a.length) ? std::max(0.0, a.length - a.clock) : -1;
         timelines.append(QJsonObject{{"id", idText(a.id)},
-            {"state", a.state == AnimState::Playing ? "playing" : a.state == AnimState::Paused ? "paused" : "stopped"},
+            {"state", a.state == pxtime::State::Playing ? "playing" : a.state == pxtime::State::Paused ? "paused" : "stopped"},
             {"position", a.position}, {"duration", a.duration}, {"elapsed", a.clock}, {"remaining", remaining},
             {"progress", a.duration > 0 ? std::clamp(a.position / a.duration, 0.0, 1.0) : 0},
             {"pass", a.pass}, {"speed", a.speed}});
@@ -150,10 +150,10 @@ bool command(Engine *e, const QJsonObject &o)
         const quint64 id = idOf(o, "id");
         if (e->indexOfAnimation(id) < 0) return false;
         const QString action = o.value("do").toString();
-        if (action == QLatin1String("play")) e->controlAnimation(id, AnimAction::Play);
-        else if (action == QLatin1String("pause")) e->controlAnimation(id, AnimAction::Pause);
-        else if (action == QLatin1String("stop")) e->controlAnimation(id, AnimAction::Stop);
-        else if (action == QLatin1String("rewind")) e->controlAnimation(id, AnimAction::Rewind);
+        if (action == QLatin1String("play")) e->controlAnimation(id, pxtime::Action::Play);
+        else if (action == QLatin1String("pause")) e->controlAnimation(id, pxtime::Action::Pause);
+        else if (action == QLatin1String("stop")) e->controlAnimation(id, pxtime::Action::Stop);
+        else if (action == QLatin1String("rewind")) e->controlAnimation(id, pxtime::Action::Rewind);
         else return false;
         return true;
     }

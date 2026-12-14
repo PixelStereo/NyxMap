@@ -296,7 +296,7 @@ double TimecodeClock::shownSeconds() const
 QString TimecodeClock::display() const
 {
     const std::optional<Timecode> t = now();
-    if (t) return t->toString();
+    if (t) return qs(t->toString());
     return Timecode::dropFrame(m_settings.rate) ? QStringLiteral("--:--:--;--") : QStringLiteral("--:--:--:--");
 }
 
@@ -309,12 +309,12 @@ QString TimecodeClock::status() const
         if (m_settings.source == TimecodeSettings::Source::Internal) {
             s = (m_settings.internal == TimecodeSettings::Internal::TimeOfDay ? QStringLiteral("Time of day")
                                                                              : QStringLiteral("Free run"))
-                + QStringLiteral(" · ") + Timecode::rateName(m_settings.rate);
+                + QStringLiteral(" · ") + qs(Timecode::rateName(m_settings.rate));
         } else if (!m_last) {
             s = QStringLiteral("No %1 received").arg(name);
         } else {
             const bool live = msLocked() - m_lastAt < 1000;
-            s = name + QStringLiteral(" · ") + Timecode::rateName(m_last->rate)
+            s = name + QStringLiteral(" · ") + qs(Timecode::rateName(m_last->rate))
                 + (live ? QStringLiteral(" · receiving") : QStringLiteral(" · no signal (held)"));
         }
         if (!m_inputStatus.isEmpty()) s += QStringLiteral(" · ") + m_inputStatus;

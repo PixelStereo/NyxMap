@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "OscQt.h"
 #include <pxs/ChangeFeed.h>
 #include "EngineInternal.h"
 #include "Osc.h"
@@ -69,7 +70,7 @@ bool setValues(QUndoStack *undo, Engine *e, const std::vector<std::pair<quint64,
 
 QJsonObject isfValueJson(const QString &prefix, const IsfInput &in, const IsfValue &v)
 {
-    const QString path = prefix + QStringLiteral("param/") + osc::safeName(in.name);
+    const QString path = prefix + QStringLiteral("param/") + oscSafeName(in.name);
     switch (in.type) {
     case IsfInput::Float: return {{path, v.f}};
     case IsfInput::Long: return {{path, v.l}};

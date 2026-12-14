@@ -183,7 +183,6 @@ TimecodeIo::TimecodeIo(TimecodeClock *clock, const TimecodeSettings &s) : d(std:
     case Src::Internal: break;
     case Src::Ltc: {
         d->ltcDecoder = std::make_unique<ltc::Decoder>(tcaudio::kRate);
-        d->ltcDecoder->setRateHint(s.rate);
         d->ltcIn = std::make_unique<tcaudio::Device>();
         Impl *impl = d.get();
         if (d->ltcIn->openCapture(s.input, [impl](const float *mono, int frames) {
@@ -200,13 +199,14 @@ TimecodeIo::TimecodeIo(TimecodeClock *clock, const TimecodeSettings &s) : d(std:
     }
     case Src::Mtc:
         d->mtcIn = std::make_unique<pxs::midi::Input>();
-        if (d->mtcIn->open(s.input, [this](const uint8_t *m, size_t n) {
+        std::string midiError;
+        if (d->mtcIn->open(ss(s.input), [this](const uint8_t *m, size_t n) {
                 if (d->mtcDecoder.push(m, n))
                     if (std::optional<Timecode> tc = d->mtcDecoder.current()) d->clock->received(*tc);
-            }, &err)) {
-            clock->setInputStatus(d->mtcIn->name());
+            }, &midiError)) {
+            clock->setInputStatus(qs(d->mtcIn->name()));
         } else {
-            clock->setInputStatus(err);
+            clock->setInputStatus(qs(midiError));
             d->mtcIn.reset();
         }
         break;

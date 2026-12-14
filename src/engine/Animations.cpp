@@ -1,6 +1,7 @@
 // Timelines (animations): numbers of the layers drawn over time — curves and oscillators — played on their own
 // clock; the sequences drive their transport.
 #include "EngineInternal.h"
+#include "OscQt.h"
 #include "Osc.h"
 #include "InteractionOutput.h"
 #include <QTimer>
@@ -48,10 +49,10 @@ int Engine::addAnimation(const Animation &a, int at)
         for (const Animation &o : m_animations) taken = taken || o.id == x.id;
         if (taken) x.id = m_nextAnimationId;
         m_nextAnimationId = std::max(m_nextAnimationId, x.id + 1);
-        x.state = AnimState::Stopped;
+        x.state = pxtime::State::Stopped;
         x.clock = 0;
         x.oscillatorOffset = 0;
-        for (AnimTrack &t : x.tracks) sortAnimKeys(t);
+        for (pxanim::Track &t : x.tracks) pxanim::sortKeys(t);
         if (at < 0 || at > int(m_animations.size())) at = int(m_animations.size());
         m_animations.insert(m_animations.begin() + at, x);
     }
@@ -78,11 +79,11 @@ void Engine::setAnimation(int i, const Animation &a)
         x.repeat = old.repeat;
         x.setLoop(a.loop, a.repeat); // a new loop mode: from where it is, without a jump
         x.clock = std::min(x.clock, x.length());
-        for (AnimTrack &t : x.tracks) {
-            sortAnimKeys(t);
+        for (pxanim::Track &t : x.tracks) {
+            pxanim::sortKeys(t);
             t.captured = std::numeric_limits<double>::quiet_NaN();
-            t.capturedRgb = AnimTrack().capturedRgb;
-            for (const AnimTrack &o : old.tracks)
+            t.capturedRgb = pxanim::Track().capturedRgb;
+            for (const pxanim::Track &o : old.tracks)
                 if (o.layer == t.layer && o.param == t.param && o.color == t.color) {
                     t.captured = o.captured;
                     t.capturedRgb = o.capturedRgb;
@@ -108,7 +109,7 @@ void Engine::removeAnimation(int i)
 // ---------------------------------------------------------------------------
 // Transport
 
-void Engine::controlAnimation(quint64 id, AnimAction action, double time, AnimLoop loop, int repeat)
+void Engine::controlAnimation(quint64 id, pxtime::Action action, double time, pxtime::Loop loop, int repeat)
 {
     static const char *const actions[] = {"play", "pause", "stop", "rewind", "seek", "loop_mode", "speed"};
     journal(QStringLiteral("timeline"),
@@ -121,11 +122,11 @@ void Engine::controlAnimation(quint64 id, AnimAction action, double time, AnimLo
         if (!a) return;
         controlLocked(a, action, time, loop, repeat);
     }
-    if (action == AnimAction::LoopMode || action == AnimAction::Speed) emit animationsChanged(); // its definition (saved with it)
+    if (action == pxtime::Action::LoopMode || action == pxtime::Action::Speed) emit animationsChanged(); // its definition (saved with it)
 }
 
 // The engine's answers to a timeline's playback (AnimPlayer writes through them): where the values go, the locks, the fades, the journal
-class Engine::TimelineSink final : public AnimSink
+class Engine::TimelineSink final : public pxanim::Sink
 {
 public:
     explicit TimelineSink(Engine &engine) : m_e(engine) {}
@@ -155,31 +156,31 @@ private:
     Engine &m_e;
 };
 
-void Engine::controlLocked(Animation *a, AnimAction action, double time, AnimLoop loop, int repeat, Layer *owner)
+void Engine::controlLocked(Animation *a, pxtime::Action action, double time, pxtime::Loop loop, int repeat, Layer *owner)
 {
-    if (action == AnimAction::Play) resumeAfterStop();
+    if (action == pxtime::Action::Play) resumeAfterStop();
     TimelineSink sink(*this);
     if (!owner) { // a timeline: the shared transport
         m_player.control(*a, action, time, loop, repeat, sink, &m_trackValues[a->id]);
         return;
     }
     // A layer's own animation: its values are set on the layer, its flags fire as a timeline's do
-    if (action == AnimAction::Rewind || action == AnimAction::Stop || action == AnimAction::Seek ||
-        (action == AnimAction::Play && a->state == AnimState::Stopped))
+    if (action == pxtime::Action::Rewind || action == pxtime::Action::Stop || action == pxtime::Action::Seek ||
+        (action == pxtime::Action::Play && a->state == pxtime::State::Stopped))
         m_player.clearHistory(owner->id, 0);
     const bool fresh = a->control(action, time, loop, repeat);
     switch (action) {
-    case AnimAction::Play:
+    case pxtime::Action::Play:
         if (fresh) m_player.capture(*a, sink); // the "current value" keys read now
         applyLayerAnim(*owner, *a);
         if (fresh) m_player.fireEvents(*a, 0, 0, true, sink); // the flags at the start
         break;
-    case AnimAction::Rewind:
+    case pxtime::Action::Rewind:
         m_player.capture(*a, sink);
         applyLayerAnim(*owner, *a);
-        if (a->state == AnimState::Playing) m_player.fireEvents(*a, 0, 0, true, sink);
+        if (a->state == pxtime::State::Playing) m_player.fireEvents(*a, 0, 0, true, sink);
         break;
-    case AnimAction::Seek:
+    case pxtime::Action::Seek:
         if (fresh) m_player.capture(*a, sink);
         applyLayerAnim(*owner, *a);
         break;
@@ -188,11 +189,10 @@ void Engine::controlLocked(Animation *a, AnimAction action, double time, AnimLoo
     }
 }
 
-bool Engine::animationFilterSignal(quint64 layer, quint64 animation, const QString &path, double *input,
-                                   std::vector<double> *stages) const
+bool Engine::animationFilterSignal(const pxanim::Player::Key &key, double *input, std::vector<double> *stages) const
 {
     Lock lk(&m_mutex);
-    return m_player.signal(layer, animation, path, input, stages);
+    return m_player.signal(key, input, stages);
 }
 
 void Engine::stepAnimations(double dt)
@@ -232,13 +232,13 @@ void Engine::stepAnimations(double dt)
         std::stable_sort(ordered.begin(), ordered.end(), [&](auto *a, auto *b) { return depth(a) > depth(b); });
         for (Animation *entry : ordered) {
             Animation &a = *entry;
-            if (a.state != AnimState::Playing || a.tracks.empty() || !a.tracks.front().enabled) continue;
+            if (a.state != pxtime::State::Playing || a.tracks.empty() || !a.tracks.front().enabled) continue;
             const double from = a.clock;
             const bool going = a.advance(dt);
             applyLayerAnim(l, a, dt);
             m_player.fireEvents(a, from, a.clock, false, sink);
             if (!going) { // over: its last values stay
-                a.state = AnimState::Stopped;
+                a.state = pxtime::State::Stopped;
                 a.clock = 0;
                 a.oscillatorOffset = 0;
                 a.reversed = false;
@@ -247,7 +247,7 @@ void Engine::stepAnimations(double dt)
     }
     // A timeline not playing holds; each track's value after its filters is kept (its address: timeline/<id>/track/<n>/value)
     for (Animation &a : m_animations)
-        if (a.state == AnimState::Playing) m_player.advance(a, dt, sink, &m_trackValues[a.id]);
+        if (a.state == pxtime::State::Playing) m_player.advance(a, dt, sink, &m_trackValues[a.id]);
 }
 
 // ---------------------------------------------------------------------------
@@ -257,29 +257,29 @@ const std::vector<Parameter *> &Engine::compositionParameters()
 {
     if (!m_compParamList.empty()) return m_compParamList;
     auto add = [this](const QString &path, const QString &label) -> Parameter & {
-        m_compParams.push_back(std::make_unique<Parameter>(path, label, Parameter::Type::Float));
+        m_compParams.push_back(std::make_unique<Parameter>(parameter(path, label, Parameter::Type::Float)));
         return *m_compParams.back();
     };
-    add("opacity", "Opacity").range(0, 1).byDefault(1.0).bind([this] { return QVariant(m_compositionOpacityTarget); },
-                                                               [this](const QVariant &v) {
+    add("opacity", "Opacity").range(0, 1).byDefault(1.0).bind(qget([this] { return QVariant(m_compositionOpacityTarget); }),
+                                                               qset([this](const QVariant &v) {
                                                                    m_compositionOpacityTarget = v.toDouble();
                                                                    m_compositionOpacitySpeed = 0;
-                                                               });
-    add("volume", "Volume").range(0, 2).byDefault(1.0).bind([this] { return QVariant(double(m_audio->volume())); },
-                                                             [this](const QVariant &v) { m_audio->setVolume(float(v.toDouble())); });
-    add("speed", "Speed").range(0, 10).byDefault(1.0).bind([this] { return QVariant(m_compositionSpeed.load()); },
-                                                           [this](const QVariant &v) { setCompositionSpeed(v.toDouble()); });
+                                                               }));
+    add("volume", "Volume").range(0, 2).byDefault(1.0).bind(qget([this] { return QVariant(double(m_audio->volume())); }),
+                                                             qset([this](const QVariant &v) { m_audio->setVolume(float(v.toDouble())); }));
+    add("speed", "Speed").range(0, 10).byDefault(1.0).bind(qget([this] { return QVariant(m_compositionSpeed.load()); }),
+                                                           qset([this](const QVariant &v) { setCompositionSpeed(v.toDouble()); }));
     // What a frame of 3D may cost, for all the composition's 3D scenes: a setting of the project, not a value of the show
     const auto quality3d = [this](const QString &path, const QString &label, int Scene3DQuality::*m, const QStringList &levels) {
-        m_compParams.push_back(std::make_unique<Parameter>(path, label, Parameter::Type::Choice));
+        m_compParams.push_back(std::make_unique<Parameter>(parameter(path, label, Parameter::Type::Choice)));
         m_compParams.back()
             ->choices(levels)
             .byDefault(levels.value(Scene3DQuality().*m))
             .ramp(Parameter::Ramp::Cut)
             .animatable(false)
             .transient()
-            .bind([this, m, levels] { return QVariant(levels.value(m_quality3d.*m)); },
-                  [this, m, levels](const QVariant &v) { m_quality3d.*m = std::max(0, int(levels.indexOf(v.toString()))); });
+            .bind(qget([this, m, levels] { return QVariant(levels.value(m_quality3d.*m)); }),
+                  qset([this, m, levels](const QVariant &v) { m_quality3d.*m = std::max(0, int(levels.indexOf(v.toString()))); }));
     };
     const QStringList levels{QStringLiteral("off"), QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high")};
     quality3d("quality3d/antialiasing", "3D Quality › Antialiasing", &Scene3DQuality::antialiasing,
@@ -290,11 +290,11 @@ const std::vector<Parameter *> &Engine::compositionParameters()
     quality3d("quality3d/glow", "3D Quality › Glow", &Scene3DQuality::glow, levels);
     quality3d("quality3d/atmosphere", "3D Quality › Fog", &Scene3DQuality::atmosphere, levels);
     // Read-only sources for Internal interactions; never saved or driven by a timeline.
-    add("audio/level", "Audio analysis › Level").range(0,1).readOnly().bind([this] { return QVariant(m_audio->analysis().level); }, {});
-    add("audio/bass", "Audio analysis › Bass").range(0,1).readOnly().bind([this] { return QVariant(m_audio->analysis().bass); }, {});
-    add("audio/mid", "Audio analysis › Mid").range(0,1).readOnly().bind([this] { return QVariant(m_audio->analysis().mid); }, {});
-    add("audio/high", "Audio analysis › High").range(0,1).readOnly().bind([this] { return QVariant(m_audio->analysis().high); }, {});
-    add("audio/onset", "Audio analysis › Attacks").range(0,1).readOnly().bind([this] { return QVariant(m_audio->analysis().onset); }, {});
+    add("audio/level", "Audio analysis › Level").range(0,1).readOnly().bind(qget([this] { return QVariant(m_audio->analysis().level); }), qset({}));
+    add("audio/bass", "Audio analysis › Bass").range(0,1).readOnly().bind(qget([this] { return QVariant(m_audio->analysis().bass); }), qset({}));
+    add("audio/mid", "Audio analysis › Mid").range(0,1).readOnly().bind(qget([this] { return QVariant(m_audio->analysis().mid); }), qset({}));
+    add("audio/high", "Audio analysis › High").range(0,1).readOnly().bind(qget([this] { return QVariant(m_audio->analysis().high); }), qset({}));
+    add("audio/onset", "Audio analysis › Attacks").range(0,1).readOnly().bind(qget([this] { return QVariant(m_audio->analysis().onset); }), qset({}));
     for (auto &p : m_compParams) m_compParamList.push_back(p.get());
     return m_compParamList;
 }
@@ -445,7 +445,7 @@ bool Engine::setHeldValue(quint64 layer, const QString &param, double v)
     return setEventValue(layer, param, v, true);
 }
 
-TrackModes Engine::trackModes(quint64 layer, const QString &path) const
+pxanim::TrackModes Engine::trackModes(quint64 layer, const QString &path) const
 {
     ParamInfo info;
     // A command (Seek To, In, Out…: a number no curve drives, or a value that cannot be read back) is sent by flags only
@@ -587,7 +587,7 @@ Engine::AnimationTargetState Engine::captureAnimationTargets(quint64 layer) cons
     state.layer = layer;
     for (const auto &l : m_layers) if (l->id == layer) state.layerAnimations = l->anims;
     for (const auto &a : m_animations)
-        if (std::any_of(a.tracks.begin(), a.tracks.end(), [layer](const AnimTrack &t) { return t.layer == layer; }))
+        if (std::any_of(a.tracks.begin(), a.tracks.end(), [layer](const pxanim::Track &t) { return t.layer == layer; }))
             state.timelines.push_back(a);
     return state;
 }
@@ -617,7 +617,7 @@ void Engine::remapAnimationTargets(quint64 layer, const std::vector<std::pair<QS
     if (prefixes.empty()) return;
     Lock lk(&m_mutex);
     bool localChanged = false, sharedChanged = false;
-    auto remap = [&](AnimTrack &track) {
+    auto remap = [&](pxanim::Track &track) {
         if (track.layer != layer) return false;
         for (const auto &[from, to] : prefixes) {
             const bool match = track.param == from || track.param.startsWith(from + '/') ||
@@ -625,7 +625,7 @@ void Engine::remapAnimationTargets(quint64 layer, const std::vector<std::pair<QS
             if (!match) continue;
             if (to.isEmpty()) return true;
             track.param = to + track.param.mid(from.size());
-            sortAnimKeys(track);
+            pxanim::sortKeys(track);
             return false;
         }
         return false;
@@ -703,7 +703,7 @@ QString Engine::shaderPrefix(quint64 layer, int slot) const
         if (l->id != layer) continue;
         QStringList names;
         for (const auto &x : l->effects) names << x->name();
-        const QStringList segs = osc::uniqueSegments(names);
+        const QStringList segs = oscUniqueSegments(names);
         return slot < segs.size() ? QStringLiteral("fx/%1/").arg(segs[slot]) : QString();
     }
     return QString();
@@ -715,39 +715,41 @@ QString Engine::shaderPrefix(quint64 layer, int slot) const
 void Engine::applyLayerAnim(Layer &l, Animation &a, double dt)
 {
     if (a.tracks.empty()) return;
-    const AnimTrack &t = a.tracks.front();
-    if (!t.enabled || t.param.isEmpty()) return;
+    const pxanim::Track &t = a.tracks.front();
+    if (!t.enabled || t.path.empty()) return;
+    const QString param = qs(t.path);
+    using Part = pxanim::Player::Key::Part;
     if (t.isPoint()) {
         std::array<double, 2> v{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
         for (int c = 0; c < 2; ++c) {
-            const AnimTrack &axis = t.axes[size_t(c)];
-            if (axis.enabled && !axis.flags()) v[size_t(c)] = m_player.filter(t.layer, 0, t.param + (c ? "/y" : "/x"), axis.filters,
-                                                             axis.valueAt(a.position(), a.played()), dt, a.played());
+            const pxanim::Track &axis = t.axes[size_t(c)];
+            if (axis.enabled && !axis.isEvents()) v[size_t(c)] = m_player.filter(layerFilterKey(t.holder, param, c ? Part::Y : Part::X), axis.filters,
+                                                                axis.valueAt(a.position(), a.played()), dt, a.played());
         }
-        if (!(t.axes[0].flags() && t.axes[1].flags())) setAnimPoint(t.layer, t.param, v[0], v[1]);
+        if (!(t.axes[0].isEvents() && t.axes[1].isEvents())) setAnimPoint(t.holder, param, v[0], v[1]);
         return;
     }
-    if (t.flags()) return; // fired as the clock crosses them, not held
+    if (t.isEvents()) return; // fired as the clock crosses them, not held
     if (t.color) {
         auto rgb = t.colorAt(a.position());
         for (int c = 0; c < 3; ++c)
-            rgb[size_t(c)] = m_player.filter(l.id, 0, t.param + QString("/rgb%1").arg(c), t.filters, rgb[size_t(c)], dt, a.played());
-        setAnimColor(l.id, t.param, rgb);
+            rgb[size_t(c)] = m_player.filter(layerFilterKey(l.id, param, Part(int(Part::Red) + c)), t.filters, rgb[size_t(c)], dt, a.played());
+        setAnimColor(l.id, param, rgb);
         return;
     }
-    const double v = m_player.filter(l.id, 0, t.param, t.filters, t.valueAt(a.position(), a.played()), dt, a.played());
-    Parameter *p = l.parameter(t.param);
-    if (std::isfinite(v) && p && p->setNumber(v)) releaseFromFades(l.id, t.param);
+    const double v = m_player.filter(layerFilterKey(l.id, param), t.filters, t.valueAt(a.position(), a.played()), dt, a.played());
+    Parameter *p = l.parameter(param);
+    if (std::isfinite(v) && p && p->setNumber(v)) releaseFromFades(l.id, param);
 }
 
 void Engine::startLayerAnim(Animation &a)
 {
-    a.state = AnimState::Stopped; // Play from the start, its "current value" keys read now
+    a.state = pxtime::State::Stopped; // Play from the start, its "current value" keys read now
     Layer *owner = nullptr;
     for (auto &lp : m_layers)
         for (Animation &x : lp->anims)
             if (&x == &a) owner = lp.get();
-    controlLocked(&a, AnimAction::Play, 0, a.loop, a.repeat, owner);
+    controlLocked(&a, pxtime::Action::Play, 0, a.loop, a.repeat, owner);
 }
 
 static Animation *findLayerAnim(Layer &l, const QString &param)
@@ -787,10 +789,10 @@ void Engine::assignLayerAnims(Layer &l, const std::vector<Animation> &anims)
             continue; // one animation per number
         Animation a = in;
         a.tracks.resize(1);
-        AnimTrack &t = a.tracks.front();
+        pxanim::Track &t = a.tracks.front();
         t.layer = l.id;
-        sortAnimKeys(t);
-        a.state = AnimState::Stopped;
+        pxanim::sortKeys(t);
+        a.state = pxtime::State::Stopped;
         a.clock = 0;
         a.oscillatorOffset = 0;
         a.reversed = false;
@@ -823,7 +825,7 @@ void Engine::assignLayerAnims(Layer &l, const std::vector<Animation> &anims)
         bool wasOn = false;
         for (const Animation &o : old)
             if (!o.tracks.empty() && o.tracks.front().param == param) wasOn = o.tracks.front().enabled;
-        if (a.tracks.front().enabled && !wasOn) controlLocked(&a, AnimAction::Play, 0, a.loop, a.repeat, &l);
+        if (a.tracks.front().enabled && !wasOn) controlLocked(&a, pxtime::Action::Play, 0, a.loop, a.repeat, &l);
     }
 }
 
@@ -928,7 +930,7 @@ void Engine::setLayerAnimView(quint64 layer, const QString &param, bool pinned, 
     emit layerAnimsChanged(layer);
 }
 
-void Engine::controlLayerAnim(quint64 layer, const QString &param, AnimAction action, double time, AnimLoop loop, int repeat)
+void Engine::controlLayerAnim(quint64 layer, const QString &param, pxtime::Action action, double time, pxtime::Loop loop, int repeat)
 {
     {
         Lock lk(&m_mutex);
@@ -936,7 +938,7 @@ void Engine::controlLayerAnim(quint64 layer, const QString &param, AnimAction ac
             if (l->id == layer)
                 if (Animation *a = findLayerAnim(*l, param)) controlLocked(a, action, time, loop, repeat, l.get());
     }
-    if (action == AnimAction::LoopMode || action == AnimAction::Speed) emit layerAnimsChanged(layer); // its definition
+    if (action == pxtime::Action::LoopMode || action == pxtime::Action::Speed) emit layerAnimsChanged(layer); // its definition
 }
 
 void Engine::waveAround(quint64 layer, const QString &param, double *center, double *amplitude) const
@@ -974,7 +976,7 @@ Animation Engine::makeLayerAnim(quint64 layer, const QString &param, int wave) c
     const auto points = animatablePoints(layer);
     if (std::any_of(points.begin(), points.end(), [&](const auto &p) { return p.path == param; })) {
         Animation a;
-        AnimTrack t;
+        pxanim::Track t;
         t.layer = layer;
         t.param = param;
         for (int c = 0; c < 2; ++c) {
@@ -988,11 +990,11 @@ Animation Engine::makeLayerAnim(quint64 layer, const QString &param, int wave) c
     const auto colors = animatableColors(layer);
     if (std::any_of(colors.begin(), colors.end(), [&](const auto &p) { return p.path == param; })) {
         Animation a;
-        AnimTrack t;
+        pxanim::Track t;
         t.layer = layer;
         t.param = param;
         t.color = true;
-        AnimKey start, end;
+        pxtime::Key start, end;
         end.t = a.duration;
         animColorValue(layer, param, &start.rgb);
         end.rgb = start.rgb;
@@ -1005,21 +1007,21 @@ Animation Engine::makeLayerAnim(quint64 layer, const QString &param, int wave) c
     if (!animParamValue(layer, param, &v)) v = center;
     Animation a;
     a.duration = 4;
-    a.loop = AnimLoop::Loop;
-    AnimTrack t;
+    a.loop = pxtime::Loop::Loop;
+    pxanim::Track t;
     t.layer = layer;
     t.param = param;
     t.seed = QRandomGenerator::global()->generate() | 1u;
     if (wave >= 0) {
         t.oscillator = true;
-        t.wave = AnimWave(std::clamp(wave, 0, kAnimWaveCount - 1));
+        t.wave = pxtime::Wave(std::clamp(wave, 0, pxtime::kWaveCount - 1));
         t.period = 2;
         t.center = center;
         t.amplitude = amp;
     } else { // from where it is, out and back
         const double far = std::abs(center + amp - v) >= std::abs(center - amp - v) ? center + amp : center - amp;
         auto keyAt = [](double time, double value) {
-            AnimKey key;
+            pxtime::Key key;
             key.t = time;
             key.v = value;
             key.curve = 3;
@@ -1046,17 +1048,17 @@ QJsonObject layerAnimToJson(const Animation &a)
     if (a.pinned) o["pinned"] = true;
     if (a.folded) o["folded"] = true;
     // Its transport (what a snapshot recalls; a project opened plays the ones that are on)
-    o["state"] = a.state == AnimState::Playing ? "playing" : a.state == AnimState::Paused ? "paused" : "stopped";
-    if (a.state == AnimState::Paused) o["clock"] = a.clock;
+    o["state"] = a.state == pxtime::State::Playing ? "playing" : a.state == pxtime::State::Paused ? "paused" : "stopped";
+    if (a.state == pxtime::State::Paused) o["clock"] = a.clock;
     return o;
 }
 
-AnimState animStateFromJson(const QJsonObject &o)
+pxtime::State animStateFromJson(const QJsonObject &o)
 {
     const QString s = o.value("state").toString();
-    if (s == QLatin1String("paused")) return AnimState::Paused;
-    if (s == QLatin1String("stopped")) return AnimState::Stopped;
-    return AnimState::Playing; // "playing"
+    if (s == QLatin1String("paused")) return pxtime::State::Paused;
+    if (s == QLatin1String("stopped")) return pxtime::State::Stopped;
+    return pxtime::State::Playing; // "playing"
 }
 
 Animation layerAnimFromJson(const QJsonObject &o, quint64 layer)
@@ -1065,7 +1067,7 @@ Animation layerAnimFromJson(const QJsonObject &o, quint64 layer)
     animTransportFromJson(a, o);
     a.pinned = o.value("pinned").toBool(false);
     a.folded = o.value("folded").toBool(false);
-    AnimTrack t;
+    pxanim::Track t;
     t.layer = layer;
     t.param = o.value("param").toString();
     animTrackFromJson(t, o, a.duration);
@@ -1078,7 +1080,7 @@ QJsonArray Engine::animationsToJson() const
     QJsonArray out;
     for (const Animation &a : m_animations) {
         QJsonArray tracks;
-        for (const AnimTrack &t : a.tracks) {
+        for (const pxanim::Track &t : a.tracks) {
             QJsonObject o{{"layer", QString::number(t.layer)}, {"param", t.param}};
             animTrackToJson(t, o);
             tracks.append(o);
@@ -1099,7 +1101,7 @@ static Animation timelineFromJson(const QJsonObject &o)
     animTransportFromJson(a, o);
     for (const QJsonValue &tv : o.value("tracks").toArray()) {
         const QJsonObject to = tv.toObject();
-        AnimTrack t;
+        pxanim::Track t;
         t.layer = to.value("layer").toString().toULongLong();
         t.param = to.value("param").toString();
         animTrackFromJson(t, to, a.duration);
@@ -1115,7 +1117,7 @@ QJsonArray Engine::captureTimelines() const
     for (int k = 0; k < int(out.size()) && k < int(m_animations.size()); ++k) {
         QJsonObject o = out[k].toObject();
         const Animation &a = m_animations[size_t(k)];
-        o["state"] = a.state == AnimState::Playing ? "playing" : a.state == AnimState::Paused ? "paused" : "stopped";
+        o["state"] = a.state == pxtime::State::Playing ? "playing" : a.state == pxtime::State::Paused ? "paused" : "stopped";
         o["clock"] = a.clock; // where it is, playing or not
         out[k] = o;
     }
@@ -1132,9 +1134,9 @@ void Engine::recallTimelines(const QJsonArray &stored, bool stopOthers)
         {
             Lock lk(&m_mutex);
             for (const Animation &x : m_animations)
-                if (!held.contains(x.id) && x.state != AnimState::Stopped) others.push_back(x.id);
+                if (!held.contains(x.id) && x.state != pxtime::State::Stopped) others.push_back(x.id);
         }
-        for (const quint64 id : others) controlAnimation(id, AnimAction::Stop);
+        for (const quint64 id : others) controlAnimation(id, pxtime::Action::Stop);
     }
     for (const QJsonValue &v : stored) {
         const QJsonObject o = v.toObject();
@@ -1160,13 +1162,13 @@ void Engine::recallTimeline(const QJsonObject &o)
         const double clock = o.value("clock").toDouble();
         const QString state = o.value("state").toString();
         if (state == QLatin1String("playing")) {
-            controlAnimation(a.id, AnimAction::Seek, clock);
-            controlAnimation(a.id, AnimAction::Play);
+            controlAnimation(a.id, pxtime::Action::Seek, clock);
+            controlAnimation(a.id, pxtime::Action::Play);
         } else if (state == QLatin1String("paused")) {
-            controlAnimation(a.id, AnimAction::Seek, clock);
-            controlAnimation(a.id, AnimAction::Pause);
+            controlAnimation(a.id, pxtime::Action::Seek, clock);
+            controlAnimation(a.id, pxtime::Action::Pause);
         } else {
-            controlAnimation(a.id, AnimAction::Stop);
+            controlAnimation(a.id, pxtime::Action::Stop);
         }
     }
 }
@@ -1197,7 +1199,7 @@ double Engine::animationPlayTime(quint64 id) const
         if (!std::isfinite(len)) return 0; // endless: nothing to wait for
         const double v = a.speed * timeScale();
         if (v <= 1e-9) return std::numeric_limits<double>::infinity(); // frozen: waits for its speed
-        return (a.state == AnimState::Stopped ? len : std::max(0.0, len - a.clock)) / v; // in real seconds
+        return (a.state == pxtime::State::Stopped ? len : std::max(0.0, len - a.clock)) / v; // in real seconds
     }
     return 0;
 }
@@ -1210,9 +1212,9 @@ double Engine::animationRemaining(quint64 id) const
     for (const Animation &a : m_animations) {
         if (a.id != id) continue;
         const double len = a.length();
-        if (a.state == AnimState::Stopped || !std::isfinite(len)) return 0;
+        if (a.state == pxtime::State::Stopped || !std::isfinite(len)) return 0;
         const double v = a.speed * timeScale();
-        if (a.state == AnimState::Paused || v <= 1e-9) return std::numeric_limits<double>::infinity();
+        if (a.state == pxtime::State::Paused || v <= 1e-9) return std::numeric_limits<double>::infinity();
         return std::max(0.0, len - a.clock) / v;
     }
     return 0;
@@ -1268,4 +1270,34 @@ bool Engine::sampleAnimation(quint64 timeline, quint64 layer, const QString &par
     if (found) *out = playbackOf(*found, true);
     m_mutex.unlock();
     return found != nullptr;
+}
+
+// --- pxs-core's animation::Host (EngineHosts.h)
+bool EngineAnimationHost::animationFilterSignal(const pxanim::Player::Key &key, double *input, std::vector<double> *stages) const
+{
+    return m_e.animationFilterSignal(key, input, stages);
+}
+std::vector<ParamInfo> EngineAnimationHost::animatableParams(std::uint64_t holder) const { return m_e.animatableParams(holder); }
+std::vector<ParamInfo> EngineAnimationHost::animatableColors(std::uint64_t holder) const { return m_e.animatableColors(holder); }
+std::vector<ParamInfo> EngineAnimationHost::animatablePoints(std::uint64_t holder) const { return m_e.animatablePoints(holder); }
+std::optional<std::pair<double, double>> EngineAnimationHost::externalAnimationRange(std::uint64_t holder, const std::string &path) const
+{
+    return m_e.externalAnimationRange(holder, qs(path));
+}
+bool EngineAnimationHost::animParamValue(std::uint64_t holder, const std::string &path, double *value) const
+{
+    return m_e.animParamValue(holder, qs(path), value);
+}
+bool EngineAnimationHost::animColorValue(std::uint64_t holder, const std::string &path, std::array<double, 3> *value) const
+{
+    return m_e.animColorValue(holder, qs(path), value);
+}
+void EngineAnimationHost::waveAround(std::uint64_t holder, const std::string &path, double *center, double *amplitude) const
+{
+    m_e.waveAround(holder, qs(path), center, amplitude);
+}
+pxanim::TrackModes EngineAnimationHost::trackModes(std::uint64_t holder, const std::string &path) const { return m_e.trackModes(holder, qs(path)); }
+bool EngineAnimationHost::parameterInfo(std::uint64_t holder, const std::string &path, ParamInfo *info) const
+{
+    return m_e.parameterInfo(holder, qs(path), info);
 }
