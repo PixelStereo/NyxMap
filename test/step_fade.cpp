@@ -6,6 +6,17 @@
 #include <QJsonObject>
 #include <cmath>
 #include <cstdio>
+#include <pxs/Convert.h>
+
+// A step as the sequencer's document writes it, and back
+static QJsonObject stepToJsonObject(const Sequencer::Step &step)
+{
+    return pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(step));
+}
+static Sequencer::Step stepFromJsonObject(const QJsonObject &o)
+{
+    return pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(o)).value_or(Sequencer::Step());
+}
 
 int runStepFadeTests(Engine &e)
 {
@@ -210,19 +221,19 @@ int runStepFadeTests(Engine &e)
     {   // A rule on the real layer: the step lasts as long as the rule says, saved and read back
         Sequencer::Step byRule;
         byRule.snapshot = snapId;
-        byRule.fadeRules[Engine::layerOwnerKey(id) + "/opacity"].time = 6;
+        byRule.fade.rules[ss(Engine::layerOwnerKey(id) + "/opacity")].time = 6;
         check(near(seq.stepDuration(byRule), 6), "a rule's time is the step's duration");
-        check(Sequencer::stepFromJson(Sequencer::stepToJson(byRule)).fadeRules == byRule.fadeRules, "its rules saved and read");
+        check(stepFromJsonObject(stepToJsonObject(byRule)).fade.rules == byRule.fade.rules, "its rules saved and read");
     }
     Sequencer::Step scaledStep;
     scaledStep.snapshot = snapId;
     StepFade scaledFade = fadeOf(4, StepFade::Mode::Scale);
     scaledFade.modeSet = true; // a mode that is not Follow is always the step's own: that is what reading it back says
-    scaledStep.setFade(scaledFade);
-    scaledStep.next = Sequencer::StepContinue::AutoFollow;
+    scaledStep.fade = scaledFade;
+    scaledStep.next = Sequencer::Continue::AutoFollow;
     check(near(seq.stepDuration(scaledStep), 4), "Scale: the step lasts its time");
-    const Sequencer::Step read = Sequencer::stepFromJson(Sequencer::stepToJson(scaledStep));
-    check(read.fade() == scaledStep.fade(), "the step's timing saved and read");
+    const Sequencer::Step read = stepFromJsonObject(stepToJsonObject(scaledStep));
+    check(read.fade == scaledStep.fade, "the step's timing saved and read");
     Sequencer::Step after;
     after.snapshot = snapId;
     Sequencer::Sequence sequence;

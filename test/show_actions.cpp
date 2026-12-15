@@ -46,10 +46,10 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     preset.name = QStringLiteral("Look");
     const quint64 presetId = e.preset(e.addPreset(preset)).id;
     Engine::Animation timeline;
-    timeline.name = QStringLiteral("Lights");
+    timeline.name = ss(QStringLiteral("Lights"));
     timeline.duration = 2;
-    timeline.loop = Engine::AnimLoop::Once;
-    timeline.state = Engine::AnimState::Stopped;
+    timeline.loop = pxtime::Loop::Once;
+    timeline.state = pxtime::State::Stopped;
     const quint64 timelineId = e.animation(e.addAnimation(timeline)).id;
 
     const QString recall = QStringLiteral("snapshot/%1/recall").arg(shotId);
@@ -94,10 +94,10 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     check(recalled == 1, "the snapshot is recalled once");
     check(e.setParameter(0, play, true), "fire a timeline's play");
     settle();
-    check(e.animation(e.indexOfAnimation(timelineId)).state == Engine::AnimState::Playing, "the timeline plays");
+    check(e.animation(e.indexOfAnimation(timelineId)).state == pxtime::State::Playing, "the timeline plays");
     check(e.setParameter(0, QStringLiteral("timeline/%1/stop").arg(timelineId), true), "fire a timeline's stop");
     settle();
-    check(e.animation(e.indexOfAnimation(timelineId)).state == Engine::AnimState::Stopped, "the timeline stops");
+    check(e.animation(e.indexOfAnimation(timelineId)).state == pxtime::State::Stopped, "the timeline stops");
 
     // Its pass and its position, for an Internal interaction to follow: 0 stopped, then 1, 2… and 0..1 within it
     const QString pass = QStringLiteral("timeline/%1/pass").arg(timelineId);
@@ -107,7 +107,7 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     check(e.animParamValue(0, pass, &passValue) && passValue == 0, "a stopped timeline: pass 0");
     {
         Engine::Animation looped = e.animation(e.indexOfAnimation(timelineId));
-        looped.loop = Engine::AnimLoop::Loop;
+        looped.loop = pxtime::Loop::Loop;
         looped.repeat = 3;
         e.setAnimation(e.indexOfAnimation(timelineId), looped);
     }
@@ -132,7 +132,7 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
 
     // GO: the selected sequence's next step recalls its snapshot
     Sequencer::Sequence cues;
-    cues.name = QStringLiteral("Main");
+    cues.name = ss(QStringLiteral("Main"));
     Sequencer::Step step;
     step.snapshot = shotId;
     cues.steps = {step};
@@ -184,25 +184,25 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
 
     // Flags that set values: Play off, a blend mode, Seek To, the blackout (the composition's)
     check(e.parameterInfo(video, "blend_mode", &info) && info.choices.size() > 1, "blend modes");
-    const QStringList blends = info.choices;
+    const QStringList blends = qsList(info.choices);
     auto track = [](quint64 layer, const char *param, double at, double v) {
-        Engine::AnimTrack t;
-        t.layer = layer;
-        t.param = QString::fromLatin1(param);
-        t.interpolate = t.hold = false;
-        t.keys = {Engine::AnimKey{at, v, 0}};
+        pxanim::Track t;
+        t.holder = layer;
+        t.path = ss(QString::fromLatin1(param));
+        t.mode = pxanim::Mode::Events;
+        t.keys = {pxtime::Key{at, v, 0}};
         return t;
     };
     e.setParameter(video, "play", true);
     Engine::Animation sets;
-    sets.name = QStringLiteral("Sets");
+    sets.name = ss(QStringLiteral("Sets"));
     sets.duration = 1;
-    sets.loop = Engine::AnimLoop::Once;
-    sets.state = Engine::AnimState::Stopped;
+    sets.loop = pxtime::Loop::Once;
+    sets.state = pxtime::State::Stopped;
     sets.tracks = {track(video, "play", 0.25, 0), track(video, "blend_mode", 0.25, 1), track(video, "seek", 0.5, 1.5),
                    track(0, "show/blackout", 0.5, 1)};
     const quint64 setsId = e.animation(e.addAnimation(sets)).id;
-    e.controlAnimation(setsId, Engine::AnimAction::Play);
+    e.controlAnimation(setsId, pxtime::Action::Play);
     for (int frame = 0; frame < 45; ++frame) e.advanceFades(1.0 / 60);
     settle();
     check(!e.parameterValue(video, "play").toBool(), "a flag switches Play off");
@@ -217,21 +217,21 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     check(!e.trackModes(video, "rewind").hold, "an action takes flags only");
     {
         auto steps = track(video, "blend_mode", 0, 0);
-        steps.hold = true;
-        steps.keys.push_back(Engine::AnimKey{0.5, 1, 0});
+        steps.mode = pxanim::Mode::Steps;
+        steps.keys.push_back(pxtime::Key{0.5, 1, 0});
         Engine::Animation held;
         held.duration = 1;
-        held.loop = Engine::AnimLoop::Once;
-        held.state = Engine::AnimState::Stopped;
+        held.loop = pxtime::Loop::Once;
+        held.state = pxtime::State::Stopped;
         held.tracks = {steps};
         const quint64 heldId = e.animation(e.addAnimation(held)).id;
         const auto blend = [&] { return e.parameterValue(video, "blend_mode").toString(); };
-        e.controlAnimation(heldId, Engine::AnimAction::Play);
+        e.controlAnimation(heldId, pxtime::Action::Play);
         check(blend() == blends.value(0), "a step sets its choice at the start");
-        e.controlAnimation(heldId, Engine::AnimAction::Pause);
-        e.controlAnimation(heldId, Engine::AnimAction::Seek, 0.75);
+        e.controlAnimation(heldId, pxtime::Action::Pause);
+        e.controlAnimation(heldId, pxtime::Action::Seek, 0.75);
         check(blend() == blends.value(1), "a seek takes the step's value");
-        e.controlAnimation(heldId, Engine::AnimAction::Seek, 0.25);
+        e.controlAnimation(heldId, pxtime::Action::Seek, 0.25);
         check(blend() == blends.value(0), "and back");
         e.removeAnimation(e.indexOfAnimation(heldId));
     }
@@ -244,7 +244,7 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     bool kept = false;
     for (int i = 0; i < e.animationCount(); ++i)
         for (const auto &t : e.animation(i).tracks)
-            if (t.flags() && t.param == QLatin1String("seek") && t.keys.size() == 1 && std::abs(t.keys[0].v - 1.5) < 1e-9)
+            if (t.isEvents() && t.path == QLatin1String("seek") && t.keys.size() == 1 && std::abs(t.keys[0].v - 1.5) < 1e-9)
                 kept = true;
     check(kept, "a flag's value is saved");
 
@@ -254,11 +254,11 @@ int runShowActionTests(Engine &e, const QString &root, const QString &tmp)
     e.layer(fi)->type = SourceType::Text;
     const quint64 follower = e.layerId(fi);
     Interaction link2 = Interaction::made(InteractionSource::Internal);
-    link2.sourceLayer = v2;
-    link2.sourceParam = QStringLiteral("blend_mode");
+    link2.sourceHolder = v2;
+    link2.sourcePath = ss(QStringLiteral("blend_mode"));
     link2.filters = {InteractionStage::remap(0, blends.size() - 1, 0, 1)}; // a choice comes as its index
-    link2.layer = follower;
-    link2.param = QStringLiteral("opacity");
+    link2.holder = follower;
+    link2.path = ss(QStringLiteral("opacity"));
     link2.takeover = Takeover::Jump;
     e.addInteraction(link2);
     check(e.setParameter(v2, "blend_mode", blends.last()), "set the last blend mode");

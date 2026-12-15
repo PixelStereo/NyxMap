@@ -1054,7 +1054,7 @@ int main(int argc, char **argv)
                 undo->undo(); check(engine.layer(surface)->mapping.cols == 7, "undo restores previous mesh");
                 undo->redo(); check(engine.layer(surface)->mapping.cols == 5, "redo restores stored mesh again");
                 Interaction driver = Interaction::made(InteractionSource::Osc);
-                driver.layer = surfaceId; driver.param = "opacity"; driver.name = "Surface fader";
+                driver.holder = surfaceId; driver.path = "opacity"; driver.name = "Surface fader";
                 const quint64 driverId = engine.addInteraction(driver);
                 presets->addInteraction(driverId, false);
                 check(engine.preset(engine.indexOfPreset(presetId)).interactions.size() == 1, "interaction-only edit is retained in selected preset");

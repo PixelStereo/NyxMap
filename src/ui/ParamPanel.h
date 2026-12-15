@@ -4,10 +4,10 @@
 #include <QWidget>
 #include <functional>
 #include <vector>
+#include "PxsWidgets.h"
 
 class Engine;
 class QUndoStack;
-class SliderField;
 class AnimateMenu;
 struct IsfValue;
 

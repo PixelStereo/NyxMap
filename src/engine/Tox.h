@@ -1,6 +1,7 @@
 #pragma once
 // TouchDesigner components: an asynchronous TouchEngine instance per source.
 // The SDK stays behind this interface; projects and tests also work without it.
+#include "PxsNames.h"
 #include "LiveInput.h"
 #include <pxs/Parameter.h>
 #include <QJsonArray>

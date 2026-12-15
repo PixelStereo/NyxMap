@@ -17,9 +17,9 @@
 int main(int argc,char **argv){
     QApplication app(argc,argv);theme::applyToApplication(app);Engine engine;QUndoStack undo;int failures=0;
     auto check=[&](bool ok,const char *why){if(!ok){++failures;std::printf("FAIL audio_interaction_ui: %s\n",why);}};
-    Interaction old=Interaction::made(InteractionSource::Audio);old.layer=101;old.param="opacity";
+    Interaction old=Interaction::made(InteractionSource::Audio);old.holder=101;old.path="opacity";
     old.audioLow=340;old.audioHigh=1240;old.name="Metal";
-    auto roundtrip=Interaction::fromJson(old.toJson());
+    auto roundtrip=interactionFromJson(interactionToJson(old));
     check(roundtrip.source==InteractionSource::Audio && roundtrip.audioLow==340 && roundtrip.audioHigh==1240 && roundtrip.name=="Metal","custom frequency interval survives project serialization");
     InteractionPanel panel(&engine,&undo);panel.resize(720,1000);panel.show();
     panel.learnFor(0,"opacity",InteractionSource::Audio);app.processEvents();
@@ -42,7 +42,7 @@ int main(int argc,char **argv){
     const auto beforeMapping=engine.interactions().size();
     if(audioAction)audioAction->trigger();
     check(engine.interactions().size()==beforeMapping+1&&engine.interactions().back().source==InteractionSource::Audio&&
-          engine.interactions().back().param=="opacity","nested Audio action maps the clicked parameter");
+          engine.interactions().back().path=="opacity","nested Audio action maps the clicked parameter");
     undo.undo();check(engine.interactions().size()==beforeMapping,"mapping created through the nested menu is undoable");
     // Learn says when it listens
     if(auto *learn=panel.findChild<QToolButton*>("interactionLearn")){

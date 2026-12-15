@@ -19,14 +19,14 @@ int main(int argc, char **argv) {
     const QStringList names={"01 · Poussière", "02 · Impacts", "03 · Résonances", "04 · Filaments", "05 · Respiration", "06 · Faille", "07 · Trajectoires", "08 · Grain", "09 · Mémoire", "10 · Turbulence", "11 · Halo", "12 · Débris", "13 · Dérive", "14 · Torsion", "15 · Friction", "16 · Aimantation", "17 · Rupture", "18 · Retour au noir"};
     quint64 first=0;
     for(int i=0;i<18;++i){
-        Animation a; a.name=names[i]; a.duration=90+i*7; a.clock=2+i*4; a.loop=AnimLoop::Loop;
-        a.state=i%5==0?AnimState::Paused:AnimState::Playing;
-        AnimTrack track; track.param="opacity";
+        Animation a; a.name=ss(names[i]); a.duration=90+i*7; a.clock=2+i*4; a.loop=pxtime::Loop::Loop;
+        a.state=i%5==0?pxtime::State::Paused:pxtime::State::Playing;
+        pxanim::Track track; track.path="opacity";
         for(int k=0;k<10000;++k) track.keys.push_back({k*.01,.5,0});
         a.tracks.push_back(std::move(track));
         const int row=engine.addAnimation(a); const auto id=engine.animation(row).id; if(i==0) first=id;
-        engine.controlAnimation(id,AnimAction::Play); engine.advanceFades(.5);
-        if(i%5==0) engine.controlAnimation(id,AnimAction::Pause);
+        engine.controlAnimation(id,pxtime::Action::Play); engine.advanceFades(.5);
+        if(i%5==0) engine.controlAnimation(id,pxtime::Action::Pause);
     }
     std::vector<Engine::AnimationPlayback> sample;
     check(engine.sampleAnimations(&sample)&&sample.size()==18,"all 18 timelines sampled");
@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     view.verticalScrollBar()->setValue(view.verticalScrollBar()->maximum());
     check(view.verticalScrollBar()->maximum()>0,"18 rows have a scrollable detail view");
     if(argc>1) check(view.grab().save(QString::fromLocal8Bit(argv[1])),"save real UI preview");
-    engine.controlAnimation(first,AnimAction::Stop);view.poll();check(view.rows().size()==17,"stopped timeline leaves active filter");
+    engine.controlAnimation(first,pxtime::Action::Stop);view.poll();check(view.rows().size()==17,"stopped timeline leaves active filter");
     view.setShowStopped(true);check(view.rows().size()==18,"All filter keeps stopped timelines available");
     // GO and modified-state changes must not delete/recreate table items or interrupt text editing.
     Sequencer::Sequence sequence;sequence.name="Transport";sequence.steps.resize(18);engine.sequencer().add(sequence);engine.sequencer().setCurrent(0);
@@ -64,8 +64,8 @@ int main(int argc, char **argv) {
     for(int step=0;step<18;++step){engine.sequencer().setPosition(step);window.setModified(step%2);}
     check(item&&table->item(0,1)==item,"transport preserves table items instead of rebuilding the editor");
     check(table&&table->rowCount()==18,"all cue rows retained");
-    for(int i=0;i<engine.animationCount();++i) engine.controlAnimation(engine.animation(i).id,AnimAction::Stop);
-    engine.controlAnimation(first,AnimAction::Play);view.setShowStopped(false);check(view.rows().size()==1,"same view works with one timeline");
+    for(int i=0;i<engine.animationCount();++i) engine.controlAnimation(engine.animation(i).id,pxtime::Action::Stop);
+    engine.controlAnimation(first,pxtime::Action::Play);view.setShowStopped(false);check(view.rows().size()==1,"same view works with one timeline");
     if(argc>2) check(view.grab().save(QString::fromLocal8Bit(argv[2])),"save single timeline preview");
     std::printf("timeline_activity: %d failures\n",failures);return failures?1:0;
 }

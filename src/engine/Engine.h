@@ -1,4 +1,5 @@
 #pragma once
+#include "PxsNames.h"
 #include <QSurface>
 #include "RealtimeTiming.h"
 // Render engine: depends only on QtCore/QtGui and QRhi, no dependency on widgets.
@@ -19,6 +20,7 @@
 #include "BeatClock.h"
 #include "ShowControl.h"
 #include "Sequencer.h"
+#include <pxs/LoopPump.h>
 #include "FrameTiming.h"
 #include "AudioInput.h"
 #include "AudioOutput.h"
@@ -29,14 +31,13 @@
 #include "Publishing.h"
 #include <pxs/DmxOut.h>
 #include <pxs/Devices.h>
-#include <pxs/TimelineHost.h>
+#include "EngineHosts.h"
 #include "Fixtures.h"
 #include <pxs/TimecodeOutputs.h>
 #include "TimecodeClock.h"
 #include "Interactions.h"
 #include "InteractionGraph.h"
-#include <pxs/InteractionRunner.h>
-#include "AnimPlayer.h"
+#include <Anim.h>
 
 #include <QColor>
 #include <QElapsedTimer>
@@ -64,6 +65,8 @@ class RhiRenderer;
 class QOffscreenSurface;
 class QSurface;
 class QThread;
+class QTimer;
+class EngineSequencerHost;
 class QWindow;
 
 namespace pxs::midi {
@@ -71,7 +74,7 @@ class Inputs;
 }
 
 
-class Engine : public QObject, public TimelineHost, private InteractionHost // the timeline editor (pxs-qt) asks it what a track can drive
+class Engine : public QObject
 {
     Q_OBJECT
 public:
@@ -619,18 +622,24 @@ public:
     // own period, on the time played so that it goes on without a jump across the loops). Values are absolute.
     // While a timeline plays, its values are set every frame after the snapshots' fades: they win over them.
     // Paused or stopped, it leaves its values where they are. Several timelines play side by side.
-    using AnimWave = ::AnimWave; // the types are in Anim.h: a layer holds animations of its own numbers too
-    using AnimLoop = ::AnimLoop;
-    using AnimState = ::AnimState;
-    using AnimAction = ::AnimAction;
-    static constexpr int kAnimHold = ::kAnimHold;
-    static constexpr int kAnimBezier = ::kAnimBezier;
-    using AnimKey = ::AnimKey;
-    using AnimTrack = ::AnimTrack;
-    using Animation = ::Animation;
+    // The types are pxs-core's (PxsNames.h): a layer holds animations of its own numbers too
+    using Animation = pxs::core::animation::Animation;
     using AnimParam = ParamInfo; // a number a timeline can drive (Parameter.h)
     // UI telemetry deliberately excludes tracks/keyframes; a busy engine leaves the last UI sample in place.
-    using AnimationPlayback = ::AnimationPlayback; // where a timeline is, for the editor (pxs/TimelineHost.h)
+    // What the timeline editor is asked: the targets of a track, their values and ranges
+    pxanim::Host *animationHost() const { return &m_animationHost; }
+    struct AnimationPlayback { // where a timeline is, for the editor
+        quint64 id = 0;
+        QString name;
+        pxtime::State state = pxtime::State::Stopped;
+        pxtime::Loop loop = pxtime::Loop::Once;
+        double position = 0, duration = 0, clock = 0, played = 0, speed = 1, length = 0;
+        bool backwards = false;
+        int tracks = 0, pass = 1;
+        std::vector<double> captured;
+        std::vector<std::array<double, 3>> capturedRgb;
+        std::vector<std::array<double, 2>> capturedXy;
+    };
     bool sampleAnimations(std::vector<AnimationPlayback> *out) const;
     bool sampleAnimation(quint64 timeline, quint64 layer, const QString &param, AnimationPlayback *out) const;
     int animationCount() const;
@@ -642,23 +651,23 @@ public:
     // The transport: Play (from where it is; from the start once stopped), Pause, Stop (back to the start,
     // its values left as they are), Rewind (to the start), Seek (to `time`, values set at once even when not
     // playing), LoopMode (`loop` and `repeat`), Speed (`time` is the speed, 0 to 10: it plays on from where it is)
-    void controlAnimation(quint64 id, AnimAction action, double time = 0, AnimLoop loop = AnimLoop::Loop, int repeat = 0);
+    void controlAnimation(quint64 id, pxtime::Action action, double time = 0, pxtime::Loop loop = pxtime::Loop::Loop, int repeat = 0);
     // The numbers of a layer (0: the composition) a timeline can drive, with their ranges
-    std::vector<AnimParam> animatableParams(quint64 layer) const override;
-    std::vector<AnimParam> animatableColors(quint64 layer) const override; // grouped RGB targets, path without /r,g,b
-    std::vector<AnimParam> animatablePoints(quint64 layer) const override; // grouped XY targets, components remain addressable
+    std::vector<AnimParam> animatableParams(quint64 layer) const;
+    std::vector<AnimParam> animatableColors(quint64 layer) const; // grouped RGB targets, path without /r,g,b
+    std::vector<AnimParam> animatablePoints(quint64 layer) const; // grouped XY targets, components remain addressable
     std::vector<AnimParam> triggerParams(quint64 layer) const; // the actions a track's flags can fire (Source › Rewind…)
     // What a track's keys can also set, not interpolated: switches, choices, and the numbers a curve does not drive
     // (Seek To, In / Out, a clock's elapsed time…)
     std::vector<AnimParam> settableParams(quint64 layer) const;
     static bool isEventTarget(const ParamInfo &p); // an action, or a value no curve drives
-    // How a target can be driven by keys (TimelineHost)
-    TrackModes trackModes(quint64 layer, const QString &path) const override;
+    // How a target can be driven by keys (pxs-core's animation::Host)
+    pxanim::TrackModes trackModes(quint64 layer, const QString &path) const;
     // Sets a value as an event does (a timeline's flag, an interaction's Action): fires an action, a switch from 0 / 1,
     // a choice from its index, a number; a locked layer is left alone; release: a fade running on it lets go (lock held)
     bool setEventValue(quint64 layer, const QString &param, double v, bool release);
     bool setHeldValue(quint64 layer, const QString &param, double v); // a step on a switch or a choice (lock held)
-    bool animColorValue(quint64 layer, const QString &path, std::array<double, 3> *value) const override;
+    bool animColorValue(quint64 layer, const QString &path, std::array<double, 3> *value) const;
     struct AnimationTargetState {
         quint64 layer = 0;
         std::vector<Animation> layerAnimations;
@@ -668,9 +677,9 @@ public:
     void restoreAnimationTargets(const AnimationTargetState &state);
     // The parameters of a layer (0: the composition), as they declare themselves (Parameter.h)
     std::vector<ParamInfo> parameters(quint64 layer) const;
-    bool parameterInfo(quint64 layer, const QString &path, ParamInfo *p) const override; // false: it has none at that address
-    bool animParamValue(quint64 layer, const QString &path, double *value) const override;
-    std::optional<std::pair<double, double>> externalAnimationRange(quint64 layer, const QString &path) const override;
+    bool parameterInfo(quint64 layer, const QString &path, ParamInfo *p) const; // false: it has none at that address
+    bool animParamValue(quint64 layer, const QString &path, double *value) const;
+    std::optional<std::pair<double, double>> externalAnimationRange(quint64 layer, const QString &path) const;
     // One value, by its layer's id (0: the composition) and its address: every edit by hand (the interface and its
     // undo) goes through here. Set, a fade that drives it lets go. Undefined / false: it has none at that address
     QJsonValue parameterValue(quint64 layer, const QString &path) const;
@@ -698,16 +707,18 @@ public:
     int layerAnimIndex(quint64 layer, const QString &param) const;      // its place in the list (-1: none)
     // How its card is shown (pinned at the top of the Anim tab, folded): saved, not an edit (setLayerAnims keeps them)
     void setLayerAnimView(quint64 layer, const QString &param, bool pinned, bool folded);
+    LayerAnimView layerAnimView(quint64 layer, const QString &param) const;
+
     // Its transport (as controlAnimation; LoopMode takes `loop` and `repeat`)
-    void controlLayerAnim(quint64 layer, const QString &param, AnimAction action, double time = 0,
-                          AnimLoop loop = AnimLoop::Loop, int repeat = 0);
+    void controlLayerAnim(quint64 layer, const QString &param, pxtime::Action action, double time = 0,
+                          pxtime::Loop loop = pxtime::Loop::Loop, int repeat = 0);
     // A new animation of a number, as the Animate menu makes it: a wave (`wave`: an AnimWave) around the number's
     // value, or (`wave` < 0) keys starting from it. Not added: see setLayerAnims.
     Animation makeLayerAnim(quint64 layer, const QString &param, int wave) const;
     // How a wave goes around a number by default (layer 0: the composition): its center and how far each way — around
     // its value, as far as its range allows, or the whole range from a bound; a turn for a rotation, a tenth of the
     // composition for a position
-    void waveAround(quint64 layer, const QString &param, double *center, double *amplitude) const override;
+    void waveAround(quint64 layer, const QString &param, double *center, double *amplitude) const;
 
     // --- Sequences (the cue lists): Sequencer.h
     // The show's controls (ShowControl.h): sliders, switches, selectors, buttons and colors of the operator, each a parameter
@@ -742,7 +753,15 @@ public:
     // The show's musical clock (tempo, bar, position in beats): steps counted in beats and quantized (Sequencer), OSC /clock
     BeatClock &beatClock() { return m_beatClock; }
     const BeatClock &beatClock() const { return m_beatClock; }
-    static std::unique_ptr<SequencerHost> makeSequencerHost(Engine &e);
+    // The sequences as of their last change, for the threads that are not the engine's (Sequencer.h)
+    std::shared_ptr<const SequencesView> sequences() const;
+    void onSequencer(std::function<void(pxs::core::sequence::Sequencer &)> command); // on the engine's thread (any thread)
+    // Who recalls what a cue fires, when not the engine itself (the interface: undoable)
+    void setCueRecallers(std::function<void(int snapshot, const StepFade &)> snapshot, std::function<void(int preset, const StepFade &)> preset)
+    {
+        m_cueSnapshotRecaller = std::move(snapshot);
+        m_cuePresetRecaller = std::move(preset);
+    }
     Sequencer &sequencer() { return *m_sequencer; }
     const Sequencer &sequencer() const { return *m_sequencer; }
     // A snapshot's action: its longest time (the fade, and the times of its own values)
@@ -1096,6 +1115,8 @@ private:
     friend class RhiRenderer;
     friend class Sequencer;
     friend class EngineSequencerHost;
+    void makeSequencer();
+    void refreshSequences(bool definitions);
 
     struct Garbage; // detached resources, released in the render thread
     void makeCurrent();
@@ -1335,16 +1356,20 @@ private:
     // The playback of the timelines and of the layers' numbers: the same code as the timelines of OSCQlock (pxs-qt's AnimPlayer); the
     // engine is its sink (TimelineSink, Animations.cpp): where the values go, the locks, the fades
     class TimelineSink;
-    AnimPlayer m_player;
+    pxanim::Player m_player;
     std::map<quint64, std::vector<double>> m_trackValues; // each timeline's tracks, after their filters, as last played (m_mutex)
 public:
     // A filtered animated value's signal, as last computed: what came in, then the value after each filter (an animation
     // of a timeline: its id; a layer's own: 0). false: not computed yet
-    bool animationFilterSignal(quint64 layer, quint64 animation, const QString &path, double *input,
-                               std::vector<double> *stages) const override;
+    bool animationFilterSignal(const pxanim::Player::Key &key, double *input, std::vector<double> *stages) const;
+    // A layer's own animation has no timeline id: its filters are kept by the number it animates
+    static pxanim::Player::Key layerFilterKey(quint64 layer, const QString &param, pxanim::Player::Key::Part part = pxanim::Player::Key::Part::Value)
+    {
+        return pxanim::Player::filterKey(layer, 0, std::size_t(qHash(param)), part);
+    }
 private:
     // owner: the layer of one of its own animations (its values are set on it even when it is locked)
-    void controlLocked(Animation *a, AnimAction action, double time, AnimLoop loop, int repeat, Layer *owner = nullptr);
+    void controlLocked(Animation *a, pxtime::Action action, double time, pxtime::Loop loop, int repeat, Layer *owner = nullptr);
     void applyLayerAnim(Layer &l, Animation &a, double dt = 0); // sets its value where it is (lock held)
     // A number of a layer an animation sets: the snapshots' fades running leave it to it from now on (lock held)
     void releaseFromFades(quint64 layer, const QString &path);
@@ -1366,11 +1391,16 @@ private:
     void recallPresetCopy(Preset p);                                      // recallPreset, its copy taken
     BeatClock m_beatClock;
     std::vector<ShowControl> m_controls;
-    quint64 m_nextControlId = 1;
+    std::uint64_t m_nextControlId = 1;
     std::atomic<quint64> m_controlsRevision{0}; // read by the remote's thread
     ShowControl *controlLocked(quint64 id);
     void remapControlKeys(const QHash<QString, QString> &keys); // lock held
-    std::unique_ptr<SequencerHost> m_sequencerHost; // what the sequencer asks of the engine (Engine.cpp)
+    std::unique_ptr<EngineSequencerHost> m_sequencerHost; // what the sequencer asks of the engine (Engine.cpp)
+    std::function<void(int, const StepFade &)> m_cueSnapshotRecaller, m_cuePresetRecaller;
+    mutable std::mutex m_sequencesMutex;
+    std::shared_ptr<const SequencesView> m_sequences;
+    QTimer *m_sequencesTimer = nullptr;
+    quint64 m_sequencesRevision = 0;
     Sequencer *m_sequencer = nullptr; // a child QObject
     std::atomic<bool> m_fadesManual{false};
     void attachAudio(Layer &l, std::shared_ptr<AudioStream> s);
@@ -1396,7 +1426,11 @@ private:
     quint64 m_nextInteractionId = 1;
     std::vector<InteractionGroup> m_interactionGroups;
     quint64 m_nextInteractionGroupId = 1;
-    InteractionRunner m_interactionRunner{*this};
+    mutable EngineAnimationHost m_animationHost{*this};
+    EngineInteractionHost m_interactionHost{*this};
+    friend class EngineAnimationHost;
+    friend class EngineInteractionHost;
+    pxs::core::interaction::Runner m_interactionRunner{m_interactionHost};
     std::atomic<bool> m_interactionDefinitionsDirty{false};
     bool m_interactionGraphDirty = false;
     bool m_steppingInteractions = false;
@@ -1406,19 +1440,19 @@ private:
     std::map<quint64, std::vector<ParamInfo>> m_deviceInputParams;
     void syncInteractionDefinitions();
     void resetInteractionRuntime();
-    bool readNumber(quint64 holder, const QString &path, double *value) const override;
-    bool writeValue(quint64 holder, const QString &path, const QVariant &value) override;
-    bool holderWritable(quint64 holder) const override;
-    void written(quint64 holder, const QString &path) override;
-    bool writeOutput(const QString &path, double value, bool action) override;
-    bool rewritesEachFrame(const QString &path) const override;
-    void sendOsc(const InteractionConsequence &c, double sourceValue) override;
-    double audioBand(bool input, double low, double high) override;
-    double audioLevel(bool input) override;
-    double audioOnset(bool input) override;
-    OnsetFlux audioFlux(bool input) override;
-    bool adsr(const QString &key, std::array<double, 4> *values) const override;
-    void fired(quint64 interaction, bool met) override;
+    bool readNumber(quint64 holder, const QString &path, double *value) const; // what EngineInteractionHost forwards to
+    bool writeValue(quint64 holder, const QString &path, const QVariant &value);
+    bool holderWritable(quint64 holder) const;
+    void written(quint64 holder, const QString &path);
+    bool writeOutput(const QString &path, double value, bool action);
+    bool rewritesEachFrame(const QString &path) const;
+    void sendOsc(const InteractionConsequence &c, double sourceValue);
+    double audioBand(bool input, double low, double high);
+    double audioLevel(bool input);
+    double audioOnset(bool input);
+    OnsetFlux audioFlux(bool input);
+    bool adsr(const QString &key, std::array<double, 4> *values) const;
+    void fired(quint64 interaction, bool met);
     std::unique_ptr<pxs::midi::Inputs> m_midiInputs;
     std::atomic<bool> m_midiUpdatePending{false};
     void stepInteractions(double dt); // lock held
@@ -1488,6 +1522,9 @@ private:
     void loadDevices(const QJsonObject &json);
     void updateDeviceConfiguration();
     void updateDeviceReferences();
+    // The network's loop (pxs-core's), run by Qt's: it outlives what listens on it
+    std::unique_ptr<pxs::core::net::Loop> m_netLoop;
+    std::unique_ptr<pxs::LoopPump> m_netPump;
     std::unique_ptr<pxs::devices::Devices> m_devices;
     QJsonObject m_deviceJson;
     std::map<quint64, pxs::devices::Device> m_dmxDevices;
@@ -1496,7 +1533,7 @@ private:
     std::atomic<quint64> m_deviceProjectGeneration{0};
     bool writeInteractionOutput(const QString &path, double value, bool action);
     void sendInteractionOsc(const InteractionConsequence &c, double value);
-    bool runConsequence(const InteractionConsequence &c, double sourceValue) override;
+    bool runConsequence(const InteractionConsequence &c, double sourceValue);
     void feedControlAction(const QString &path, double value); // lock held
     void stepActionFades(double dt);
     void updateMidiInputs();          // main thread

@@ -78,8 +78,8 @@ int main(int argc, char **argv)
     check(go != nullptr, "the show's GO offered as an action");
     if (go) go->trigger();
     settle();
-    check(current().onTrue.size() == 1 && current().onTrue.front().param.startsWith("sequence/") &&
-              current().onTrue.front().param.endsWith("/go"),
+    check(current().onTrue.size() == 1 && qs(current().onTrue.front().path).startsWith("sequence/") &&
+              qs(current().onTrue.front().path).endsWith("/go"),
           "a sequence's GO chosen if true");
 
     // A switch: its value as Off / On

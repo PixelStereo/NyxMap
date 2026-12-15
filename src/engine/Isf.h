@@ -1,4 +1,5 @@
 #pragma once
+#include "PxsNames.h"
 #include <array>
 // Implementation of the ISF format (Interactive Shader Format, Vidvox v2 spec):
 // JSON header parsing, translation to GLSL 330 core, multi-pass rendering,

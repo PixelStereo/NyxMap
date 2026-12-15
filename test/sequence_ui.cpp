@@ -1,8 +1,8 @@
 // The panel of the steps: a cue edited while it runs, the continuations and the timecodes typed in their cells.
 #include "SequencePanel.h"
+#include <pxs/Convert.h>
 #include <QApplication>
 #include <QJsonArray>
-#include <QThread>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -23,14 +23,14 @@ int main(int argc, char **argv)
     Sequencer::Step first, second, third;
     first.preWait = 2;
     first.postWait = 4;
-    first.next = Sequencer::StepContinue::AutoFollow;
-    second.description = QString(2000, QChar('A'));
+    first.next = Sequencer::Continue::AutoFollow;
+    second.description = ss(QString(2000, QChar('A')));
     sequence.steps = {first, second, third};
     engine.sequencer().add(sequence);
     engine.sequencer().setCurrent(0);
     int failures = 0;
     auto check = [&](bool ok, const char *reason) { if (!ok) { ++failures; std::printf("FAIL sequence_ui: %s\n", reason); } };
-    check(engine.sequencer().toJson()[0].toObject()["steps"].toArray()[1].toObject()["description"].toString() == second.description, "description serialized");
+    check(pxs::convert::jsonObjectFromText(engine.sequencer().toJson()).value("sequences").toArray()[0].toObject()["steps"].toArray()[1].toObject()["description"].toString() == second.description, "description serialized");
     engine.sequencer().go();
     const double elapsedBeforeEdit = engine.sequencer().stepElapsed(0);
     auto editedSequence = engine.sequencer().sequence(0);
@@ -38,12 +38,15 @@ int main(int argc, char **argv)
     engine.sequencer().setSequence(0, editedSequence);
     check(engine.sequencer().stepElapsed(0) >= elapsedBeforeEdit, "editing a cue preserves its elapsed clock");
     for (double dt : {1.0, 1.0, 2.0, 2.0}) engine.sequencer().advance(dt);
-    QThread::msleep(20); check(engine.sequencer().stepElapsed(0) > 0, "elapsed clock survives cue completion");
+    check(engine.sequencer().position() == 1 && engine.sequencer().stepElapsed(0) == 0,
+          "AutoFollow starts the next step with a fresh clock");
+    engine.sequencer().advance(.25);
+    check(engine.sequencer().stepElapsed(0) == .25, "elapsed clock survives cue completion");
     engine.sequencer().stopAll();
     Sequencer::Sequence overview;
     overview.steps.resize(3);
-    overview.steps[1].next = Sequencer::StepContinue::AutoFollow;
-    overview.steps[2].next = Sequencer::StepContinue::AutoFollow;
+    overview.steps[1].next = Sequencer::Continue::AutoFollow;
+    overview.steps[2].next = Sequencer::Continue::AutoFollow;
     engine.sequencer().setCurrent(engine.sequencer().add(overview));
     QUndoStack undo;
     SequenceWindow editor(&engine, nullptr, &undo);
@@ -58,7 +61,7 @@ int main(int argc, char **argv)
           "continuation sits beside the target before timing columns");
     if (steps) {
         check(steps->item(2, 6)->toolTip().contains("endless"), "AUTO explains a non-terminating action");
-        steps->item(1, 6)->setData(Qt::EditRole, int(Sequencer::StepContinue::Wait));
+        steps->item(1, 6)->setData(Qt::EditRole, int(Sequencer::Continue::Wait));
         check(steps->item(1, 6)->data(Qt::AccessibleTextRole).toString() == "GO" &&
               steps->item(1, 6)->toolTip().contains("manual"), "edited mode updates its accessible label and help");
         // The waits on one Time cell, changed together in its small window: Return keeps them, Esc does not
@@ -176,14 +179,14 @@ int main(int argc, char **argv)
                       (steps->item(0, fadeColumn)->flags() & Qt::ItemIsEditable),
                   "the step shows the snapshot's fade, editable");
             steps->item(1, fadeColumn)->setData(Qt::EditRole, 5.0);
-            check(current().steps[1].fadeOverride == 5 && current().steps[0].fadeOverride < 0,
+            check(current().steps[1].fade.seconds == 5 && current().steps[0].fade.seconds < 0,
                   "the second step has its own fade, the first keeps the snapshot's");
             bool reset = false;
             QMenu menu;
             editor.fillStepMenu(&menu, 1);
             for (auto *action : menu.actions())
                 if (action->text().startsWith("Use the Snapshot's Fade")) { action->trigger(); reset = true; }
-            check(reset && current().steps[1].fadeOverride < 0, "back to the snapshot's fade from the menu");
+            check(reset && current().steps[1].fade.seconds < 0, "back to the snapshot's fade from the menu");
             check(steps->item(0, fadeColumn)->data(Qt::UserRole + 5).toDouble() == 4, "the Fade cell tells when its last value ends");
 
             // Scale, in the step's times: it starts from the snapshot's whole length; the Fade cell names the mode
@@ -202,7 +205,7 @@ int main(int argc, char **argv)
                 QApplication::sendEvent(seconds, &down);
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
                 const auto st = current().steps[1];
-                check(st.fadeMode == StepFade::Mode::Scale && st.fadeOverride == 8, "the step keeps Scale and its time");
+                check(st.fade.mode == StepFade::Mode::Scale && st.fade.seconds == 8, "the step keeps Scale and its time");
                 check(engine.sequencer().stepDuration(st) == 8, "it lasts its time");
                 check(steps->item(1, fadeColumn)->data(Qt::UserRole + 4).toString() == "Scale", "the Fade cell names the mode");
                 QMenu again;
@@ -210,7 +213,7 @@ int main(int argc, char **argv)
                 bool cleared = false;
                 for (auto *action : again.actions())
                     if (action->text().startsWith("Use the Snapshot's Fade")) { action->trigger(); cleared = true; }
-                check(cleared && current().steps[1].fade().isDefault(), "back to the snapshot's: its mode too");
+                check(cleared && current().steps[1].fade.isDefault(), "back to the snapshot's: its mode too");
             }
         }
     }

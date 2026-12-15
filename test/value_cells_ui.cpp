@@ -13,6 +13,7 @@
 #include <QUndoStack>
 #include <cmath>
 #include <cstdio>
+#include "PxsWidgets.h"
 
 // The values of a snapshot and of a preset are edited in their rows: a number, a color as its square, each edit one step to undo,
 // and the row's widget stays while it is edited
@@ -29,7 +30,7 @@ int main(int argc, char **argv)
     const auto colors = engine.animatableColors(layer);
     check(!colors.empty(), "a layer has a color");
     if (colors.empty()) return 1;
-    const QString color = colors.front().path;
+    const QString color = qs(colors.front().path);
 
     Engine::Snapshot cue;
     cue.name = QStringLiteral("Cue");

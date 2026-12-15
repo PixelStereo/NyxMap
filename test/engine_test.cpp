@@ -1,5 +1,7 @@
 // Headless engine tests: load/save, video, ISF (multi-pass, .vs, errors).
-#include <pxs/InteractionCore.h>
+#include "OscQt.h"
+#include <pxs/core/interaction/graph.h>
+#include <pxs/core/interaction/runner.h>
 #include "Commands.h"
 #include "EventLog.h"
 #include "FrameTiming.h"
@@ -85,6 +87,23 @@ static double testClock()
     static QElapsedTimer clock = [] { QElapsedTimer t; t.start(); return t; }();
     return clock.elapsed() / 1000.0;
 }
+// A message's arguments given as QVariants, each with its type tag (the message's, else from the value)
+static void setArgs(osc::Message &m, const QVariantList &args)
+{
+    std::string types = m.types;
+    for (qsizetype i = qsizetype(types.size()); i < args.size(); ++i) {
+        const int type = args[i].typeId();
+        types += type == QMetaType::Int ? 'i' : type == QMetaType::LongLong ? 'h' : 'f';
+    }
+    m = oscMessage(qs(m.address), qs(types), args);
+}
+static bool oscMatch(const QString &pattern, const QString &address) { return osc::match(ss(pattern), ss(address)); }
+// The sequences as the sequencer's document writes them
+static QJsonArray sequencesJson(Engine &e)
+{
+    return pxs::convert::jsonObjectFromText(e.sequencer().toJson()).value("sequences").toArray();
+}
+
 #define CHECK(cond)                                                                 \
     do {                                                                            \
         if (!(cond)) { std::printf("FAIL [%7.2f] %s:%d  %s\n", testClock(), __FILE__, __LINE__, #cond); ++failures; } \
@@ -934,11 +953,18 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         malformed("bad-source.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"source":{"type":"unrecognized"}}]})");
         malformed("bad-size.nyxmap", R"({"app":"NyxMap","format_version":1,"composition":{"width":-5},"layers":[]})");
         malformed("bad-sequence.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":[false]})");
+        malformed("bad-document.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":{"sequences":[false]}})");
+        malformed("bad-profiles.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":{"sequences":[],"profiles":[0]}})");
         malformed("bad-params.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"params":[1,2]}]})");
         malformed("bad-anims.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"anims":[null]}]})");
         malformed("bad-snapshot-tree.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":[false]})");
         malformed("bad-snapshot-id.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":["oops"]})");
         malformed("bad-snapshot-children.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":[{"group":"Act","id":"3","children":[null]}]})");
+
+        const auto legacy = write("legacy-list.nyxmap",
+            R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":[{"name":"Legacy","steps":[]}]})");
+        CHECK(e.loadProject(legacy, nullptr, &why));
+        CHECK(e.sequencer().count() == 1 && e.sequencer().sequence(0).name == "Legacy");
 
         // saveProject() serializes snapshot leaves as strings, while groups
         // are objects; both (also when nested) must load successfully.
@@ -1197,7 +1223,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             bool fxFound = false;
             QString fxPath;
             for (const auto &p : e.animatableParams(e.layerId(g)))
-                if (p.path.startsWith("fx/") && p.path.endsWith("/speed")) fxFound = true, fxPath = p.path;
+                if (qs(p.path).startsWith("fx/") && qs(p.path).endsWith("/speed")) fxFound = true, fxPath = qs(p.path);
             CHECK(fxFound);
             // Their values in the layer's state, at their addresses (the keys of their times in a snapshot)
             const QJsonObject saved = e.layerJson(g).value("params").toObject();
@@ -1607,6 +1633,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // advancing while this test asserts exact synthetic cue positions.
         const bool wasManual = e.fadesManual();
         e.setFadesManual(true);
+        const double scale = e.sequencer().timeScale();
+        e.sequencer().setTimeScale(0);
         QUdpSocket rx;
         CHECK(rx.bind(QHostAddress::LocalHost, 0));
         const int seq = e.sequencer().add([] {
@@ -1635,8 +1663,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                     QByteArray d(int(rx.pendingDatagramSize()), 0);
                     rx.readDatagram(d.data(), d.size());
                     std::vector<osc::Message> ms;
-                    if (osc::decode(d, ms))
-                        for (const osc::Message &m : ms) got[m.address] = m.args.value(0);
+                    if (oscDecode(d, ms))
+                        for (const osc::Message &m : ms) got[qs(m.address)] = oscArguments(m).value(0);
                 }
             }
         };
@@ -1660,6 +1688,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(got["/sequence/cue/previous/number"].toInt() == 0 && got["/sequence/running"].toInt() == 1);
         // Halfway through its pre-wait: only what changed is sent again
         e.sequencer().advance(1);
+        // Feedback uses the engine's periodically published view.
+        QElapsedTimer publication;
+        publication.start();
+        while (e.sequences()->elapsed < 1 && publication.elapsed() < 1000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        CHECK(e.sequences()->elapsed == 1);
         fb.sendNow(false);
         receive();
         // Only the explicit one-second step advances this cue.
@@ -1670,6 +1706,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         e.sequencer().stopAll();
         fb.setEnabled(false);
         e.sequencer().remove(seq);
+        e.sequencer().setTimeScale(scale);
         e.setFadesManual(wasManual);
     }
     // 4c. The Logs panel's events (audit P1): bounded in lines and in cost, whatever the traffic
@@ -1732,11 +1769,11 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         EventLog &app = EventLog::instance();
         app.clear();
         OscServer srv(&e);
-        srv.handleMessage({"/nowhere", "f", {0.5}});
+        srv.handleMessage(oscMessage("/nowhere", "f", {0.5}));
         CHECK(app.entries().size() == 1 && app.entries()[0].message == "/nowhere  0.5" &&
               app.entries()[0].channel == EventLog::OscIn);
         app.setWanted(EventLog::OscIn, false);
-        srv.handleMessage({"/nowhere/else", "f", {0.5}});
+        srv.handleMessage(oscMessage("/nowhere/else", "f", {0.5}));
         CHECK(app.entries().size() == 1);
         app.setWanted(EventLog::OscIn, true);
         app.clear();
@@ -1816,7 +1853,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         const quint64 lid = e.layerId(e.addLayer("Timed"));
         (void)lid;
         e.renderFrame();
-        CHECK(srv.handleMessage({"/layer/Timed/opacity", "f", {0.5}}));
+        CHECK(srv.handleMessage(oscMessage("/layer/Timed/opacity", "f", {0.5})));
         e.renderFrame();
         e.renderFrame();
         const FrameTiming::Stats live = e.frameTiming();
@@ -1829,52 +1866,52 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
               timing.contains("cue_to_frame") && timing.contains("outputs_dropped"));
         CHECK(timing.value("outputs").isArray() && timing.value("pace_hz").toDouble() > 0 &&
               timing.value("cue_late").toObject().contains("p99_ms"));
-        CHECK(timing.value("cue_capture").toObject().contains("p99_ms") &&
+        CHECK(timing.value("cue_late").toObject().contains("max_ms") &&
               timing.value("cue_recall").toObject().contains("p95_ms") &&
-              timing.value("cue_execution").toObject().contains("max_ms"));
-        CHECK(srv.handleMessage({"/composition/timing/reset", "N", {QVariant()}}) && e.frameTiming().frames == 0);
-        CHECK(e.sequencer().cueTiming().fired == 0 && e.sequencer().cueWorkTiming().total.count == 0);
+              timing.value("cue_recall").toObject().contains("max_ms"));
+        CHECK(srv.handleMessage(oscMessage("/composition/timing/reset", "N", {QVariant()})) && e.frameTiming().frames == 0);
+        CHECK(e.sequencer().timing().late.count == 0 && e.sequencer().timing().recall.count == 0);
     }
     // 4d. OSC and OSCQuery
     {
-        osc::Message m{"/a/b", "ifsTFNd", {7, 0.5, QStringLiteral("hey"), true, false, QVariant(), 2.25}};
+        osc::Message m = oscMessage("/a/b", "ifsTFNd", {7, 0.5, QStringLiteral("hey"), true, false, QVariant(), 2.25});
         std::vector<osc::Message> back;
-        CHECK(osc::decode(osc::encode(m), back) && back.size() == 1);
-        CHECK(back[0].address == "/a/b" && back[0].types == "ifsTFNd" && back[0].args[0].toInt() == 7 &&
-              back[0].args[1].toDouble() == 0.5 && back[0].args[2].toString() == "hey" && back[0].args[3].toBool() &&
-              !back[0].args[4].toBool() && back[0].args[6].toDouble() == 2.25);
+        CHECK(oscDecode(oscPacket(m), back) && back.size() == 1);
+        CHECK(back[0].address == "/a/b" && back[0].types == "ifsTFNd" && pxs::convert::toVariant(pxs::core::tree::fromOsc(back[0].args[0])).toInt() == 7 &&
+              pxs::convert::toVariant(pxs::core::tree::fromOsc(back[0].args[1])).toDouble() == 0.5 && pxs::convert::toVariant(pxs::core::tree::fromOsc(back[0].args[2])).toString() == "hey" && pxs::convert::toVariant(pxs::core::tree::fromOsc(back[0].args[3])).toBool() &&
+              !pxs::convert::toVariant(pxs::core::tree::fromOsc(back[0].args[4])).toBool() && pxs::convert::toVariant(pxs::core::tree::fromOsc(back[0].args[6])).toDouble() == 2.25);
         QByteArray bundle("#bundle\0\0\0\0\0\0\0\0\1", 16);
-        for (const QByteArray &part : {osc::encode({"/x", "i", {1}}), osc::encode({"/y", "s", {QStringLiteral("z")}})}) {
+        for (const QByteArray &part : {oscPacket(oscMessage("/x", "i", {1})), oscPacket(oscMessage("/y", "s", {QStringLiteral("z")}))}) {
             char n[4];
             qToBigEndian(qint32(part.size()), n);
             bundle += QByteArray(n, 4) + part;
         }
         back.clear();
-        CHECK(osc::decode(bundle, back) && back.size() == 2 && back[1].address == "/y");
-        CHECK(osc::match("/layer/*/opacity", "/layer/A_b/opacity") && !osc::match("/layer/*/opacity", "/layer/a/b/opacity"));
-        CHECK(osc::match("/l/{foo,bar}/[a-c]?", "/l/bar/bx") && !osc::match("/l/{foo,bar}/[!a-c]", "/l/foo/a"));
-        CHECK(osc::match("/l/*o*o*", "/l/foo") && osc::match("/l/f**", "/l/f") && !osc::match("/l/*x*", "/l/foo"));
-        CHECK(osc::match("/l/{a,ab}c", "/l/abc") && osc::match("/l/x{}y", "/l/xy") && !osc::match("/l/[ab", "/l/a"));
+        CHECK(oscDecode(bundle, back) && back.size() == 2 && back[1].address == "/y");
+        CHECK(oscMatch("/layer/*/opacity", "/layer/A_b/opacity") && !oscMatch("/layer/*/opacity", "/layer/a/b/opacity"));
+        CHECK(oscMatch("/l/{foo,bar}/[a-c]?", "/l/bar/bx") && !oscMatch("/l/{foo,bar}/[!a-c]", "/l/foo/a"));
+        CHECK(oscMatch("/l/*o*o*", "/l/foo") && oscMatch("/l/f**", "/l/f") && !oscMatch("/l/*x*", "/l/foo"));
+        CHECK(oscMatch("/l/{a,ab}c", "/l/abc") && oscMatch("/l/x{}y", "/l/xy") && !oscMatch("/l/[ab", "/l/a"));
         { // Runs of '*' (found by the fuzzer): exponential for a backtracking matcher, linear here
             QElapsedTimer t;
             t.start();
             const QString stars = QString(40, '*');
-            CHECK(!osc::match("/****/" + stars + "/" + stars + "777777777", "/layer/a/opacity"));
-            CHECK(!osc::match("/l/" + stars + "a" + stars + "a" + stars + "b", "/l/" + QString(200, 'a')));
-            CHECK(osc::match("/l/" + stars + "a" + stars + "a" + stars + "b", "/l/" + QString(200, 'a') + "b"));
+            CHECK(!oscMatch("/****/" + stars + "/" + stars + "777777777", "/layer/a/opacity"));
+            CHECK(!oscMatch("/l/" + stars + "a" + stars + "a" + stars + "b", "/l/" + QString(200, 'a')));
+            CHECK(oscMatch("/l/" + stars + "a" + stars + "a" + stars + "b", "/l/" + QString(200, 'a') + "b"));
             CHECK(t.elapsed() < 500);
         }
         // Bounds apply to attacker-controlled wildcard input, including
         // literal paths (which otherwise bypass the tokenized matching path).
-        CHECK(!osc::match(QStringLiteral("/") + QString(8192, 'a'), "/a"));
-        CHECK(!osc::match("/a", QStringLiteral("/") + QString(8192, 'a')));
-        CHECK(!osc::match(QStringLiteral("/") + QString(4097, '*'), "/a"));
-        CHECK(osc::match("/l/*/opacity", "/l/Video/opacity"));
+        CHECK(!oscMatch(QStringLiteral("/") + QString(8192, 'a'), "/a"));
+        CHECK(!oscMatch("/a", QStringLiteral("/") + QString(8192, 'a')));
+        CHECK(!oscMatch(QStringLiteral("/") + QString(4097, '*'), "/a"));
+        CHECK(oscMatch("/l/*/opacity", "/l/Video/opacity"));
         CHECK(osc::safeName(" My layer/1 ") == "My_layer_1");
         // A repeated name gets _2, _3…; a suffix another name already gave itself is never shared
-        CHECK(osc::uniqueSegments({"Blur", "Blur", "Blur"}) == QStringList({"Blur", "Blur_2", "Blur_3"}));
-        CHECK(osc::uniqueSegments({"Video", "Video", "Video 2"}) == QStringList({"Video", "Video_2", "Video_2_2"}));
-        CHECK(osc::uniqueSegments({"Video", "Video 2", "Video"}) == QStringList({"Video", "Video_2", "Video_3"}));
+        CHECK(oscUniqueSegments(QStringList{"Blur", "Blur", "Blur"}) == QStringList({"Blur", "Blur_2", "Blur_3"}));
+        CHECK(oscUniqueSegments(QStringList{"Video", "Video", "Video 2"}) == QStringList({"Video", "Video_2", "Video_2_2"}));
+        CHECK(oscUniqueSegments(QStringList{"Video", "Video 2", "Video"}) == QStringList({"Video", "Video_2", "Video_3"}));
         {
             osc::SegmentNamer namer; // scopes are separate containers
             CHECK(namer.take("/layer", "A") == "A" && namer.take("/viewport", "A") == "A" && namer.take("/layer", "A") == "A_2");
@@ -1888,34 +1925,36 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             };
             std::vector<osc::Message> none;
             // A blob announcing nearly 2 GiB, then an int: the length must not wrap the read position
-            CHECK(!osc::decode(QByteArray("/a\0\0,bi\0", 8) + be32(0x7ffffffc) + be32(1), none));
-            CHECK(!osc::decode(QByteArray("/a\0\0,b\0\0", 8) + be32(-4), none)); // negative
-            CHECK(!osc::decode(QByteArray("/a\0\0,b\0\0", 8) + be32(64) + QByteArray(8, 'x'), none)); // truncated
+            CHECK(!oscDecode(QByteArray("/a\0\0,bi\0", 8) + be32(0x7ffffffc) + be32(1), none));
+            CHECK(!oscDecode(QByteArray("/a\0\0,b\0\0", 8) + be32(-4), none)); // negative
+            CHECK(!oscDecode(QByteArray("/a\0\0,b\0\0", 8) + be32(64) + QByteArray(8, 'x'), none)); // truncated
             // A bundle element as large as possible, then another one
-            CHECK(!osc::decode(QByteArray("#bundle\0", 8) + QByteArray(8, '\0') + be32(0x7ffffff0) + be32(8), none));
-            CHECK(!osc::decode(QByteArray("#bundle\0", 8) + QByteArray(8, '\0') + be32(0), none)); // empty element
+            CHECK(!oscDecode(QByteArray("#bundle\0", 8) + QByteArray(8, '\0') + be32(0x7ffffff0) + be32(8), none));
+            CHECK(!oscDecode(QByteArray("#bundle\0", 8) + QByteArray(8, '\0') + be32(0), none)); // empty element
             // Nested deeper than 8 bundles
-            QByteArray deep = osc::encode({"/x", "i", {1}});
+            QByteArray deep = oscPacket(oscMessage("/x", "i", {1}));
             for (int k = 0; k < 10; ++k) deep = QByteArray("#bundle\0", 8) + QByteArray(8, '\0') + be32(qint32(deep.size())) + deep;
-            CHECK(!osc::decode(deep, none));
+            CHECK(!oscDecode(deep, none));
             // A small, structurally valid bundle must not schedule thousands
             // of OSC messages (including when messages are nested).
             QByteArray flood("#bundle\0", 8);
             flood += QByteArray(8, '\0');
-            const QByteArray item = osc::encode({"/x", "", {}});
+            const QByteArray item = oscPacket(oscMessage("/x", "", {}));
             for (int k = 0; k < 1100; ++k) flood += be32(qint32(item.size())) + item;
             std::vector<osc::Message> flooded;
-            CHECK(!osc::decode(flood, flooded) && flooded.size() <= 1024);
+            CHECK(!oscDecode(flood, flooded) && flooded.size() <= 1024);
             // Strings without their end, an address alone, a packet too large
-            CHECK(!osc::decode(QByteArray("/abc"), none));
-            CHECK(!osc::decode(QByteArray("/a\0\0,s\0\0abc", 11), none));
-            CHECK(osc::decode(QByteArray("/a\0\0", 4), none) && none.back().args.isEmpty());
-            CHECK(!osc::decode(QByteArray("/a\0\0", 4) + QByteArray(2 << 20, '\0'), none));
+            CHECK(!oscDecode(QByteArray("/abc"), none));
+            CHECK(!oscDecode(QByteArray("/a\0\0,s\0\0abc", 11), none));
+            CHECK(oscDecode(QByteArray("/a\0\0", 4), none) && none.back().args.empty());
+            CHECK(!oscDecode(QByteArray("/a\0\0", 4) + QByteArray(2 << 20, '\0'), none));
             // The other argument types travel both ways (character, color, MIDI, time tag)
-            osc::Message more{"/m", "crmt", {QStringLiteral("Z"), 0x11223344LL, 0x00904064LL, 42LL}};
+            osc::Message more = oscMessage("/m", "crmt", {QStringLiteral("Z"), 0x11223344LL, 0x00904064LL, 42LL});
             std::vector<osc::Message> back2;
-            CHECK(osc::decode(osc::encode(more), back2) && back2.size() == 1 && back2[0].args[0].toString() == "Z" &&
-                  back2[0].args[1].toLongLong() == 0x11223344LL && back2[0].args[3].toLongLong() == 42);
+            const std::vector<osc::Value> expected{std::uint32_t('Z'), std::uint32_t(0x11223344),
+                                                   std::uint32_t(0x00904064), std::int64_t(42)};
+            CHECK(oscDecode(oscPacket(more), back2) && back2.size() == 1 &&
+                  back2.front().types == "crmt" && back2.front().args == expected);
         }
 
         e.newProject();
@@ -1935,7 +1974,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(local.start(0, 0, "test", false, "127.0.0.1") && local.oscPort() > 0);
             QUdpSocket sender;
             const float before = e.layer(V + 1)->opacity;
-            sender.writeDatagram(osc::encode({"/layer/G/layer/My_layer/opacity", "f", {0.125}}), QHostAddress::LocalHost,
+            sender.writeDatagram(oscPacket(oscMessage("/layer/G/layer/My_layer/opacity", "f", {0.125})), QHostAddress::LocalHost,
                                  local.oscPort());
             QElapsedTimer t;
             t.start();
@@ -1950,9 +1989,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(server.start(0, 0, "test", false));
         CHECK(server.oscPort() > 0 && server.queryPort() > 0);
         const QString L = "/layer/G/layer/My_layer";
-        CHECK(server.handleMessage({L + "/opacity", "f", {0.25}}) && std::abs(e.layer(V + 1)->opacity - 0.25f) < 1e-6);
-        CHECK(server.handleMessage({"/layer/G/layer/*/opacity", "f", {0.5}}) && std::abs(e.layer(V + 1)->opacity - 0.5f) < 1e-6);
-        CHECK(server.handleMessage({L + "/color/add", "fff", {0.1, 0.2, 0.3}}) && std::abs(e.layer(V + 1)->color.add[2] - 0.3f) < 1e-6);
+        CHECK(server.handleMessage(oscMessage(L + "/opacity", "f", {0.25})) && std::abs(e.layer(V + 1)->opacity - 0.25f) < 1e-6);
+        CHECK(server.handleMessage(oscMessage("/layer/G/layer/*/opacity", "f", {0.5})) && std::abs(e.layer(V + 1)->opacity - 0.5f) < 1e-6);
+        CHECK(server.handleMessage(oscMessage(L + "/color/add", "fff", {0.1, 0.2, 0.3})) && std::abs(e.layer(V + 1)->color.add[2] - 0.3f) < 1e-6);
         { // a colour says it is one, together and channel by channel: a client then shows a picker
             OscNamespace ns(&e);
             ns.refresh();
@@ -1960,49 +1999,49 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(add.value("EXTENDED_TYPE").toArray() == QJsonArray({"color.rgb.r", "color.rgb.g", "color.rgb.b"}));
             CHECK(add.value("CONTENTS").toObject().value("g").toObject().value("EXTENDED_TYPE").toArray() == QJsonArray({"color.rgb.g"}));
         }
-        CHECK(server.handleMessage({L + "/color/temp", "f", {-2000.0}}) && e.layer(V + 1)->color.temp == -2000.0f);
-        CHECK(server.handleMessage({L + "/color/tint", "f", {500.0}}) && e.layer(V + 1)->color.tint == 100.0f); // clipped
-        CHECK(server.handleMessage({L + "/roi/left", "f", {0.25}}) && std::abs(e.layer(V + 1)->roi.left() - 0.25) < 1e-9);
-        CHECK(server.handleMessage({L + "/fx/FlipFlop/param/flip", "T", {true}}));
+        CHECK(server.handleMessage(oscMessage(L + "/color/temp", "f", {-2000.0})) && e.layer(V + 1)->color.temp == -2000.0f);
+        CHECK(server.handleMessage(oscMessage(L + "/color/tint", "f", {500.0})) && e.layer(V + 1)->color.tint == 100.0f); // clipped
+        CHECK(server.handleMessage(oscMessage(L + "/roi/left", "f", {0.25})) && std::abs(e.layer(V + 1)->roi.left() - 0.25) < 1e-9);
+        CHECK(server.handleMessage(oscMessage(L + "/fx/FlipFlop/param/flip", "T", {true})));
         const IsfInput *flipped = e.layer(V + 1)->effects[size_t(oscFx)]->input(QStringLiteral("flip"));
         CHECK(flipped && flipped->bValue);
-        CHECK(server.handleMessage({L + "/fx/enable", "F", {false}}) && !e.layer(V + 1)->effectsEnabled);
-        CHECK(server.handleMessage({"/layer/G/opacity", "i", {0}}) && e.layer(V + 0)->opacity == 0.0f);
-        CHECK(server.handleMessage({"/composition/blackout", "T", {true}}) && e.blackout());
-        server.handleMessage({"/composition/blackout", "i", {0}});
+        CHECK(server.handleMessage(oscMessage(L + "/fx/enable", "F", {false})) && !e.layer(V + 1)->effectsEnabled);
+        CHECK(server.handleMessage(oscMessage("/layer/G/opacity", "i", {0})) && e.layer(V + 0)->opacity == 0.0f);
+        CHECK(server.handleMessage(oscMessage("/composition/blackout", "T", {true})) && e.blackout());
+        server.handleMessage(oscMessage("/composition/blackout", "i", {0}));
         CHECK(!e.blackout());
         // Locked group: its member refuses edits, visibility still works
-        CHECK(server.handleMessage({"/layer/G/locked", "T", {true}}) && e.isLocked(V + 1));
-        CHECK(!server.handleMessage({L + "/opacity", "f", {0.9}}) && std::abs(e.layer(V + 1)->opacity - 0.5f) < 1e-6);
-        CHECK(server.handleMessage({L + "/enable", "F", {false}}) && !e.layer(V + 1)->enabled);
-        server.handleMessage({"/layer/G/locked", "F", {false}});
+        CHECK(server.handleMessage(oscMessage("/layer/G/locked", "T", {true})) && e.isLocked(V + 1));
+        CHECK(!server.handleMessage(oscMessage(L + "/opacity", "f", {0.9})) && std::abs(e.layer(V + 1)->opacity - 0.5f) < 1e-6);
+        CHECK(server.handleMessage(oscMessage(L + "/enable", "F", {false})) && !e.layer(V + 1)->enabled);
+        server.handleMessage(oscMessage("/layer/G/locked", "F", {false}));
         // A viewport: position and size in composition pixels (no scale)
         {
             const int vi = e.indexOfId(e.mainViewportId());
-            const QString VP = "/viewport/" + osc::safeName(e.layer(vi)->name);
-            CHECK(server.handleMessage({VP + "/spatial/width", "f", {32}}) && server.handleMessage({VP + "/spatial/height", "f", {16}}));
-            CHECK(server.handleMessage({VP + "/spatial/position/x", "f", {-22}}) && server.handleMessage({VP + "/spatial/position/y", "f", {-8}}));
+            const QString VP = "/viewport/" + oscSafeName(e.layer(vi)->name);
+            CHECK(server.handleMessage(oscMessage(VP + "/spatial/width", "f", {32})) && server.handleMessage(oscMessage(VP + "/spatial/height", "f", {16})));
+            CHECK(server.handleMessage(oscMessage(VP + "/spatial/position/x", "f", {-22})) && server.handleMessage(oscMessage(VP + "/spatial/position/y", "f", {-8})));
             const QRectF bb = e.layer(vi)->mapping.bounds();
             CHECK(std::abs(bb.width() * 64 - 32) < 1e-6 && std::abs(bb.height() * 32 - 16) < 1e-6);
             CHECK(std::abs(bb.center().x() * 64 - 10) < 1e-6 && std::abs(bb.center().y() * 32 - 8) < 1e-6);
-            CHECK(!server.handleMessage({VP + "/spatial/size", "ff", {50, 50}}));
+            CHECK(!server.handleMessage(oscMessage(VP + "/spatial/size", "ff", {50, 50})));
             // The pivot in % of the layer: its top left corner, (-6, 0) px; turning about it leaves it there
-            CHECK(server.handleMessage({VP + "/spatial/pivot", "ff", {0, 0}}));
-            CHECK(server.handleMessage({VP + "/spatial/rotation", "f", {90}}));
+            CHECK(server.handleMessage(oscMessage(VP + "/spatial/pivot", "ff", {0, 0})));
+            CHECK(server.handleMessage(oscMessage(VP + "/spatial/rotation", "f", {90})));
             {
                 const Mapping &pm = e.layer(vi)->mapping;
                 CHECK(pm.pivot.isNull() && (pm.pivotPoint() - QPointF(-6.0 / 64, 0)).manhattanLength() < 1e-6 &&
                       std::abs(pm.angle(e.compositionSize()) - 90) < 1e-6);
             }
             QStringList paths;
-            for (const auto &p : e.animatableParams(e.layerId(vi))) paths << p.path;
+            for (const auto &p : e.animatableParams(e.layerId(vi))) paths << qs(p.path);
             CHECK(paths.contains("width") && paths.contains("height") && paths.contains("position/x") &&
                   !paths.contains("size/x") && paths.contains("rotation") &&
                   paths.contains("pivot/x") && paths.contains("pivot/y"));
             e.layer(vi)->mapping.resetCorners();
         }
         // Renaming changes the address
-        CHECK(server.handleMessage({L + "/name", "s", {QStringLiteral("Front wall")}}) && e.layer(V + 1)->name == "Front wall");
+        CHECK(server.handleMessage(oscMessage(L + "/name", "s", {QStringLiteral("Front wall")})) && e.layer(V + 1)->name == "Front wall");
         int status = 0;
         QJsonObject v = QJsonDocument::fromJson(server.httpGet("/layer/G/layer/Front_wall/opacity?VALUE", &status)).object();
         CHECK(status == 200 && v.value("VALUE").toArray().at(0).toDouble() == 0.5);
@@ -2028,10 +2067,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(!root["CONTENTS"].toObject().contains("master"));
         for (const char *k : {"opacity", "volume", "blackout", "width", "height", "fps"}) CHECK(compo.contains(k));
         CHECK(!compo.contains("mute") && compo["blackout"].toObject()["CONTENTS"].toObject().contains("fade"));
-        CHECK(server.handleMessage({"/composition/opacity", "f", {0.4}}) && std::abs(e.compositionOpacityTarget() - 0.4) < 1e-3);
+        CHECK(server.handleMessage(oscMessage("/composition/opacity", "f", {0.4})) && std::abs(e.compositionOpacityTarget() - 0.4) < 1e-3);
         e.fadeCompositionOpacity(1.0, 0);
-        CHECK(server.handleMessage({"/composition/fps", "f", {30.0}}) && e.effectiveRender().frameRate == 30.0);
-        CHECK(server.handleMessage({"/composition/fps", "f", {-2.0}}) &&
+        CHECK(server.handleMessage(oscMessage("/composition/fps", "f", {30.0})) && e.effectiveRender().frameRate == 30.0);
+        CHECK(server.handleMessage(oscMessage("/composition/fps", "f", {-2.0})) &&
               e.effectiveRender().frameRate == Engine::RenderSettings::UncappedFrameRate);
         CHECK(e.frameTimingJson().value("pace_hz").toDouble(-1) == 0);
         e.setRenderSettings(Engine::RenderSettings());
@@ -2056,10 +2095,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             walk(root, QString());
             CHECK(nodes > 50 && bad == 0);
             const QString LF = "/layer/G/layer/Front_wall";
-            CHECK(server.handleMessage({LF + "/color/tint/enable", "T", {true}}) && e.layer(V + 1)->color.tintOn);
-            CHECK(server.handleMessage({LF + "/color/mask/invert", "T", {true}}) && e.layer(V + 1)->color.maskInvert);
-            CHECK(server.handleMessage({LF + "/blend_mode", "s", {QStringLiteral("add")}}) && e.layer(V + 1)->blend == BlendMode::Add);
-            CHECK(server.handleMessage({LF + "/spatial/rotation", "f", {30.0}}) &&
+            CHECK(server.handleMessage(oscMessage(LF + "/color/tint/enable", "T", {true})) && e.layer(V + 1)->color.tintOn);
+            CHECK(server.handleMessage(oscMessage(LF + "/color/mask/invert", "T", {true})) && e.layer(V + 1)->color.maskInvert);
+            CHECK(server.handleMessage(oscMessage(LF + "/blend_mode", "s", {QStringLiteral("add")})) && e.layer(V + 1)->blend == BlendMode::Add);
+            CHECK(server.handleMessage(oscMessage(LF + "/spatial/rotation", "f", {30.0})) &&
                   std::abs(e.layer(V + 1)->mapping.angle(e.compositionSize()) - 30.0) < 0.01);
             e.layer(V + 1)->blend = BlendMode::Normal;
         }
@@ -2078,7 +2117,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // Real UDP message
         const QString F = "/layer/G/layer/Front_wall";
         QUdpSocket udp;
-        udp.writeDatagram(osc::encode({F + "/opacity", "f", {0.75}}), QHostAddress::LocalHost, server.oscPort());
+        udp.writeDatagram(oscPacket(oscMessage(F + "/opacity", "f", {0.75})), QHostAddress::LocalHost, server.oscPort());
         CHECK(pump([&] { return std::abs(e.layer(V + 1)->opacity - 0.75f) < 1e-6; }));
         // Real HTTP request
         QTcpSocket http;
@@ -2130,7 +2169,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         };
         wsSend(1, QByteArray("{\"COMMAND\":\"LISTEN\",\"DATA\":\"") + (F + "/opacity").toUtf8() + "\"}");
         QCoreApplication::processEvents();
-        wsSend(2, osc::encode({F + "/opacity", "f", {0.125}})); // an OSC message through the WebSocket
+        wsSend(2, oscPacket(oscMessage(F + "/opacity", "f", {0.125}))); // an OSC message through the WebSocket
         osc::Message got;
         CHECK(pump([&] {
             wsIn += ws.readAll();
@@ -2138,10 +2177,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 const int len = wsIn[1] & 0x7F;
                 if (wsIn.size() < 2 + len) break;
                 std::vector<osc::Message> ms;
-                if (osc::decode(wsIn.mid(2, len), ms) && !ms.empty()) got = ms.back();
+                if (oscDecode(wsIn.mid(2, len), ms) && !ms.empty()) got = ms.back();
                 wsIn.remove(0, 2 + len);
             }
-            return got.args.value(0).toDouble() == 0.125;
+            return oscArguments(got).value(0).toDouble() == 0.125;
         }));
         CHECK(got.address == F + "/opacity" && got.types == "f");
         // A WebSocket controls the show: a page from elsewhere (or a sandboxed "null" one) is refused, a local one is not
@@ -2672,8 +2711,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             clockAt(0.95);
             CHECK(e.sequencer().positionOf(ti) == 4); // 0.3, 0.6, 0.9: the step without a timecode is not played
             CHECK(e.saveProject(tmp + "/tape.nyxmap", {}, &err));
-            const QJsonObject saved = readJson(tmp + "/tape.nyxmap").value("sequences").toArray().at(ti).toObject();
-            CHECK(saved.value("timecode").toObject().value("param").toString() == "opacity" &&
+            const QJsonObject document = readJson(tmp + "/tape.nyxmap").value("sequences").toObject();
+            CHECK(document.value("profiles").isArray());
+            const QJsonObject saved = document.value("sequences").toArray().at(ti).toObject();
+            CHECK(saved.value("clock").toObject().value("param").toString() == "opacity" &&
                   saved.value("steps").toArray().at(2).toObject().value("at").toDouble() == 0.6 &&
                   !saved.value("steps").toArray().at(3).toObject().contains("at"));
             CHECK(e.loadProject(tmp + "/tape.nyxmap", nullptr, &err));
@@ -2731,7 +2772,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             e.sequencer().goToStepOf(si, 2); // the step alone
             e.advanceFades(5);
             CHECK(close(value("rotation"), -10) && close(value("opacity"), 0.9));
-            CHECK(!e.sequencer().toJson().at(si).toObject().value("tracking").toBool(true));
+            CHECK(!sequencesJson(e).at(si).toObject().value("tracking").toBool(true));
             // Load as Next: only the step GO plays next changes (the step played and the show stay); its GO is a jump,
             // with tracking the steps before it played at once first
             off.tracking = true;
@@ -2773,14 +2814,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         {
             e.setFadesManual(true);
             std::vector<int> fired;
-            e.sequencer().setRecaller([&](int mi, double) { fired.push_back(mi); });
+            e.setCueRecallers([&](int mi, const StepFade &) { fired.push_back(mi); }, nullptr);
             Sequencer::Sequence a, b, inserted;
             a.name = "Background A";
             Sequencer::Step a0, a1;
             a0.snapshot = e.snapshot(0).id;
             a0.preWait = 1.0;
             a0.postWait = 0.5;
-            a0.next = Sequencer::StepContinue::AutoFollow;
+            a0.next = Sequencer::Continue::AutoFollow;
             a1.snapshot = e.snapshot(1).id;
             a.steps = {a0, a1};
             b.name = "Editing B";
@@ -2843,7 +2884,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             autoFirst.snapshot = e.snapshot(0).id;
             autoFirst.preWait = 0.1;
             autoFirst.postWait = 0.1;
-            autoFirst.next = Sequencer::StepContinue::AutoFollow;
+            autoFirst.next = Sequencer::Continue::AutoFollow;
             autoSecond.snapshot = e.snapshot(1).id;
             autoSequence.steps = {autoFirst, autoSecond};
             const int autoIndex = e.sequencer().add(autoSequence);
@@ -2885,7 +2926,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 CHECK(fired.size() == before); // nothing fired after Stop all, in either sequence
                 CHECK(!e.sequencer().goSequence(-1) && !e.sequencer().goSequence(e.sequencer().count()));
             }
-            e.sequencer().setRecaller(nullptr);
+            e.setCueRecallers(nullptr, nullptr);
             e.sequencer().clear();
             e.setFadesManual(false);
         }
@@ -2986,20 +3027,20 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
 
             // Pre-wait, post-wait, auto-follow / wait
             std::vector<int> fired;
-            e.sequencer().setRecaller([&](int mi, double fadeOverride) {
+            e.setCueRecallers([&](int mi, const StepFade &fade) {
                 fired.push_back(mi);
-                e.recallSnapshot(mi, fadeOverride);
-            });
+                e.recallSnapshot(mi, fade);
+            }, nullptr);
             Sequencer::Sequence seq;
             seq.name = "Waits";
             Sequencer::Step s0, s1, s2;
             s0.snapshot = e.snapshot(mA1).id;
             s0.preWait = 1.0;
             s0.postWait = 0.5;
-            s0.next = Sequencer::StepContinue::AutoFollow; // the next GO 0.5 s after its action
+            s0.next = Sequencer::Continue::AutoFollow; // the next GO 0.5 s after its action
             s1.snapshot = e.snapshot(mB1).id;
             s1.postWait = 0.5;
-            s1.next = Sequencer::StepContinue::AutoFollow; // the next GO 0.5 s after its 2 s action
+            s1.next = Sequencer::Continue::AutoFollow; // the next GO 0.5 s after its 2 s action
             s2.snapshot = e.snapshot(mA0).id;               // Wait
             seq.steps = {s0, s1, s2};
             e.sequencer().setCurrent(e.sequencer().add(seq));
@@ -3049,18 +3090,17 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             {
                 const Sequencer::Sequence w = e.sequencer().sequence(e.sequencer().current());
                 CHECK(w.steps.size() == 3 && near(w.steps[0].preWait, 1.0) && near(w.steps[0].postWait, 0.5) &&
-                      w.steps[0].next == Sequencer::StepContinue::AutoFollow &&
-                      w.steps[1].next == Sequencer::StepContinue::AutoFollow && w.steps[2].next == Sequencer::StepContinue::Wait);
+                      w.steps[0].next == Sequencer::Continue::AutoFollow &&
+                      w.steps[1].next == Sequencer::Continue::AutoFollow && w.steps[2].next == Sequencer::Continue::Wait);
             }
-            e.sequencer().setRecaller(nullptr);
+            e.setCueRecallers(nullptr, nullptr);
             e.sequencer().remove(e.sequencer().current());
             for (int mi : {mA0, mB1, mA1}) e.removeSnapshot(mi); // the last first
             e.removeLayer(e.indexOfId(ia));
             e.removeLayer(e.indexOfId(ib));
             e.setFadesManual(false);
         }
-        // The cue clock (audit P1): a pre-wait ends on time while the thread that played GO is blocked (the
-        // interface busy, no event processed); the recall is made from the clock's thread, the interface told after
+        // The cue clock: a pre-wait ends on time while the engine's thread is free, the recall is made there and timed
         {
             e.setFadesManual(false);
             const quint64 cid = e.layerId(e.addLayer("Cue", V));
@@ -3079,20 +3119,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 m.layers.append(o);
             }
             const int mi = e.addSnapshot(m);
-            std::atomic<qint64> firedAt{-1};
-            std::atomic<QThread *> firedOn{nullptr};
+            std::vector<int> fired;
+            qint64 firedAt = -1;
             QElapsedTimer since;
-            const QMetaObject::Connection watch = QObject::connect(&e, &Engine::snapshotRecalled, &e, [&](int i) {
-                if (i != mi || firedAt.load() >= 0) return;
+            e.setCueRecallers([&](int i, const StepFade &fade) {
+                fired.push_back(i);
                 firedAt = since.elapsed();
-                firedOn = QThread::currentThread();
-            }, Qt::DirectConnection);
-            std::vector<int> recorded;
-            bool beforeKept = false;
-            e.sequencer().setRecallRecorder([&](int i, const Sequencer::RecallBefore &before) {
-                recorded.push_back(i);
-                beforeKept = !before.value("layers").toArray().isEmpty();
-            });
+                e.recallSnapshot(i, fade);
+            }, nullptr);
             Sequencer::Sequence seq;
             seq.name = "Clock";
             Sequencer::Step st;
@@ -3100,73 +3134,67 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             st.preWait = 0.1;
             seq.steps = {st};
             e.sequencer().setCurrent(e.sequencer().add(seq));
-            e.sequencer().resetCueTiming();
-            since.start();
-            CHECK(e.sequencer().go() && firedAt.load() < 0); // in its pre-wait
-            QThread::msleep(400); // busy: nothing processed on this thread
-            std::printf("cue clock: recalled %lld ms after GO (pre-wait 100 ms)\n", (long long)firedAt.load());
-            CHECK(firedAt.load() >= 95 && firedAt.load() <= 300); // on time, while this thread was blocked
-            CHECK(firedOn.load() && firedOn.load() != QThread::currentThread());
-            CHECK(recorded.empty()); // the interface is told afterwards, on its own thread
-            for (int k = 0; k < 200 && recorded.empty(); ++k) {
+            // The previous manual advances can leave the Qt timer awaiting
+            // its last tick. Start this real-time measurement on a fresh tick.
+            QElapsedTimer idle;
+            idle.start();
+            while (e.sequencer().clockRunning() && idle.elapsed() < 1000) {
                 QCoreApplication::processEvents();
-                QThread::msleep(5);
+                QThread::msleep(1);
             }
-            CHECK(recorded == std::vector<int>{mi} && beforeKept);
-            {
-                const Sequencer::CueTiming t = e.sequencer().cueTiming();
-                std::printf("cue clock: %llu fired, late %.2f ms (max %.2f, p99 <= %.2f)\n", (unsigned long long)t.fired,
-                            t.last * 1e3, t.max * 1e3, t.percentile(0.99) * 1e3);
-                CHECK(t.fired == 1 && t.max < 0.2 && t.percentile(0.99) <= t.max + 1e-12);
-                const Sequencer::CueWorkTiming w = e.sequencer().cueWorkTiming();
-                const QJsonObject measured = e.frameTimingJson();
-                std::printf("cue work: Undo capture %.3f ms, apply %.3f ms, total %.3f ms\n",
-                            w.capture.max, w.recall.max, w.total.max);
-                CHECK(w.capture.count == 1 && w.recall.count == 1 && w.total.count == 1);
-                CHECK(w.total.max >= w.capture.max && w.total.max >= w.recall.max);
-                CHECK(w.total.percentile(0.99) <= w.total.max + 1e-9);
-                CHECK(measured.value("cue_capture").toObject().value("count").toInt() == 1 &&
-                      measured.value("cue_recall").toObject().value("count").toInt() == 1 &&
-                      measured.value("cue_execution").toObject().value("count").toInt() == 1);
-                // Reset of /composition/timing must clear *both* clock lateness and expensive cue work.
-                e.resetFrameTiming();
-                CHECK(e.sequencer().cueTiming().fired == 0 &&
-                      e.sequencer().cueWorkTiming().capture.count == 0 &&
-                      e.sequencer().cueWorkTiming().total.count == 0);
+            CHECK(!e.sequencer().clockRunning());
+            e.sequencer().resetTiming();
+            since.start();
+            CHECK(e.sequencer().go() && fired.empty()); // in its pre-wait
+            while (fired.empty() && since.elapsed() < 2000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(1);
             }
-            // The undo of a recall made elsewhere: not recalled a second time when pushed, its state back on undo
+            std::printf("cue clock: recalled %lld ms after GO (pre-wait 100 ms)\n", (long long)firedAt);
+            CHECK(fired == std::vector<int>{mi} && firedAt >= 95 && firedAt <= 300);
+            CHECK(e.sequencer().timing().late.count == 1 && e.sequencer().timing().late.max < 200);
+            CHECK(e.sequencer().timing().recall.count == 1);
+            // The callback updates the core histogram immediately. The engine
+            // publishes it to OSC clients on the next view refresh.
+            QElapsedTimer published;
+            published.start();
+            while (e.sequences()->recall.count != 1 && published.elapsed() < 1000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(1);
+            }
+            const QJsonObject measured = e.frameTimingJson();
+            CHECK(measured.value("cue_late").toObject().value("count").toInt() == 1 &&
+                  measured.value("cue_recall").toObject().value("count").toInt() == 1);
+            e.resetFrameTiming(); // /composition/timing/reset clears the cue timings too
+            CHECK(e.sequencer().timing().late.count == 0 && e.sequencer().timing().recall.count == 0);
+            // The recall as the interface makes it, undoable: its state back on undo
             {
+                Engine::Lock lk(&e.mutex());
+                e.layer(e.indexOfId(cid))->opacity = 0.25f;
+            }
+            {
+                QUndoStack undo;
+                undo.push(new cmd::RecallSnapshot(&e, mi));
                 e.renderFrame();
                 CHECK(std::abs(e.layer(e.indexOfId(cid))->opacity - 1.0f) < 1e-6);
-                QUndoStack undo;
-                const QJsonArray before = [&] {
-                    QJsonArray layers = e.captureLayers(true);
-                    for (int k = 0; k < layers.size(); ++k) {
-                        QJsonObject o = layers[k].toObject();
-                        if (o.value("id").toString().toULongLong() == cid) setParam(o, "opacity", 0.25);
-                        layers[k] = o;
-                    }
-                    return layers;
-                }();
-                firedAt = -1;
-                undo.push(new cmd::RecallSnapshot(&e, mi, before, e.captureComposition(), e.captureInteractions()));
-                CHECK(firedAt.load() < 0); // pushed: no second recall
                 undo.undo();
                 e.renderFrame();
                 CHECK(std::abs(e.layer(e.indexOfId(cid))->opacity - 0.25f) < 1e-6);
             }
-            for (int k = 0; k < 200 && e.sequencer().clockRunning(); ++k) QThread::msleep(5);
+            for (int k = 0; k < 200 && e.sequencer().clockRunning(); ++k) {
+                QCoreApplication::processEvents();
+                QThread::msleep(5);
+            }
             CHECK(!e.sequencer().clockRunning()); // nothing on its way: the clock stops ticking
-            QObject::disconnect(watch);
-            e.sequencer().setRecallRecorder(nullptr);
+            e.setCueRecallers(nullptr, nullptr);
             e.sequencer().remove(e.sequencer().current());
             e.removeSnapshot(mi);
             e.removeLayer(e.indexOfId(cid));
         }
         // Timelines: curves and oscillators on their own clock; the sequences drive their transport
         {
-            using A = Engine::AnimAction;
-            using L = Engine::AnimLoop;
+            using A = pxtime::Action;
+            using L = pxtime::Loop;
             e.setFadesManual(true);
             auto near = [](double a, double b) { return std::abs(a - b) < 1e-3; };
             const quint64 tid = e.layerId(e.addLayer("Anim", V));
@@ -3176,25 +3204,25 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 return v;
             };
             // A curve: eased from key to key (linear here), held, then its last value
-            Engine::AnimTrack c;
-            c.layer = tid;
-            c.param = "opacity";
-            c.keys = {{0, 0, 0}, {2, 1, 0}, {3, 0.2, Engine::kAnimHold}, {4, 0.8, 0}};
+            pxanim::Track c;
+            c.holder = tid;
+            c.path = "opacity";
+            c.keys = {{0, 0, 0}, {2, 1, 0}, {3, 0.2, pxs::core::timeline::kHold}, {4, 0.8, 0}};
             CHECK(near(c.valueAt(1, 0), 0.5) && near(c.valueAt(3.5, 0), 0.2) && near(c.valueAt(5, 0), 0.8) &&
                   near(c.valueAt(-1, 0), 0));
-            CHECK(std::isnan(Engine::AnimTrack().valueAt(0, 0))); // no key: no value
+            CHECK(std::isnan(pxanim::Track().valueAt(0, 0))); // no key: no value
             // An oscillator: on the time played, center ± amplitude
-            Engine::AnimTrack o;
-            o.oscillator = true;
-            o.period = 2;
-            o.center = 10;
-            o.amplitude = 5;
+            pxanim::Track o;
+            o.oscillating = true;
+            o.oscillator.period = 2;
+            o.oscillator.center = 10;
+            o.oscillator.amplitude = 5;
             CHECK(near(o.valueAt(0, 0.5), 15) && near(o.valueAt(0, 1.0), 10) && near(o.valueAt(0, 1.5), 5));
-            o.wave = Engine::AnimWave::Triangle;
+            o.oscillator.wave = pxtime::Wave::Triangle;
             CHECK(near(o.valueAt(0, 0.25), 12.5) && near(o.valueAt(0, 1.5), 5));
-            o.wave = Engine::AnimWave::Saw;
+            o.oscillator.wave = pxtime::Wave::Saw;
             CHECK(near(o.valueAt(0, 0), 5) && near(o.valueAt(0, 1), 10));
-            o.wave = Engine::AnimWave::Square;
+            o.oscillator.wave = pxtime::Wave::Square;
             CHECK(near(o.valueAt(0, 0.2), 15) && near(o.valueAt(0, 1.2), 5));
             // Passes: loop, ping-pong, a number of them
             Engine::Animation a;
@@ -3210,21 +3238,21 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             // Playing: the curve repeats its pattern, the oscillator turns the mapping without a jump
             a.loop = L::Loop;
             a.repeat = 0;
-            Engine::AnimTrack rot;
-            rot.layer = tid;
-            rot.param = "rotation";
-            rot.oscillator = true;
-            rot.wave = Engine::AnimWave::Saw;
-            rot.period = 4;
-            rot.center = 0;
-            rot.amplitude = 180;
+            pxanim::Track rot;
+            rot.holder = tid;
+            rot.path = "rotation";
+            rot.oscillating = true;
+            rot.oscillator.wave = pxtime::Wave::Saw;
+            rot.oscillator.period = 4;
+            rot.oscillator.center = 0;
+            rot.oscillator.amplitude = 180;
             a.tracks = {c, rot};
             const int ai = e.addAnimation(a);
             const quint64 aid = e.animation(ai).id;
             CHECK(aid != 0 && e.indexOfAnimation(aid) == ai && e.animationCount() >= 1);
             const QRectF before = e.layer(e.indexOfId(tid))->mapping.bounds();
             e.controlAnimation(aid, A::Play);
-            CHECK(near(val("opacity"), 0) && e.animation(ai).state == Engine::AnimState::Playing);
+            CHECK(near(val("opacity"), 0) && e.animation(ai).state == pxtime::State::Playing);
             e.advanceFades(1.0);
             CHECK(near(val("opacity"), 0.5) && near(val("rotation"), -90));
             e.advanceFades(1.0);
@@ -3236,7 +3264,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             e.controlAnimation(aid, A::Pause);
             e.layer(e.indexOfId(tid))->opacity = 0.9f;
             e.advanceFades(1.0);
-            CHECK(near(val("opacity"), 0.9) && e.animation(ai).state == Engine::AnimState::Paused);
+            CHECK(near(val("opacity"), 0.9) && e.animation(ai).state == pxtime::State::Paused);
             // Seek: the values at once (the hold), then Play goes on from there
             e.controlAnimation(aid, A::Seek, 3.5);
             CHECK(near(val("opacity"), 0.2) && near(e.animation(ai).clock, 3.5));
@@ -3246,17 +3274,17 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             // Stop: back to the start, the values stay
             e.controlAnimation(aid, A::Stop);
             e.advanceFades(1.0);
-            CHECK(e.animation(ai).state == Engine::AnimState::Stopped && e.animation(ai).clock == 0 && near(val("opacity"), 0.2));
+            CHECK(e.animation(ai).state == pxtime::State::Stopped && e.animation(ai).clock == 0 && near(val("opacity"), 0.2));
             // Twice, then over with its last values
             e.controlAnimation(aid, A::LoopMode, 0, L::Loop, 2);
             e.controlAnimation(aid, A::Play);
             e.advanceFades(9.0);
-            CHECK(e.animation(ai).state == Engine::AnimState::Stopped && near(val("opacity"), 0.8));
+            CHECK(e.animation(ai).state == pxtime::State::Stopped && near(val("opacity"), 0.8));
             // The composition's level
             {
                 Engine::Animation lv;
-                Engine::AnimTrack t;
-                t.param = "opacity";
+                pxanim::Track t;
+                t.path = "opacity";
                 t.keys = {{0, 0.3, 0}};
                 lv.tracks = {t};
                 const quint64 lid = e.animation(e.addAnimation(lv)).id;
@@ -3272,7 +3300,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             sq.name = "Timeline";
             Sequencer::Step p0, p1, p2;
             p0.timeline = aid;
-            p0.next = Sequencer::StepContinue::AutoFollow;
+            p0.next = Sequencer::Continue::AutoFollow;
             p1.timeline = aid;
             p1.action = A::Seek;
             p1.seekTime = 1.0;
@@ -3285,18 +3313,18 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             sq.steps = {p0, p1, p2, p3};
             e.sequencer().setCurrent(e.sequencer().add(sq));
             CHECK(near(e.sequencer().stepDuration(p0), 4) && e.sequencer().stepDuration(p1) == 0);
-            CHECK(e.sequencer().go() && e.animation(ai).state == Engine::AnimState::Playing);
+            CHECK(e.sequencer().go() && e.animation(ai).state == pxtime::State::Playing);
             e.advanceFades(3.9);
             e.sequencer().advance(3.9);
             CHECK(e.sequencer().position() == 0);
             e.advanceFades(0.2); // (the timeline and the sequence run together)
             e.sequencer().advance(0.2); // its 4 s over: the seek
             CHECK(e.sequencer().position() == 1 && near(e.animation(ai).clock, 1.0) &&
-                  e.animation(ai).state == Engine::AnimState::Paused); // over, then sought: stays where it was sought
-            CHECK(e.sequencer().go() && e.animation(ai).state == Engine::AnimState::Stopped);
+                  e.animation(ai).state == pxtime::State::Paused); // over, then sought: stays where it was sought
+            CHECK(e.sequencer().go() && e.animation(ai).state == pxtime::State::Stopped);
             e.controlAnimation(aid, A::LoopMode, 0, L::Loop, 0);
             CHECK(e.sequencer().stepDuration(p0) == 0); // endless: nothing to wait for
-            using S = Engine::AnimState;
+            using S = pxtime::State;
             // Loop → Once while it plays past its first pass: it ends the pass it is in, no jump to the end
             e.controlAnimation(aid, A::Play);
             e.advanceFades(9.0); // the third pass, 1 s in
@@ -3346,7 +3374,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(near(e.animation(ai).speed, 0.5) && near(e.animation(ai).clock, 2.5));
             e.controlAnimation(aid, A::Speed, 0); // frozen where it is, still playing
             e.advanceFades(1.0);
-            CHECK(near(e.animation(ai).clock, 2.5) && e.animation(ai).state == Engine::AnimState::Playing &&
+            CHECK(near(e.animation(ai).clock, 2.5) && e.animation(ai).state == pxtime::State::Playing &&
                   !std::isfinite(e.sequencer().stepDuration(p0)));
             e.controlAnimation(aid, A::Stop);
             // An auto-follow Play on a frozen timeline waits; its speed raised meanwhile (OSC), it goes on, and the
@@ -3361,14 +3389,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 fq.name = "Frozen";
                 Sequencer::Step f0, f1;
                 f0.timeline = aid;
-                f0.next = Sequencer::StepContinue::AutoFollow;
+                f0.next = Sequencer::Continue::AutoFollow;
                 f1.timeline = aid;
                 f1.action = A::Pause;
                 fq.steps = {f0, f1};
                 const int fi = e.sequencer().add(fq);
                 e.sequencer().setCurrent(fi);
                 CHECK(!std::isfinite(e.sequencer().stepDuration(f0)));
-                CHECK(e.sequencer().go() && e.animation(ai).state == Engine::AnimState::Playing);
+                CHECK(e.sequencer().go() && e.animation(ai).state == pxtime::State::Playing);
                 for (int k = 0; k < 3; ++k) {
                     e.advanceFades(10.0);
                     e.sequencer().advance(10.0);
@@ -3428,9 +3456,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 cv.name = "From here";
                 cv.duration = 2;
                 cv.loop = L::Once;
-                Engine::AnimTrack t;
-                t.layer = tid;
-                t.param = "opacity";
+                pxanim::Track t;
+                t.holder = tid;
+                t.path = "opacity";
                 t.keys = {{0, 0, 0}, {2, 1, 0}};
                 t.keys[0].isCurrentValue = true;
                 cv.tracks = {t};
@@ -3455,10 +3483,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 CHECK(k >= 0);
                 const Engine::Animation x = e.animation(k);
                 CHECK(x.name == "Pulse" && near(x.duration, 4) && x.loop == L::Loop && x.tracks.size() == 2 &&
-                      x.tracks[0].keys.size() == 4 && x.tracks[0].keys[2].curve == Engine::kAnimHold &&
-                      x.tracks[0].keys[1].curve == 0 && x.tracks[1].oscillator &&
-                      x.tracks[1].wave == Engine::AnimWave::Saw && near(x.tracks[1].amplitude, 180) &&
-                      x.tracks[0].layer == tid && x.state == Engine::AnimState::Stopped);
+                      x.tracks[0].keys.size() == 4 && x.tracks[0].keys[2].curve == pxs::core::timeline::kHold &&
+                      x.tracks[0].keys[1].curve == 0 && x.tracks[1].oscillating &&
+                      x.tracks[1].oscillator.wave == pxtime::Wave::Saw && near(x.tracks[1].oscillator.amplitude, 180) &&
+                      x.tracks[0].holder == tid && x.state == pxtime::State::Stopped);
                 const int ck = e.indexOfAnimation(cid);
                 CHECK(ck >= 0 && e.animation(ck).tracks[0].keys[0].isCurrentValue && !e.animation(ck).tracks[0].keys[1].isCurrentValue &&
                       e.animation(ck).tracks[0].keys[0].curve == 0);
@@ -3477,23 +3505,23 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // Waves that are random, and keys joined by Bézier curves
         {
             auto near = [](double a, double b) { return std::abs(a - b) < 1e-3; };
-            Engine::AnimTrack r;
-            r.oscillator = true;
-            r.wave = Engine::AnimWave::Random;
-            r.period = 1;
-            r.center = 0;
-            r.amplitude = 1;
-            r.seed = 7;
+            pxanim::Track r;
+            r.oscillating = true;
+            r.oscillator.wave = pxtime::Wave::Random;
+            r.oscillator.period = 1;
+            r.oscillator.center = 0;
+            r.oscillator.amplitude = 1;
+            r.oscillator.seed = 7;
             const double r0 = r.valueAt(0, 0.1), r1 = r.valueAt(0, 1.1);
             CHECK(near(r.valueAt(0, 0.9), r0) && std::abs(r0) <= 1 && std::abs(r1) <= 1 && !near(r0, r1)); // held, then another
             CHECK(near(r.valueAt(0, 1.1), r1)); // the same at the same time: drawn and sought alike
-            Engine::AnimTrack r2 = r;
-            r2.seed = 8;
+            pxanim::Track r2 = r;
+            r2.oscillator.seed = 8;
             CHECK(!near(r2.valueAt(0, 0.1), r0));
-            r.wave = Engine::AnimWave::SmoothRandom; // from one value to the next, without a jump
+            r.oscillator.wave = pxtime::Wave::SmoothRandom; // from one value to the next, without a jump
             CHECK(near(r.valueAt(0, 0.0), r0) && near(r.valueAt(0, 0.9999), r1) && near(r.valueAt(0, 1.0), r1));
-            Engine::AnimTrack b;
-            b.keys = {{0, 0, Engine::kAnimBezier}, {2, 1, 0}};
+            pxanim::Track b;
+            b.keys = {{0, 0, pxs::core::timeline::kBezier}, {2, 1, 0}};
             // Automatic handles: flat, a third of the way — an S, symmetric
             CHECK(near(b.valueAt(1, 0), 0.5) && b.valueAt(0.5, 0) < 0.2 && b.valueAt(1.5, 0) > 0.8);
             b.keys[0].outDt = 0.5;
@@ -3501,12 +3529,12 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(b.valueAt(0.5, 0) > 0.4);
             double t1, v1, t2, v2;
             b.keys[0].outDt = 5; // never beyond the next key: the curve stays a function of time
-            b.bezierHandles(0, &t1, &v1, &t2, &v2);
+            pxs::core::timeline::bezierHandles(b.keys, 0, b.captured, &t1, &v1, &t2, &v2);
             CHECK(near(t1, 2) && near(t2, 2 - 2.0 / 3) && near(v2, 1));
         }
         // The animations of a layer's numbers: each one on its own clock, on as soon as it is made, saved with the layer
         {
-            using A = Engine::AnimAction;
+            using A = pxtime::Action;
             e.setFadesManual(true);
             auto near = [](double a, double b) { return std::abs(a - b) < 1e-3; };
             const quint64 wid = e.layerId(e.addLayer("Wave", V));
@@ -3516,7 +3544,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             {
                 Engine::Lock lk(&e.mutex());
                 QStringList paths;
-                for (const Parameter *p : L()->parameters()) paths << p->path();
+                for (const Parameter *p : L()->parameters()) paths << qs(p->path());
                 CHECK(paths.contains("opacity") && paths.contains("rotation") && !paths.contains("soft_edge/left/width") && paths.contains("roi/left") &&
                       !paths.contains("volume") && !paths.contains("width")); // no sound, not a viewport
                 Parameter *op = L()->parameter("opacity");
@@ -3528,24 +3556,24 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                       !L()->parameter("color/enable")->info().animatable);
             }
             // A sine around the value, from Animate ▸ Sine
-            Engine::Animation s = e.makeLayerAnim(wid, "opacity", int(Engine::AnimWave::Sine));
-            CHECK(s.tracks.size() == 1 && s.tracks[0].oscillator && s.tracks[0].layer == wid &&
-                  s.tracks[0].center - s.tracks[0].amplitude >= -1e-9 && s.tracks[0].center + s.tracks[0].amplitude <= 1 + 1e-9 &&
-                  s.tracks[0].amplitude > 0.1); // at a bound: the whole range
-            s.tracks[0].center = 0.5;
-            s.tracks[0].amplitude = 0.5;
-            s.tracks[0].period = 2;
+            Engine::Animation s = e.makeLayerAnim(wid, "opacity", int(pxtime::Wave::Sine));
+            CHECK(s.tracks.size() == 1 && s.tracks[0].oscillating && s.tracks[0].holder == wid &&
+                  s.tracks[0].oscillator.center - s.tracks[0].oscillator.amplitude >= -1e-9 && s.tracks[0].oscillator.center + s.tracks[0].oscillator.amplitude <= 1 + 1e-9 &&
+                  s.tracks[0].oscillator.amplitude > 0.1); // at a bound: the whole range
+            s.tracks[0].oscillator.center = 0.5;
+            s.tracks[0].oscillator.amplitude = 0.5;
+            s.tracks[0].oscillator.period = 2;
             e.setLayerAnims(wid, {s});
             Engine::Animation now;
-            CHECK(e.layerAnim(wid, "opacity", &now) && now.state == Engine::AnimState::Playing);
+            CHECK(e.layerAnim(wid, "opacity", &now) && now.state == pxtime::State::Playing);
             e.advanceFades(0.5);
             CHECK(near(L()->opacity, 1.0));
             e.advanceFades(1.0);
             CHECK(near(L()->opacity, 0.0));
             // An edit goes on from where it is (no restart)
-            s.tracks[0].amplitude = 0.25;
+            s.tracks[0].oscillator.amplitude = 0.25;
             e.setLayerAnims(wid, {s});
-            CHECK(e.layerAnim(wid, "opacity", &now) && near(now.clock, 1.5) && now.state == Engine::AnimState::Playing);
+            CHECK(e.layerAnim(wid, "opacity", &now) && near(now.clock, 1.5) && now.state == pxtime::State::Playing);
             // Off: the number stays where it is; on again: from the start
             s.tracks[0].enabled = false;
             e.setLayerAnims(wid, {s});
@@ -3557,15 +3585,15 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(e.layerAnim(wid, "opacity", &now) && near(now.clock, 0) && near(L()->opacity, 0.5));
             // One animation per number; keys from where the number is, out and back
             Engine::Animation k = e.makeLayerAnim(wid, "rotation", -1);
-            CHECK(!k.tracks[0].oscillator && k.tracks[0].keys.size() == 3 && near(k.tracks[0].keys[0].v, 0));
+            CHECK(!k.tracks[0].oscillating && k.tracks[0].keys.size() == 3 && near(k.tracks[0].keys[0].v, 0));
             e.setLayerAnims(wid, {s, k, s});
             CHECK(e.layerAnims(wid).size() == 2);
             // Its transport, and the view of its card (not an edit: kept by the next edit)
             e.controlLayerAnim(wid, "opacity", A::Pause);
-            CHECK(e.layerAnim(wid, "opacity", &now) && now.state == Engine::AnimState::Paused);
+            CHECK(e.layerAnim(wid, "opacity", &now) && now.state == pxtime::State::Paused);
             e.setLayerAnimView(wid, "opacity", true, true);
             e.setLayerAnims(wid, {s, k});
-            CHECK(e.layerAnim(wid, "opacity", &now) && now.pinned && now.folded);
+            CHECK(e.layerAnim(wid, "opacity", &now) && e.layerAnimView(wid, "opacity").pinned && e.layerAnimView(wid, "opacity").folded);
             e.controlLayerAnim(wid, "opacity", A::Play);
             // A locked layer: its animations play on (they are its content)
             L()->locked = true;
@@ -3599,45 +3627,45 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             // OSC: /layer/<name>/anim/<the number>/enable, speed, rewind
             {
                 OscServer server(&e);
-                CHECK(server.handleMessage({"/layer/Wave/opacity/anim/speed", "f", {0.5}}) && e.layerAnim(wid, "opacity", &now) &&
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/opacity/anim/speed", "f", {0.5})) && e.layerAnim(wid, "opacity", &now) &&
                       near(now.speed, 0.5));
-                CHECK(server.handleMessage({"/layer/Wave/spatial/rotation/anim/enable", "F", {false}}) &&
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/enable", "F", {false})) &&
                       e.layerAnim(wid, "rotation", &now) && !now.tracks[0].enabled);
-                CHECK(server.handleMessage({"/layer/Wave/opacity/anim/rewind", "N", {}}) && e.layerAnim(wid, "opacity", &now) &&
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/opacity/anim/rewind", "N", {})) && e.layerAnim(wid, "opacity", &now) &&
                       near(now.clock, 0));
-                CHECK(!server.handleMessage({"/layer/Wave/roi/left/anim/enable", "T", {true}}));
+                CHECK(!server.handleMessage(oscMessage("/layer/Wave/roi/left/anim/enable", "T", {true})));
                 // The animation's settings, under its parameter
-                CHECK(server.handleMessage({"/layer/Wave/spatial/rotation/anim/duration", "f", {6}}) &&
-                      server.handleMessage({"/layer/Wave/spatial/rotation/anim/loop_mode", "s", {QStringLiteral("ping-pong")}}) &&
-                      e.layerAnim(wid, "rotation", &now) && near(now.duration, 6) && now.loop == Engine::AnimLoop::PingPong);
-                CHECK(server.handleMessage({"/layer/Wave/spatial/rotation/anim/wave", "s", {QStringLiteral("saw")}}) &&
-                      server.handleMessage({"/layer/Wave/spatial/rotation/anim/period", "f", {3}}) && e.layerAnim(wid, "rotation", &now) &&
-                      now.tracks[0].oscillator && now.tracks[0].wave == Engine::AnimWave::Saw && near(now.tracks[0].period, 3));
-                CHECK(server.handleMessage({"/layer/Wave/spatial/rotation/anim/wave", "s", {QStringLiteral("keys")}}) &&
-                      server.handleMessage({"/layer/Wave/spatial/rotation/anim/pause", "N", {}}) && e.layerAnim(wid, "rotation", &now) &&
-                      !now.tracks[0].oscillator && now.tracks[0].keys.size() == 3);
-                CHECK(!server.handleMessage({"/layer/Wave/spatial/rotation/anim/loop_mode", "s", {QStringLiteral("sideways")}}));
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/duration", "f", {6})) &&
+                      server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/loop_mode", "s", {QStringLiteral("ping-pong")})) &&
+                      e.layerAnim(wid, "rotation", &now) && near(now.duration, 6) && now.loop == pxtime::Loop::PingPong);
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/wave", "s", {QStringLiteral("saw")})) &&
+                      server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/period", "f", {3})) && e.layerAnim(wid, "rotation", &now) &&
+                      now.tracks[0].oscillating && now.tracks[0].oscillator.wave == pxtime::Wave::Saw && near(now.tracks[0].oscillator.period, 3));
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/wave", "s", {QStringLiteral("keys")})) &&
+                      server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/pause", "N", {})) && e.layerAnim(wid, "rotation", &now) &&
+                      !now.tracks[0].oscillating && now.tracks[0].keys.size() == 3);
+                CHECK(!server.handleMessage(oscMessage("/layer/Wave/spatial/rotation/anim/loop_mode", "s", {QStringLiteral("sideways")})));
                 {
                     Engine::Animation r;
                     e.layerAnim(wid, "rotation", &r);
                     r.duration = 4;
-                    r.loop = Engine::AnimLoop::Loop;
+                    r.loop = pxtime::Loop::Loop;
                     e.setLayerAnim(wid, "rotation", &r);
                 }
                 // Every number at its own address (the one of the timelines and the animations), and the ones that go
                 // together at their common address too; their limits are the declared ones
-                CHECK(server.handleMessage({"/layer/Wave/spatial/position/x", "f", {16}}) &&
-                      server.handleMessage({"/layer/Wave/spatial/position", "ff", {20, 10}}));
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/spatial/position/x", "f", {16})) &&
+                      server.handleMessage(oscMessage("/layer/Wave/spatial/position", "ff", {20, 10})));
                 {
                     double x = 0, y = 0;
                     e.animParamValue(wid, "position/x", &x);
                     e.animParamValue(wid, "position/y", &y);
                     CHECK(near(x, 20) && near(y, 10));
                 }
-                CHECK(server.handleMessage({"/layer/Wave/color/add", "fff", {0.1, 0.2, 0.3}}) &&
-                      server.handleMessage({"/layer/Wave/color/add/g", "f", {0.5}}) && near(L()->color.add[0], 0.1) &&
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/color/add", "fff", {0.1, 0.2, 0.3})) &&
+                      server.handleMessage(oscMessage("/layer/Wave/color/add/g", "f", {0.5})) && near(L()->color.add[0], 0.1) &&
                       near(L()->color.add[1], 0.5));
-                CHECK(server.handleMessage({"/layer/Wave/blend_mode", "s", {QStringLiteral("difference")}}) &&
+                CHECK(server.handleMessage(oscMessage("/layer/Wave/blend_mode", "s", {QStringLiteral("difference")})) &&
                       L()->blend == BlendMode::Difference);
                 int status = 0;
                 const QJsonObject op = QJsonDocument::fromJson(server.httpGet("/layer/Wave/opacity", &status)).object();
@@ -3653,7 +3681,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                   lj.value("anims").toArray().at(0).toObject().value("pinned").toBool());
             const int copy = e.duplicateLayer(e.indexOfId(wid));
             CHECK(copy >= 0 && e.layerAnims(e.layerId(copy)).size() == 2 &&
-                  e.layerAnims(e.layerId(copy))[0].tracks[0].layer == e.layerId(copy));
+                  e.layerAnims(e.layerId(copy))[0].tracks[0].holder == e.layerId(copy));
             e.removeLayer(copy);
             // In a snapshot: their settings and their transport. One that plays in both goes on (no restart), with the
             // snapshot's settings; one the snapshot does not have stops and stays; even with another source
@@ -3681,9 +3709,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 st["anims"] = an;
                 e.controlLayerAnim(wid, "rotation", A::Play);
                 e.applyLayers(QJsonArray{st}, 0.0);
-                CHECK(e.layerAnim(wid, "opacity", &now) && now.state == Engine::AnimState::Playing && near(now.speed, 2) &&
+                CHECK(e.layerAnim(wid, "opacity", &now) && now.state == pxtime::State::Playing && near(now.speed, 2) &&
                       now.clock >= clock0 - 1e-9);
-                CHECK(e.layerAnims(wid).size() == 2 && e.layerAnim(wid, "rotation", &now) && now.state == Engine::AnimState::Stopped);
+                CHECK(e.layerAnims(wid).size() == 2 && e.layerAnim(wid, "rotation", &now) && now.state == pxtime::State::Stopped);
                 // Paused where the snapshot has it, through a cut to another source
                 op["state"] = "paused";
                 op["clock"] = 0.25;
@@ -3692,21 +3720,21 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 st["source"] = QJsonObject{{"type", "image"}, {"path", tmp + "/redblue.png"}};
                 e.applyLayers(QJsonArray{st}, 0.0); // the layer is made again
                 CHECK(e.layer(e.indexOfId(wid))->type == SourceType::Image && e.layerAnims(wid).size() == 2 &&
-                      e.layerAnim(wid, "opacity", &now) && now.state == Engine::AnimState::Paused && near(now.clock, 0.25));
+                      e.layerAnim(wid, "opacity", &now) && now.state == pxtime::State::Paused && near(now.clock, 0.25));
                 e.controlLayerAnim(wid, "opacity", A::Play);
                 e.setLayerAnimOn(wid, "rotation", false);
             }
             CHECK(e.saveProject(tmp + "/anims.nyxmap", {}, &err));
             CHECK(e.loadProject(tmp + "/anims.nyxmap", nullptr, &err));
-            CHECK(e.layerAnims(wid).size() == 2 && e.layerAnim(wid, "opacity", &now) && now.state == Engine::AnimState::Playing &&
-                  near(now.speed, 2) && now.tracks[0].layer == wid && e.layerAnim(wid, "rotation", &now) &&
-                  !now.tracks[0].enabled && now.state == Engine::AnimState::Stopped && now.tracks[0].keys.size() == 3);
+            CHECK(e.layerAnims(wid).size() == 2 && e.layerAnim(wid, "opacity", &now) && now.state == pxtime::State::Playing &&
+                  near(now.speed, 2) && now.tracks[0].holder == wid && e.layerAnim(wid, "rotation", &now) &&
+                  !now.tracks[0].enabled && now.state == pxtime::State::Stopped && now.tracks[0].keys.size() == 3);
             e.removeLayer(e.indexOfId(wid));
             e.setFadesManual(false);
         }
         // A snapshot, then a timeline on one of its numbers: the timeline ends where it ends, the rest fades on
         {
-            using A = Engine::AnimAction;
+            using A = pxtime::Action;
             e.setFadesManual(true);
             auto near = [](double a, double b) { return std::abs(a - b) < 1e-3; };
             const quint64 lid = e.layerId(e.addLayer("Chained", V));
@@ -3721,10 +3749,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             Engine::Animation t;
             t.name = "Up";
             t.duration = 1;
-            t.loop = Engine::AnimLoop::Once;
-            Engine::AnimTrack tr;
-            tr.layer = lid;
-            tr.param = "opacity";
+            t.loop = pxtime::Loop::Once;
+            pxanim::Track tr;
+            tr.holder = lid;
+            tr.path = "opacity";
             tr.keys = {{0, 0.2, 0}, {1, 0.6, 0}};
             t.tracks = {tr};
             const quint64 tid = e.animation(e.addAnimation(t)).id;
@@ -3732,7 +3760,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             e.advanceFades(0.5);
             CHECK(near(L()->opacity, 0.4));
             e.advanceFades(1.0); // over
-            CHECK(near(L()->opacity, 0.6) && e.animation(e.indexOfAnimation(tid)).state == Engine::AnimState::Stopped);
+            CHECK(near(L()->opacity, 0.6) && e.animation(e.indexOfAnimation(tid)).state == pxtime::State::Stopped);
             e.advanceFades(1.0); // the snapshot's fade goes on, but not on the opacity any more
             CHECK(near(L()->opacity, 0.6) && L()->color.temp > 600 && L()->color.temp < 999);
             e.advanceFades(2.0);
@@ -3901,7 +3929,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         e.setFadesManual(true);
         auto params = [&](quint64 id) {
             QSet<QString> out;
-            for (const ParamInfo &i : e.parameters(id)) out.insert(i.path);
+            for (const ParamInfo &i : e.parameters(id)) out.insert(qs(i.path));
             return out;
         };
         const int vi = e.addLayer(QStringLiteral("Clip"));
@@ -5649,23 +5677,23 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(waitFor([&]{return e.audioOutput().spectrum().band(400,480)>.15f;}));
         CHECK(e.audioOutput().spectrum().band(6000,16000)<.01f);
         Interaction audioBand=Interaction::made(InteractionSource::Audio);
-        audioBand.audioLow=400;audioBand.audioHigh=480;audioBand.param="opacity";
+        audioBand.audioLow=400;audioBand.audioHigh=480;audioBand.path="opacity";
         audioBand.filters={InteractionStage::remap(0,1,.2,.8)};
         CHECK(e.setParameter(0,"opacity",.05)); // outside either expected range: missing routing cannot pass
         const auto audioMapping=e.addInteraction(audioBand);
-        Interaction duplicateBand=audioBand;duplicateBand.layer=e.layerId(e.addLayer("Band mapping target",e.layerCount()));
-        CHECK(e.setParameter(duplicateBand.layer,"opacity",.05));
+        Interaction duplicateBand=audioBand;duplicateBand.holder=e.layerId(e.addLayer("Band mapping target",e.layerCount()));
+        CHECK(e.setParameter(duplicateBand.holder,"opacity",.05));
         e.addInteraction(duplicateBand);
         // This area uses Engine::start(): only the render thread steps interactions.
         // Wait for the observable result, not an arbitrary sleep or renderFrame()
         // (the latter deliberately does nothing while the render thread is running).
         CHECK(waitFor([&]{const double v=e.parameterValue(0,"opacity").toDouble();return v>.28 && v<=.8;}));
-        CHECK(waitFor([&]{const double v=e.parameterValue(duplicateBand.layer,"opacity").toDouble();return v>.28 && v<=.8;}));
+        CHECK(waitFor([&]{const double v=e.parameterValue(duplicateBand.holder,"opacity").toDouble();return v>.28 && v<=.8;}));
         for(auto it:e.interactions())if(it.id==audioMapping){it.audioLow=6000;it.audioHigh=16000;CHECK(e.setInteraction(it));}
         CHECK(waitFor([&]{const double v=e.parameterValue(0,"opacity").toDouble();return v>=.2 && v<.22;}));
-        CHECK(e.parameterValue(duplicateBand.layer,"opacity").toDouble()>.28); // changing one route leaves its former duplicate intact
+        CHECK(e.parameterValue(duplicateBand.holder,"opacity").toDouble()>.28); // changing one route leaves its former duplicate intact
         e.setInteractions({});e.setParameter(0,"opacity",1.);
-        e.removeLayer(e.indexOfId(duplicateBand.layer));
+        e.removeLayer(e.indexOfId(duplicateBand.holder));
         settle(400); // let the stream settle before measuring the synchronization
         double worst = 0;
         for (int k = 0; k < 20; ++k) {
@@ -6246,7 +6274,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         { // what it shows, in seconds, whatever its source (Position is the free run's transport only)
             Engine::Lock lk(&e.mutex());
             const Parameter *p = e.layer(li)->parameter(QStringLiteral("tc/time"));
-            CHECK(p && p->value().toDouble() >= 3600.0 && p->value().toDouble() < 3601.0);
+            CHECK(p && pxs::convert::toVariant(p->value()).toDouble() >= 3600.0 && pxs::convert::toVariant(p->value()).toDouble() < 3601.0);
         }
         for (int k = 0; k < 3; ++k) e.renderFrame();
         CHECK(e.layerTimecodeStatus(li).startsWith("Free run"));
@@ -6288,7 +6316,6 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         for (TcRate r : {TcRate::Fps25, TcRate::Fps2997Df, TcRate::Fps30}) {
             ltc::Generator gen(48000);
             ltc::Decoder dec(48000);
-            dec.setRateHint(r);
             int64_t reads = 0;
             const int64_t start = Timecode{1, 0, 0, 0, r}.toFrames();
             auto clock = [&]() -> std::optional<TcReading> {
@@ -6584,7 +6611,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         clockA()->seek(200);
         e.recallSnapshot(1); // playing already: it goes on
         CHECK(clockA()->playing() && std::abs(clockA()->position() - 200) < 1e-6);
-        CHECK(param("tc/rewind")->setValue(QVariant()) && std::abs(clockA()->position()) < 1e-6);
+        CHECK(param("tc/rewind")->setValue(pxs::core::Value()) && std::abs(clockA()->position()) < 1e-6);
         // A new clock (its settings changed) keeps the transport
         clockA()->seek(42);
         clockA()->setPlaying(false);
@@ -6659,13 +6686,13 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         live.audioLow = 400;
         live.audioHigh = 480;
         live.filters = {InteractionStage::remap(0, 1, .2, .8)};
-        live.layer = e.layerId(e.addLayer(QStringLiteral("Live input target")));
-        live.param = QStringLiteral("opacity");
-        CHECK(Interaction::fromJson(live.toJson()).audioInput && !Interaction::fromJson(Interaction().toJson()).audioInput);
-        CHECK(live.label().startsWith(QStringLiteral("Audio in ")));
+        live.holder = e.layerId(e.addLayer(QStringLiteral("Live input target")));
+        live.path = ss(QStringLiteral("opacity"));
+        CHECK(interactionFromJson(interactionToJson(live)).audioInput && !interactionFromJson(interactionToJson(Interaction())).audioInput);
+        CHECK(interactionLabel(live).startsWith(QStringLiteral("Audio in ")));
         Interaction program = live;
         program.audioInput = false;
-        program.layer = e.layerId(e.addLayer(QStringLiteral("Program mix target")));
+        program.holder = e.layerId(e.addLayer(QStringLiteral("Program mix target")));
         e.addInteraction(live);
         e.addInteraction(program);
         std::vector<float> tone(2400);
@@ -6680,8 +6707,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(e.audioInput().spectrum().band(400, 480) > .15f && e.audioInput().spectrum().band(6000, 16000) < .01f);
         CHECK(e.audioInput().peak() > .4f);
         for (int k = 0; k < 5; ++k) e.renderFrame();
-        const double fromLive = e.parameterValue(live.layer, "opacity").toDouble();
-        const double fromProgram = e.parameterValue(program.layer, "opacity").toDouble();
+        const double fromLive = e.parameterValue(live.holder, "opacity").toDouble();
+        const double fromProgram = e.parameterValue(program.holder, "opacity").toDouble();
         CHECK(fromLive > .28 && fromLive <= .8);
         CHECK(fromProgram >= .2 && fromProgram < .22);
         e.setInteractions({});
@@ -6695,39 +6722,39 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         Interaction it = Interaction::made(InteractionSource::Midi);
         CHECK(it.takeover == Takeover::PickUp && Interaction::made(InteractionSource::Keyboard).takeover == Takeover::Jump);
         pxs::core::interaction::Processor pr;
-        CHECK(!pr.step(pxs::interaction::toCore(it), 0.016));
-        pr.input(pxs::interaction::toCore(it), 7.5);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
+        CHECK(!pr.step(it, 0.016));
+        pr.input(it, 7.5);
+        CHECK(near(*pr.step(it, 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
         it.filters = {InteractionStage::remap(0.2, 0.8, 0, 1)};
-        pr.input(pxs::interaction::toCore(it), 0.5);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.5));
-        pr.input(pxs::interaction::toCore(it), 0.95);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 1.0)); // beyond the range: held at its end
+        pr.input(it, 0.5);
+        CHECK(near(*pr.step(it, 0.016), 0.5));
+        pr.input(it, 0.95);
+        CHECK(near(*pr.step(it, 0.016), 1.0)); // beyond the range: held at its end
         it.filters = {InteractionStage::remap(0, 1, 100, 300)};
-        pr.input(pxs::interaction::toCore(it), 0.25);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 150)); // into the target's units
+        pr.input(it, 0.25);
+        CHECK(near(*pr.step(it, 0.016), 150)); // into the target's units
         it.filters = {InteractionStage::remap(0, 1, 1, 0)};
-        pr.input(pxs::interaction::toCore(it), 0.25);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.75)); // either way round
+        pr.input(it, 0.25);
+        CHECK(near(*pr.step(it, 0.016), 0.75)); // either way round
         it.filters.clear();
         it.master = 0.5;
-        pr.input(pxs::interaction::toCore(it), 0.8);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.4));
+        pr.input(it, 0.8);
+        CHECK(near(*pr.step(it, 0.016), 0.4));
         it.master = 1;
         InteractionStage inverted = InteractionStage::made(InteractionFilter::Curve); // an inverted curve
-        inverted.curve.keys[0].v = 1;
-        inverted.curve.keys[1].v = 0;
+        inverted.curve[0].v = 1;
+        inverted.curve[1].v = 0;
         it.filters = {inverted};
-        pr.input(pxs::interaction::toCore(it), 0.25);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.75));
+        pr.input(it, 0.25);
+        CHECK(near(*pr.step(it, 0.016), 0.75));
         it.filters.clear();
         // Toggle: up past its threshold flips
         it.filters = {InteractionStage::made(InteractionFilter::Toggle)};
         pxs::core::interaction::Processor tg;
         std::vector<double> outs;
         for (double x : {1.0, 0.0, 1.0, 0.0, 0.3, 1.0}) {
-            tg.input(pxs::interaction::toCore(it), x);
-            outs.push_back(*tg.step(pxs::interaction::toCore(it), 0.016));
+            tg.input(it, x);
+            outs.push_back(*tg.step(it, 0.016));
         }
         CHECK(outs == std::vector<double>({1, 1, 0, 0, 0, 1}));
         it.filters.clear();
@@ -6739,12 +6766,12 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             s.b = b;
             x.filters = {s};
             pxs::core::interaction::Processor q;
-            q.input(pxs::interaction::toCore(x), 0);
-            for (int k = 0; k < 120; ++k) q.step(pxs::interaction::toCore(x), 1.0 / 60); // at rest for two seconds
-            q.input(pxs::interaction::toCore(x), 1);
+            q.input(x, 0);
+            for (int k = 0; k < 120; ++k) q.step(x, 1.0 / 60); // at rest for two seconds
+            q.input(x, 1);
             double y = 0, top = 0;
             for (double t = 0; t < seconds; t += 1.0 / 60) {
-                y = *q.step(pxs::interaction::toCore(x), 1.0 / 60);
+                y = *q.step(x, 1.0 / 60);
                 top = std::max(top, y);
             }
             if (peak) *peak = top;
@@ -6760,23 +6787,23 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // Pick-up: the target at 0.5 is left alone until the controller meets it
         Interaction pu = Interaction::made(InteractionSource::Midi);
         pxs::core::interaction::TargetState ts;
-        CHECK(!ts.numberToWrite(pxs::interaction::toCore(pu), 0.1, 0.5, 0.01) && !ts.numberToWrite(pxs::interaction::toCore(pu), 0.3, 0.5, 0.01));
-        CHECK(ts.numberToWrite(pxs::interaction::toCore(pu), 0.6, 0.5, 0.01) && near(*ts.written, 0.6)); // crossed it
-        CHECK(ts.numberToWrite(pxs::interaction::toCore(pu), 0.7, 0.6, 0.01) && near(*ts.written, 0.7));
-        CHECK(!ts.numberToWrite(pxs::interaction::toCore(pu), 0.75, 0.2, 0.01)); // moved elsewhere (a snapshot): let go again
+        CHECK(!ts.numberToWrite(pu, 0.1, 0.5, 0.01) && !ts.numberToWrite(pu, 0.3, 0.5, 0.01));
+        CHECK(ts.numberToWrite(pu, 0.6, 0.5, 0.01) && near(*ts.written, 0.6)); // crossed it
+        CHECK(ts.numberToWrite(pu, 0.7, 0.6, 0.01) && near(*ts.written, 0.7));
+        CHECK(!ts.numberToWrite(pu, 0.75, 0.2, 0.01)); // moved elsewhere (a snapshot): let go again
         Interaction jp = Interaction::made(InteractionSource::Keyboard);
         pxs::core::interaction::TargetState tj;
-        CHECK(tj.numberToWrite(pxs::interaction::toCore(jp), 0.1, 0.5, 0.01) && near(*tj.written, 0.1));
+        CHECK(tj.numberToWrite(jp, 0.1, 0.5, 0.01) && near(*tj.written, 0.1));
         // A file and back
         it.name = "Fader";
         it.midiPort = "nanoKONTROL";
         it.midiChannel = 3;
         it.midiNumber = 14;
         it.filters = {InteractionStage::made(InteractionFilter::Damper)};
-        it.layer = 42;
-        it.param = "opacity";
-        const Interaction back = Interaction::fromJson(it.toJson());
-        CHECK(back.toJson() == it.toJson() && back.midiPort == "nanoKONTROL" && back.filters.size() == 1 &&
+        it.holder = 42;
+        it.path = "opacity";
+        const Interaction back = interactionFromJson(interactionToJson(it));
+        CHECK(interactionToJson(back) == interactionToJson(it) && back.midiPort == "nanoKONTROL" && back.filters.size() == 1 &&
               back.filters[0].kind == InteractionFilter::Damper);
     }
     // In the engine: MIDI, a key, OSC and another value drive the show's values, each frame
@@ -6798,8 +6825,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         Interaction fader = Interaction::made(InteractionSource::Midi);
         fader.midiChannel = 1;
         fader.midiNumber = 7;
-        fader.layer = a;
-        fader.param = "opacity";
+        fader.holder = a;
+        fader.path = "opacity";
         fader.takeover = Takeover::Jump;
         const quint64 f = e.addInteraction(fader);
         CHECK(e.interactions().size() == 1 && e.interactions()[0].id == f && e.interactions()[0].name == "Interaction 1");
@@ -6863,13 +6890,13 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         Interaction key = Interaction::made(InteractionSource::Keyboard);
         key.key = "Space";
         key.filters = {InteractionStage::made(InteractionFilter::Toggle)};
-        key.layer = a;
-        key.param = "fx/enable";
+        key.holder = a;
+        key.path = "fx/enable";
         e.addInteraction(key);
         auto press = [&](const QString &k, double v) {
             InteractionEvent ev;
             ev.source = InteractionSource::Keyboard;
-            ev.address = k;
+            ev.address = ss(k);
             ev.value = v;
             e.feedInteraction(ev);
         };
@@ -6895,12 +6922,12 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         osc.oscArgument = 1;
         osc.takeover = Takeover::Jump;
         osc.filters = {InteractionStage::remap(0, 100, 0, 1)};
-        osc.layer = b;
-        osc.param = "opacity";
+        osc.holder = b;
+        osc.path = "opacity";
         e.addInteraction(osc);
         osc::Message m;
         m.address = "/fader/1";
-        m.args = {QVariant(5), QVariant(40.0)};
+        setArgs(m, {QVariant(5), QVariant(40.0)});
         server.handleMessage(m);
         e.renderFrame();
         CHECK(std::abs(opacity(b) - 0.4) < 1e-6);
@@ -6909,7 +6936,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             osc::Message tagged;
             tagged.address = "/fader/1";
             tagged.types = "it";
-            tagged.args = {QVariant(5), QVariant(qlonglong(1) << 62)};
+            setArgs(tagged, {QVariant(5), QVariant(qlonglong(1) << 62)});
             server.handleMessage(tagged);
             e.renderFrame();
             CHECK(std::abs(opacity(b) - 0.4) < 1e-6);
@@ -6924,18 +6951,18 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         };
         CHECK(e.setParameter(colorLayer, "param/color/a", 0.75));
         Interaction color = Interaction::made(InteractionSource::Osc);
-        color.oscAddress = QStringLiteral("/chataigne/color");
-        color.layer = colorLayer;
-        color.param = QStringLiteral("param/color"); // the natural group address
+        color.oscAddress = ss(QStringLiteral("/chataigne/color"));
+        color.holder = colorLayer;
+        color.path = ss(QStringLiteral("param/color")); // the natural group address
         color.takeover = Takeover::Jump;
         CHECK(!color.colorMapAlpha);
         color.id = e.addInteraction(color);
-        CHECK(!Interaction::fromJson(color.toJson()).colorMapAlpha); // old projects default to preserving alpha
+        CHECK(!interactionFromJson(interactionToJson(color)).colorMapAlpha); // old projects default to preserving alpha
 
         osc::Message colorMessage;
         colorMessage.address = color.oscAddress;
-        colorMessage.types = QStringLiteral("f");
-        colorMessage.args = {QVariant(0.25)};
+        colorMessage.types = ss(QStringLiteral("f"));
+        setArgs(colorMessage, {QVariant(0.25)});
         server.handleMessage(colorMessage);
         e.renderFrame();
         CHECK(std::abs(component("r") - 0.25) < 1e-6 &&
@@ -6943,8 +6970,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
               std::abs(component("b") - 0.25) < 1e-6 &&
               std::abs(component("a") - 0.75) < 1e-6);
 
-        colorMessage.types = QStringLiteral("fff");
-        colorMessage.args = {QVariant(0.1), QVariant(0.6), QVariant(0.9)};
+        colorMessage.types = ss(QStringLiteral("fff"));
+        setArgs(colorMessage, {QVariant(0.1), QVariant(0.6), QVariant(0.9)});
         server.handleMessage(colorMessage);
         e.renderFrame();
         CHECK(std::abs(component("r") - 0.1) < 1e-6 &&
@@ -6954,8 +6981,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
 
         // Even if a sender includes an unused fourth value of ZERO, alpha is
         // kept unless explicitly mapped (common with Chataigne / OSC color).
-        colorMessage.types = QStringLiteral("ffff");
-        colorMessage.args = {QVariant(0.8), QVariant(0.2), QVariant(0.4), QVariant(0.0)};
+        colorMessage.types = ss(QStringLiteral("ffff"));
+        setArgs(colorMessage, {QVariant(0.8), QVariant(0.2), QVariant(0.4), QVariant(0.0)});
         server.handleMessage(colorMessage);
         e.renderFrame();
         CHECK(std::abs(component("r") - 0.8) < 1e-6 &&
@@ -6964,9 +6991,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
               std::abs(component("a") - 0.75) < 1e-6);
 
         // Decode from real native OSC bytes (r = 0xRRGGBBAA).
-        colorMessage.types = QStringLiteral("r");
-        colorMessage.args = {QVariant(qlonglong(0x3366CC00))};
-        CHECK(server.handlePacket(osc::encode(colorMessage)) == 0);
+        colorMessage.types = ss(QStringLiteral("r"));
+        setArgs(colorMessage, {QVariant(qlonglong(0x3366CC00))});
+        CHECK(server.handlePacket(oscPacket(colorMessage)) == 0);
         e.renderFrame();
         CHECK(std::abs(component("r") - 0x33 / 255.0) < 1e-6 &&
               std::abs(component("g") - 0x66 / 255.0) < 1e-6 &&
@@ -6975,25 +7002,25 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
 
         // Opt-in must be stored in projects and snapshot state.
         color.colorMapAlpha = true;
-        CHECK(Interaction::fromJson(color.toJson()).colorMapAlpha);
-        CHECK(Interaction::fromJson(color.stateJson()).colorMapAlpha);
+        CHECK(interactionFromJson(interactionToJson(color)).colorMapAlpha);
+        CHECK(interactionFromJson(interactionToJson(color)).colorMapAlpha);
         CHECK(e.setInteraction(color));
-        colorMessage.types = QStringLiteral("ffff");
-        colorMessage.args = {QVariant(0.8), QVariant(0.2), QVariant(0.4), QVariant(0.0)};
+        colorMessage.types = ss(QStringLiteral("ffff"));
+        setArgs(colorMessage, {QVariant(0.8), QVariant(0.2), QVariant(0.4), QVariant(0.0)});
         server.handleMessage(colorMessage);
         e.renderFrame();
         CHECK(std::abs(component("a")) < 1e-6); // deliberately mapped zero alpha
-        colorMessage.types = QStringLiteral("r");
-        colorMessage.args = {QVariant(qlonglong(0x3366CC80))};
-        CHECK(server.handlePacket(osc::encode(colorMessage)) == 0);
+        colorMessage.types = ss(QStringLiteral("r"));
+        setArgs(colorMessage, {QVariant(qlonglong(0x3366CC80))});
+        CHECK(server.handlePacket(oscPacket(colorMessage)) == 0);
         e.renderFrame();
         CHECK(std::abs(component("a") - 0x80 / 255.0) < 1e-6);
 
         // Turning it off again immediately preserves alpha on further RGBA packets.
         color.colorMapAlpha = false;
         CHECK(e.setInteraction(color));
-        colorMessage.args = {QVariant(qlonglong(0x3366CC00))};
-        CHECK(server.handlePacket(osc::encode(colorMessage)) == 0);
+        setArgs(colorMessage, {QVariant(qlonglong(0x3366CC00))});
+        CHECK(server.handlePacket(oscPacket(colorMessage)) == 0);
         e.renderFrame();
         CHECK(std::abs(component("a") - 0x80 / 255.0) < 1e-6);
 
@@ -7008,49 +7035,49 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             };
             const QString native = QStringLiteral("/layer/Chataigne/source/param/color");
             osc::Message direct;
-            direct.address = native;
+            direct.address = ss(native);
             // No interaction: the address writes RGBA directly (its public API), bytes read as 0..255
-            direct.types = QStringLiteral("iiii");
-            direct.args = {QVariant(255), QVariant(0), QVariant(51), QVariant(204)};
+            direct.types = ss(QStringLiteral("iiii"));
+            setArgs(direct, {QVariant(255), QVariant(0), QVariant(51), QVariant(204)});
             CHECK(server.handleMessage(direct));
             CHECK(std::abs(ch("r") - 1.0) < 1e-6 && std::abs(ch("g")) < 1e-6 &&
                   std::abs(ch("b") - 0.2) < 1e-6 && std::abs(ch("a") - 0.8) < 1e-6);
-            direct.types = QStringLiteral("ffff");
-            direct.args = {QVariant(0.5), QVariant(0.5), QVariant(0.5), QVariant(0.6)};
+            direct.types = ss(QStringLiteral("ffff"));
+            setArgs(direct, {QVariant(0.5), QVariant(0.5), QVariant(0.5), QVariant(0.6)});
             CHECK(server.handleMessage(direct) && std::abs(ch("a") - 0.6) < 1e-6);
 
             Interaction own = Interaction::made(InteractionSource::Osc);
-            own.oscAddress = native;
-            own.layer = cl;
-            own.param = QStringLiteral("param/color");
+            own.oscAddress = ss(native);
+            own.holder = cl;
+            own.path = ss(QStringLiteral("param/color"));
             own.takeover = Takeover::Jump;
             own.id = e.addInteraction(own);
             CHECK(e.oscAddressClaimed(native) && !e.oscAddressClaimed(native + "/r"));
             // Chataigne's RGBA with an unused alpha of 0: RGB follows, alpha stays (Map alpha off)
-            direct.args = {QVariant(0.1), QVariant(0.2), QVariant(0.3), QVariant(0.0)};
+            setArgs(direct, {QVariant(0.1), QVariant(0.2), QVariant(0.3), QVariant(0.0)});
             CHECK(!server.handleMessage(direct)); // nothing written directly
             CHECK(std::abs(ch("a") - 0.6) < 1e-6); // not even before the frame
             e.renderFrame();
             CHECK(std::abs(ch("r") - 0.1) < 1e-6 && std::abs(ch("g") - 0.2) < 1e-6 &&
                   std::abs(ch("b") - 0.3) < 1e-6 && std::abs(ch("a") - 0.6) < 1e-6);
             // The same as raw bytes, and as OSC 'r'
-            CHECK(server.handlePacket(osc::encode(direct)) == 0);
-            direct.types = QStringLiteral("r");
-            direct.args = {QVariant(qlonglong(0x3366CC00))};
-            CHECK(server.handlePacket(osc::encode(direct)) == 0);
+            CHECK(server.handlePacket(oscPacket(direct)) == 0);
+            direct.types = ss(QStringLiteral("r"));
+            setArgs(direct, {QVariant(qlonglong(0x3366CC00))});
+            CHECK(server.handlePacket(oscPacket(direct)) == 0);
             e.renderFrame();
             CHECK(std::abs(ch("r") - 0x33 / 255.0) < 1e-6 && std::abs(ch("a") - 0.6) < 1e-6);
             // Bytes reach the interaction as they reach the native address: 0..255
-            direct.types = QStringLiteral("iiii");
-            direct.args = {QVariant(0), QVariant(255), QVariant(0), QVariant(0)};
+            direct.types = ss(QStringLiteral("iiii"));
+            setArgs(direct, {QVariant(0), QVariant(255), QVariant(0), QVariant(0)});
             CHECK(!server.handleMessage(direct));
             e.renderFrame();
             CHECK(std::abs(ch("g") - 1.0) < 1e-6 && std::abs(ch("r")) < 1e-6 && std::abs(ch("a") - 0.6) < 1e-6);
             // Map alpha on: the zero alpha is meant, it is applied — by the interaction, still the only writer
             own.colorMapAlpha = true;
             CHECK(e.setInteraction(own));
-            direct.types = QStringLiteral("ffff");
-            direct.args = {QVariant(0.4), QVariant(0.4), QVariant(0.4), QVariant(0.0)};
+            direct.types = ss(QStringLiteral("ffff"));
+            setArgs(direct, {QVariant(0.4), QVariant(0.4), QVariant(0.4), QVariant(0.0)});
             CHECK(!server.handleMessage(direct));
             e.renderFrame();
             CHECK(std::abs(ch("a")) < 1e-6);
@@ -7058,10 +7085,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             own.enabled = false;
             CHECK(e.setInteraction(own));
             CHECK(!e.oscAddressClaimed(native));
-            direct.args = {QVariant(0.4), QVariant(0.4), QVariant(0.4), QVariant(0.9)};
+            setArgs(direct, {QVariant(0.4), QVariant(0.4), QVariant(0.4), QVariant(0.9)});
             CHECK(server.handleMessage(direct) && std::abs(ch("a") - 0.9) < 1e-6);
             // A scalar of the same layer, not listened to, is still written directly
-            CHECK(server.handleMessage({"/layer/Chataigne/opacity", "f", {0.5}}));
+            CHECK(server.handleMessage(oscMessage("/layer/Chataigne/opacity", "f", {0.5})));
             e.setInteractions({});
         }
 
@@ -7071,17 +7098,17 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             e.setInteractions({});
             CHECK(e.setParameter(colorLayer, "param/color/a", 0.75));
             Interaction chain = Interaction::made(InteractionSource::Osc);
-            chain.oscAddress = QStringLiteral("/chataigne/chain");
-            chain.layer = colorLayer;
-            chain.param = QStringLiteral("param/color");
+            chain.oscAddress = ss(QStringLiteral("/chataigne/chain"));
+            chain.holder = colorLayer;
+            chain.path = ss(QStringLiteral("param/color"));
             chain.takeover = Takeover::Jump;
             chain.filters = {InteractionStage::remap(0, 1, 0.2, 0.6)};
             chain.id = e.addInteraction(chain);
             osc::Message cm;
             cm.address = chain.oscAddress;
-            cm.types = QStringLiteral("fff");
+            cm.types = ss(QStringLiteral("fff"));
             auto send = [&](double r, double g, double b) {
-                cm.args = {QVariant(r), QVariant(g), QVariant(b)};
+                setArgs(cm, {QVariant(r), QVariant(g), QVariant(b)});
                 server.handleMessage(cm);
                 e.renderFrame();
             };
@@ -7095,19 +7122,19 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             chain.master = 0.5;
             chain.colorMapAlpha = true;
             CHECK(e.setInteraction(chain));
-            cm.types = QStringLiteral("ffff");
-            cm.args = {QVariant(1.0), QVariant(1.0), QVariant(1.0), QVariant(1.0)};
+            cm.types = ss(QStringLiteral("ffff"));
+            setArgs(cm, {QVariant(1.0), QVariant(1.0), QVariant(1.0), QVariant(1.0)});
             server.handleMessage(cm);
             e.renderFrame();
             CHECK(rgbNear(0.5, 0.5, 0.5) && std::abs(component("a") - 1.0) < 1e-6); // master on RGB, not on alpha
             chain.master = 1;
             chain.colorMapAlpha = false;
             InteractionStage inverted = InteractionStage::made(InteractionFilter::Curve);
-            inverted.curve.keys[0].v = 1; // inverted: 0 → 1, 1 → 0
-            inverted.curve.keys[1].v = 0;
+            inverted.curve[0].v = 1; // inverted: 0 → 1, 1 → 0
+            inverted.curve[1].v = 0;
             chain.filters = {inverted};
             CHECK(e.setInteraction(chain));
-            cm.types = QStringLiteral("fff");
+            cm.types = ss(QStringLiteral("fff"));
             send(0.25, 0.5, 1.0); // the curve, per channel
             CHECK(rgbNear(0.75, 0.5, 0.0, 1e-3));
             // A filter: every channel smoothed by its own state, together
@@ -7152,15 +7179,15 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // composite colors; only the selected component is changed.
         e.setInteractions({});
         Interaction green = Interaction::made(InteractionSource::Osc);
-        green.oscAddress = QStringLiteral("/chataigne/components");
+        green.oscAddress = ss(QStringLiteral("/chataigne/components"));
         green.oscArgument = 1;
-        green.layer = colorLayer;
-        green.param = QStringLiteral("param/color/g");
+        green.holder = colorLayer;
+        green.path = ss(QStringLiteral("param/color/g"));
         green.takeover = Takeover::Jump;
         e.addInteraction(green);
         colorMessage.address = green.oscAddress;
-        colorMessage.types = QStringLiteral("fff");
-        colorMessage.args = {QVariant(0.2), QVariant(0.7), QVariant(0.4)};
+        colorMessage.types = ss(QStringLiteral("fff"));
+        setArgs(colorMessage, {QVariant(0.2), QVariant(0.7), QVariant(0.4)});
         server.handleMessage(colorMessage);
         e.renderFrame();
         CHECK(std::abs(component("g") - 0.7) < 1e-6 &&
@@ -7169,10 +7196,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // Internal: B's opacity follows A's, inverted
         e.setInteractions({});
         Interaction link = Interaction::made(InteractionSource::Internal);
-        link.sourceLayer = a;
-        link.sourceParam = "opacity";
-        link.layer = b;
-        link.param = "opacity";
+        link.sourceHolder = a;
+        link.sourcePath = "opacity";
+        link.holder = b;
+        link.path = "opacity";
         link.filters = {InteractionStage::remap(0, 1, 1, 0)};
         e.addInteraction(link);
         CHECK(e.setParameter(a, "opacity", 0.3));
@@ -7186,13 +7213,13 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         {
             const std::vector<Interaction> before = e.interactions(); // what the next checks expect
             Interaction link2 = Interaction::made(InteractionSource::Internal);
-            link2.sourceLayer = a;
-            link2.sourceParam = "add"; // the three of add/r, add/g, add/b
-            link2.layer = colorLayer;
-            link2.param = "param/color";
+            link2.sourceHolder = a;
+            link2.sourcePath = "add"; // the three of add/r, add/g, add/b
+            link2.holder = colorLayer;
+            link2.path = "param/color";
             InteractionStage inverted2 = InteractionStage::made(InteractionFilter::Curve);
-            inverted2.curve.keys[0].v = 1; // inverted: 0 → 1, 1 → 0
-            inverted2.curve.keys[1].v = 0;
+            inverted2.curve[0].v = 1; // inverted: 0 → 1, 1 → 0
+            inverted2.curve[1].v = 0;
             link2.filters = {inverted2};
             CHECK(e.addInteraction(link2) != 0);
             CHECK(e.setParameter(a, "add/r", 0.2) && e.setParameter(a, "add/g", 0.5) && e.setParameter(a, "add/b", 1.0));
@@ -7231,7 +7258,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(e.interactions().empty());
         CHECK(e.loadProject(tmp + "/interactions.nyxmap", nullptr, &err));
         CHECK(e.interactions().size() == 1 && e.interactions()[0].source == InteractionSource::Internal &&
-              e.interactions()[0].sourceLayer == a && e.interactions()[0].layer == b &&
+              e.interactions()[0].sourceHolder == a && e.interactions()[0].holder == b &&
               e.interactions()[0].filters.size() == 1 && e.interactions()[0].filters[0].c == 1);
         CHECK(e.addInteraction(Interaction::made(InteractionSource::Keyboard)) > e.interactions()[0].id);
     }
@@ -7242,8 +7269,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         Interaction fader = Interaction::made(InteractionSource::Midi);
         fader.midiChannel = 1;
         fader.midiNumber = 7;
-        fader.layer = a;
-        fader.param = "opacity";
+        fader.holder = a;
+        fader.path = "opacity";
         fader.takeover = Takeover::Jump;
         fader.filters = {InteractionStage::remap(0, 1, 0, 1)};
         const quint64 f = e.addInteraction(fader);
@@ -7296,7 +7323,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         const quint64 k = e.addInteraction(later);
         e.recallSnapshot(e.snapshotCount() - 1);
         CHECK(!value(f).enabled && std::abs(value(f).master - 0.7) < 1e-9 && !value(k).enabled);
-        CHECK(value(f).midiNumber == 7 && value(f).param == "opacity"); // its source and target stay
+        CHECK(value(f).midiNumber == 7 && value(f).path == "opacity"); // its source and target stay
         // Off: the controller moves nothing
         ev.value = 0.2;
         e.feedInteraction(ev);
@@ -7304,10 +7331,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(std::abs(e.parameterValue(a, "opacity").toDouble() - 0.4) < 1e-6);
         // An interaction can drive another's master level (Internal)
         Interaction link = Interaction::made(InteractionSource::Internal);
-        link.sourceLayer = a;
-        link.sourceParam = "opacity";
-        link.layer = 0;
-        link.param = master;
+        link.sourceHolder = a;
+        link.sourcePath = "opacity";
+        link.holder = 0;
+        link.path = ss(master);
         e.addInteraction(link);
         CHECK(e.setParameter(a, "opacity", 0.25));
         e.renderFrame();
@@ -7327,7 +7354,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             OscServer server(&e);
             osc::Message m;
             m.address = "/interaction/Fader_1/master";
-            m.args = {QVariant(0.6)};
+            m.types = "d";
+            setArgs(m, {QVariant(0.6)});
             CHECK(server.handleMessage(m) && std::abs(value(f).master - 0.6) < 1e-9);
         }
 
@@ -7364,7 +7392,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(e.parameterValue(0, pre + "source/kind").toString() == "midi");
         CHECK(e.parameterValue(0, pre + "target").toString() == QStringLiteral("%1:opacity").arg(a));
         CHECK(e.setParameter(0, pre + "source/midi/number", 9) && value(f).midiNumber == 9);
-        CHECK(e.setParameter(0, pre + "target", QStringLiteral("%1:scale").arg(a)) && value(f).param == "scale");
+        CHECK(e.setParameter(0, pre + "target", QStringLiteral("%1:scale").arg(a)) && value(f).path == "scale");
         CHECK(e.setParameter(0, pre + "name", "Knob") && value(f).name == "Knob");
         CHECK(e.setParameter(0, pre + "source/kind", "osc") && value(f).source == InteractionSource::Osc);
         CHECK(e.setParameter(0, pre + "source/osc/address", "/knob") && value(f).oscAddress == "/knob");
@@ -7380,7 +7408,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(value(f).id == 0);
         e.recallSnapshot(e.snapshotCount() - 1);
         CHECK(value(f).id == f && value(f).name == "Fader 1" && value(f).source == InteractionSource::Midi &&
-              value(f).midiChannel == 1 && value(f).midiNumber == 7 && value(f).layer == a && value(f).param == "opacity");
+              value(f).midiChannel == 1 && value(f).midiNumber == 7 && value(f).holder == a && value(f).path == "opacity");
         ev.value = 0.5;
         ev.number = 7;
         e.feedInteraction(ev);
@@ -7395,7 +7423,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         e.removeInteraction(f);
         e.recallPreset(e.presetCount() - 1);
         CHECK(value(f).id == f && value(f).name == "Fader 1" && value(f).source == InteractionSource::Midi &&
-              value(f).midiNumber == 7 && value(f).layer == a && value(f).param == "opacity");
+              value(f).midiNumber == 7 && value(f).holder == a && value(f).path == "opacity");
         const quint64 next = e.addInteraction(Interaction::made(InteractionSource::Keyboard));
         CHECK(next > f && next != k); // ids go on after the one made again
         // Made after a snapshot: switched off by its recall (one holding none switches them all off)
@@ -7499,7 +7527,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
                 Engine::Lock lk(&e.mutex());
                 e.layer(A())->viewportOpacity[vp] = 0.4f;
             }
-            Engine::Animation pulse = e.makeLayerAnim(idA, "opacity", int(Engine::AnimWave::Sine));
+            Engine::Animation pulse = e.makeLayerAnim(idA, "opacity", int(pxtime::Wave::Sine));
             e.setLayerAnims(idA, {pulse});
             const QJsonObject more = e.layerJson(A());
             unsigned rev = 0;
@@ -7522,8 +7550,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(e.applyLayerParts(B(), more, Engine::PartAnimations));
             {
                 Engine::Lock lk(&e.mutex());
-                CHECK(e.layer(B())->anims.size() == 1 && e.layer(B())->anims[0].tracks.front().param == "opacity" &&
-                      e.layer(B())->anims[0].tracks.front().layer == idB);
+                CHECK(e.layer(B())->anims.size() == 1 && e.layer(B())->anims[0].tracks.front().path == "opacity" &&
+                      e.layer(B())->anims[0].tracks.front().holder == idB);
             }
             CHECK(Engine::partOf("in") == Engine::PartTransport && Engine::partOf("volume") == Engine::PartTransport &&
                   Engine::partOf("text/content") == Engine::PartSource && (Engine::PartAll & Engine::PartMasks));

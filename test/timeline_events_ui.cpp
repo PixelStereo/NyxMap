@@ -28,11 +28,11 @@ int main(int argc, char **argv)
     engine.layer(layer)->type = SourceType::Text; // state/UI tests do not allocate GPU sources
     const quint64 id = engine.layerId(layer);
 
-    AnimTrack events;
-    events.layer = id;
-    events.param = "rewind";
-    events.interpolate = events.hold = false;
-    events.keys = {AnimKey{1, 0, 0}};
+    pxanim::Track events;
+    events.holder = id;
+    events.path = "rewind";
+    events.mode = pxanim::Mode::Events;
+    events.keys = {pxtime::Key{1, 0, 0}};
     Animation timeline;
     timeline.name = "Events";
     timeline.duration = 4;
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
         app.processEvents();
         auto k = keys();
         check(k.size() == 2 && std::abs(k[1].t - 3) < .05, "a click adds a flag where it is");
-        check(engine.animation(engine.indexOfAnimation(aid)).tracks.front().flags(), "the track stays an event track");
+        check(engine.animation(engine.indexOfAnimation(aid)).tracks.front().isEvents(), "the track stays an event track");
         undo.undo();
         app.processEvents();
         check(keys().size() == 1, "adding a flag is one undo step");
@@ -77,11 +77,11 @@ int main(int argc, char **argv)
         check(k.size() == 1 && std::abs(k[0].t - 3) < .05, "Delete removes the selected flag");
     }
     // A flag that sets a switch (Layer › Visible): it shows its value, a new one sets the other state
-    AnimTrack visible;
-    visible.layer = id;
-    visible.param = "enable";
-    visible.interpolate = visible.hold = false;
-    visible.keys = {AnimKey{1, 0, 0}};
+    pxanim::Track visible;
+    visible.holder = id;
+    visible.path = "enable";
+    visible.mode = pxanim::Mode::Events;
+    visible.keys = {pxtime::Key{1, 0, 0}};
     Animation sets;
     sets.name = "Sets";
     sets.duration = 4;
@@ -129,14 +129,14 @@ int main(int argc, char **argv)
         const int index = engine.indexOfAnimation(sid);
         auto edited = engine.animation(index);
         auto &target = edited.tracks.front();
-        const auto output = InteractionOutput::fromPath(target.param);
-        check(!target.flags() && target.layer == 0 && output.destination.toULongLong() == deviceId && output.address == "/light/dimmer",
+        const auto output = InteractionOutput::fromPath(qs(target.path));
+        check(!target.isEvents() && target.holder == 0 && output.destination.toULongLong() == deviceId && output.address == "/light/dimmer",
               "selecting a device creates a scalar track with its complete address");
-        target.keys = {AnimKey{0, 128, 3}};
+        target.keys = {pxtime::Key{0, 128, 3}};
         engine.setAnimation(index, edited);
-        engine.controlAnimation(sid, AnimAction::Play);
+        engine.controlAnimation(sid, pxtime::Action::Play);
         double value = 0;
-        check(engine.animParamValue(0, target.param, &value) && value == 128, "the timeline drives the device in native DMX units");
+        check(engine.animParamValue(0, qs(target.path), &value) && value == 128, "the timeline drives the device in native DMX units");
     }
     std::printf("timeline_events_ui: %d failures\n", failures);
     return failures ? 1 : 0;

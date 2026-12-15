@@ -1959,9 +1959,9 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
     {
         QSet<QString> known;
         for (const ParamInfo &i : m_engine->parameters(id))
-            if (params.contains(i.path)) {
+            if (params.contains(qs(i.path))) {
                 list.push_back(i);
-                known.insert(i.path);
+                known.insert(qs(i.path));
             }
         QStringList rest;
         for (auto it = params.constBegin(); it != params.constEnd(); ++it)
@@ -1969,7 +1969,7 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
         std::sort(rest.begin(), rest.end());
         for (const QString &path : rest) {
             ParamInfo i;
-            i.path = i.label = path;
+            i.path = i.label = ss(path);
             const QJsonValue v = params.value(path);
             i.type = v.isBool() ? ParamInfo::Type::Bool : v.isDouble() ? ParamInfo::Type::Float : ParamInfo::Type::Text;
             i.ramp = v.isDouble() ? ParamInfo::Ramp::Linear : ParamInfo::Ramp::Cut;
@@ -1980,8 +1980,8 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
     }
     static const QString kSep = QStringLiteral(" › ");
     auto categoryOf = [](const ParamInfo &i) {
-        const int cut = i.label.lastIndexOf(kSep);
-        return cut < 0 ? QString() : i.label.left(cut);
+        const int cut = qs(i.label).lastIndexOf(kSep);
+        return cut < 0 ? QString() : qs(i.label).left(cut);
     };
     auto parentOf = [](const QString &path) {
         const int cut = path.lastIndexOf('/');
@@ -1992,7 +1992,7 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
     for (const ParamInfo &i : list) {
         QString c = categoryOf(i);
         while (!c.isEmpty()) {
-            pathsIn[c] << i.path;
+            pathsIn[c] << qs(i.path);
             const int cut = c.lastIndexOf(kSep);
             c = cut < 0 ? QString() : c.left(cut);
         }
@@ -2023,14 +2023,14 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
     };
     // The values of one address together ("position": x y), unless that is their whole category's
     QHash<QString, int> siblings; // category + address → how many values
-    for (const ParamInfo &i : list) ++siblings[categoryOf(i) + '\n' + parentOf(i.path)];
+    for (const ParamInfo &i : list) ++siblings[categoryOf(i) + '\n' + parentOf(qs(i.path))];
     QHash<QString, ParamInfo> colors; // by the address above their channels
     for (const ParamInfo &color : m_engine->animatableColors(o.value("id").toString().toULongLong()))
-        if (params.contains(color.path + "/r") && params.contains(color.path + "/g") && params.contains(color.path + "/b"))
-            colors.insert(color.path, color);
+        if (params.contains(qs(color.path) + "/r") && params.contains(qs(color.path) + "/g") && params.contains(qs(color.path) + "/b"))
+            colors.insert(qs(color.path), color);
     QHash<QString, QTreeWidgetItem *> groups;
     for (const ParamInfo &i : list) {
-        const QString c = categoryOf(i), up = parentOf(i.path);
+        const QString c = categoryOf(i), up = parentOf(qs(i.path));
         QTreeWidgetItem *p = categoryNode(c);
         const QString gk = c + '\n' + up;
         if (!up.isEmpty() && (colors.contains(up) || (siblings.value(gk) >= 2 && up != sharedAddress(pathsIn.value(c))))) {
@@ -2040,15 +2040,16 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
                 QString name;
                 bool first = true;
                 for (const ParamInfo &x : list)
-                    if (categoryOf(x) == c && parentOf(x.path) == up) {
-                        if (first) name = x.name();
+                    if (categoryOf(x) == c && parentOf(qs(x.path)) == up) {
+                        const QString other = qs(x.name());
+                        if (first) name = other;
                         first = false;
                         int k = 0;
-                        while (k < name.size() && k < x.name().size() && name[k] == x.name()[k]) ++k;
+                        while (k < name.size() && k < other.size() && name[k] == other[k]) ++k;
                         name.truncate(k);
                     }
                 name = name.trimmed();
-                if (colors.contains(up)) name = colors.value(up).name();
+                if (colors.contains(up)) name = qs(colors.value(up).name());
                 g = node(p, name.isEmpty() ? up.section('/', -1) : name, QStringLiteral("addr/") + up, up);
                 if (colors.contains(up)) g->setData(0, ColorRole, QVariantMap{{"row", row}, {"path", up}});
             }
@@ -2056,9 +2057,9 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
         }
         MemField f;
         f.row = row;
-        f.path = {QStringLiteral("params"), i.path};
-        f.label = i.name();
-        const QJsonValue v = params.value(i.path);
+        f.path = {QStringLiteral("params"), qs(i.path)};
+        f.label = qs(i.name());
+        const QJsonValue v = params.value(qs(i.path));
         switch (i.type) {
         case ParamInfo::Type::Float:
         case ParamInfo::Type::Int:
@@ -2071,14 +2072,14 @@ void SnapshotPanel::fillLayer(QTreeWidgetItem *parent, int row, const QJsonObjec
         case ParamInfo::Type::Bool: f.kind = MemField::Bool; break;
         case ParamInfo::Type::Choice:
             f.kind = MemField::Choice;
-            f.keys = f.labels = i.choices;
+            f.keys = f.labels = qsList(i.choices);
             break;
         case ParamInfo::Type::Text: f.kind = MemField::Text; break;
         default: f.kind = MemField::Info; break; // shown
         }
-        if ((i.isNumber() && i.ramp != ParamInfo::Ramp::Cut) || i.ramp == ParamInfo::Ramp::Typed) f.timeKey = i.path;
+        if ((i.isNumber() && i.ramp != ParamInfo::Ramp::Cut) || i.ramp == ParamInfo::Ramp::Typed) f.timeKey = qs(i.path);
         QTreeWidgetItem *it = addField(p, f, v);
-        it->setToolTip(0, i.path); // its address
+        it->setToolTip(0, qs(i.path)); // its address
     }
     for (QTreeWidgetItem *it : std::as_const(groups)) expand(it);
     for (QTreeWidgetItem *it : std::as_const(categories)) expand(it);
@@ -2177,7 +2178,6 @@ void SnapshotPanel::recall(int i, double fadeOverride)
 void SnapshotPanel::recall(int i, const StepFade &fade)
 {
     if (i < 0 || i >= m_engine->snapshotCount()) return;
-    if (m_engine->sequencer().requestSnapshot(m_engine->snapshot(i).id, fade)) return;
     m_undo->push(new cmd::RecallSnapshot(m_engine, i, fade));
     emit recalled();
 }
@@ -2334,7 +2334,7 @@ void SnapshotPanel::fillInteractions(const QJsonArray &interactions)
     top->setFont(0, bold);
     top->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     QHash<quint64, QString> names{{0, QStringLiteral("Interaction graph")}}; // their names now (renamed since: the new one)
-    for (const Interaction &x : m_engine->interactions()) names.insert(x.id, x.name);
+    for (const Interaction &x : m_engine->interactions()) names.insert(x.id, qs(x.name));
     for (int k = 0; k < interactions.size(); ++k) {
         const QJsonObject o = interactions[k].toObject();
         const quint64 id = o.value("id").toString().toULongLong();
@@ -2400,7 +2400,7 @@ void SnapshotPanel::fillInteractions(const QJsonArray &interactions)
                 owner = l ? l->name : QStringLiteral("(gone)");
             }
             ParamInfo pi;
-            return owner + QStringLiteral(" › ") + (m_engine->parameterInfo(layer, path, &pi) ? pi.name() : path);
+            return owner + QStringLiteral(" › ") + (m_engine->parameterInfo(layer, path, &pi) ? qs(pi.name()) : path);
         };
         info(QStringLiteral("name"), QStringLiteral("Name"), params.value("name").toString());
         choice(QStringLiteral("source/kind"), QStringLiteral("Source"),
@@ -2438,16 +2438,16 @@ void SnapshotPanel::fillInteractions(const QJsonArray &interactions)
                {QStringLiteral("Pick-up"), QStringLiteral("Jump")});
         // Its filters: what they are (all together), then each one's on / off and settings
         if (params.contains("filters")) {
-            const std::vector<InteractionStage> stages = Interaction::filtersFromJson(
+            const std::vector<InteractionStage> stages = interactionFiltersFromJson(
                 QJsonObject{{"filters", QJsonDocument::fromJson(params.value("filters").toString().toUtf8()).array()}});
             QStringList kinds;
             for (const InteractionStage &s : stages) kinds << interactionFilterName(s.kind);
             info(QStringLiteral("filters"), QStringLiteral("Filters"), kinds.isEmpty() ? QStringLiteral("None") : kinds.join(QStringLiteral(" → ")));
             for (size_t k = 0; k < stages.size(); ++k) {
                 const QString base = QStringLiteral("filters/%1/").arg(k + 1);
-                const QString name = QStringLiteral("Filter %1 %2").arg(k + 1).arg(stages[k].displayName());
+                const QString name = QStringLiteral("Filter %1 %2").arg(k + 1).arg(interactionStageName(stages[k]));
                 flag(base + QStringLiteral("enable"), name);
-                auto extra = stages[k].toJson();
+                auto extra = interactionStageToJson(stages[k]);
                 for (const char *key : {"type", "name", "enabled", "a", "b", "c", "d"}) extra.remove(key);
                 if (!extra.isEmpty()) showStoredSettings(it, name + QStringLiteral(" › Details"), extra);
                 for (int which = 0; which < kFilterSettingCount; ++which) {
@@ -2686,7 +2686,7 @@ QString contentValueName(Engine *engine, quint64 layer, const QString &path)
         if (const Layer *l = engine->layer(engine->indexOfId(layer))) owner = l->name;
     }
     ParamInfo info;
-    const QString label = engine->parameterInfo(layer, path, &info) ? info.label : path;
+    const QString label = engine->parameterInfo(layer, path, &info) ? qs(info.label) : path;
     return owner + QStringLiteral(" › ") + label;
 }
 
@@ -2835,7 +2835,7 @@ void SnapshotPanel::takeLiveValues(Engine::Preset &p) const
     }
     for (auto &animation : p.animations) if (!animation.tracks.empty()) {
         Animation live;
-        if (m_engine->layerAnim(animation.tracks.front().layer, animation.tracks.front().param, &live)) animation = live;
+        if (m_engine->layerAnim(animation.tracks.front().holder, qs(animation.tracks.front().path), &live)) animation = live;
     }
     for (auto &interaction : p.interactions)
         for (const auto &live : m_engine->interactions()) if (live.id == interaction.id) interaction = live;
@@ -3091,8 +3091,8 @@ void SnapshotPanel::showPreset()
     // By layer, in the order of the list; the composition first; an interaction's values under its name
     std::map<QString, QTreeWidgetItem *> layers;
     QHash<quint64, QString> interactionNames;
-    for (const Interaction &x : m_engine->interactions()) interactionNames.insert(x.id, x.name);
-    for (const Interaction &x : p.interactions) interactionNames.insert(x.id, x.name);
+    for (const Interaction &x : m_engine->interactions()) interactionNames.insert(x.id, qs(x.name));
+    for (const Interaction &x : p.interactions) interactionNames.insert(x.id, qs(x.name));
     auto layerItem = [&](quint64 id, const QString &path) {
         const bool interaction = !id && path.startsWith(QLatin1String("interaction/"));
         const quint64 iid = interaction ? path.section('/', 1, 1).toULongLong() : 0;
@@ -3131,7 +3131,7 @@ void SnapshotPanel::showPreset()
             return list;
         }());
         for (const ParamInfo &c : std::as_const(colorsOf[v.layer]))
-            if (c.path == up) colorNames.insert(QStringLiteral("%1:%2").arg(v.layer).arg(up), c.name());
+            if (c.path == up) colorNames.insert(QStringLiteral("%1:%2").arg(v.layer).arg(up), qs(c.name()));
     }
     QHash<QString, QTreeWidgetItem *> colorRows;
     auto parentOfValue = [&](const Engine::PresetValue &v) {
@@ -3152,7 +3152,7 @@ void SnapshotPanel::showPreset()
         ParamInfo info;
         const bool known = m_engine->parameterInfo(v.layer, v.path, &info);
         const bool interaction = !v.layer && v.path.startsWith(QLatin1String("interaction/"));
-        const QString label = known ? (interaction ? info.name() : info.label) : v.path;
+        const QString label = known ? (interaction ? qs(info.name()) : qs(info.label)) : v.path;
         auto *it = new QTreeWidgetItem(parentOfValue(v), {label, presetValueText(v.value)});
         it->setData(0, IdRole, v.layer);
         it->setData(0, KeyRole, v.path);
@@ -3240,13 +3240,13 @@ void SnapshotPanel::showPreset()
     }
     for (const auto &animation : p.animations) if (!animation.tracks.empty()) {
         const auto &track = animation.tracks.front();
-        auto *item = extra(track.layer, QStringLiteral("@animation/") + track.param, QStringLiteral("Animation › ") + track.param,
-                           track.oscillator ? QStringLiteral("Oscillator") : QStringLiteral("Keys"));
+        auto *item = extra(track.holder, QStringLiteral("@animation/") + qs(track.path), QStringLiteral("Animation › ") + qs(track.path),
+                           track.oscillating ? QStringLiteral("Oscillator") : QStringLiteral("Keys"));
         showStoredSettings(item, QStringLiteral("Settings"), layerAnimToJson(animation))->setExpanded(true);
     }
     for (const auto &interaction : p.interactions) {
-        auto *item = extra(0, QStringLiteral("@interaction/%1").arg(interaction.id), QStringLiteral("Definition"), interaction.name);
-        showStoredSettings(item, QStringLiteral("Settings"), interaction.toJson())->setExpanded(true);
+        auto *item = extra(0, QStringLiteral("@interaction/%1").arg(interaction.id), QStringLiteral("Definition"), qs(interaction.name));
+        showStoredSettings(item, QStringLiteral("Settings"), interactionToJson(interaction))->setExpanded(true);
     }
     for (const QJsonValue &v : p.timelines) {
         const QJsonObject t = v.toObject();
@@ -3964,7 +3964,7 @@ ValueCell SnapshotPanel::presetCell(QTreeWidgetItem *it)
         f.kind = MemField::Bool;
     } else if (info.type == ParamInfo::Type::Choice) {
         f.kind = MemField::Choice;
-        f.keys = f.labels = info.choices;
+        f.keys = f.labels = qsList(info.choices);
     } else if (info.type == ParamInfo::Type::Text) {
         f.kind = MemField::Text;
     } else {

@@ -1,4 +1,5 @@
 #pragma once
+#include "PxsNames.h"
 #include "AudioMeter.h"
 #include <pxs/faust/Effects.h>
 #include <QJsonArray>

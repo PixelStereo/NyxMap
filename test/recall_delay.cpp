@@ -4,6 +4,17 @@
 #include <cmath>
 #include <cstdio>
 #include <QTemporaryDir>
+#include <pxs/Convert.h>
+
+// A step as the sequencer's document writes it, and back
+static QJsonObject stepToJsonObject(const Sequencer::Step &step)
+{
+    return pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(step));
+}
+static Sequencer::Step stepFromJsonObject(const QJsonObject &o)
+{
+    return pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(o)).value_or(Sequencer::Step());
+}
 
 int runRecallDelayTests(Engine &e)
 {
@@ -212,17 +223,17 @@ int runRecallDelayTests(Engine &e)
     Sequencer::Step step;
     step.preset = presetId;
     check(near(seq.stepDuration(step), 3.25), "preset duration defaults to its stored fade and delay");
-    step.fadeOverride = 0.5;
-    step.next = Sequencer::StepContinue::AutoFollow;
+    step.fade.seconds = 0.5;
+    step.next = Sequencer::Continue::AutoFollow;
     step.postWait = 0.25;
     sequence.steps.push_back(step);
     step = {};
     step.snapshot = snapshotId;
     check(near(seq.stepDuration(step), 2), "snapshot duration defaults to its stored fade");
-    step.fadeOverride = 0;
+    step.fade.seconds = 0;
     sequence.steps.push_back(step);
-    const auto storedStep = Sequencer::stepFromJson(Sequencer::stepToJson(step));
-    check(storedStep.fadeOverride == 0, "zero fade survives serialization");
+    const auto storedStep = stepFromJsonObject(stepToJsonObject(step));
+    check(storedStep.fade.seconds == 0, "zero fade survives serialization");
     seq.setCurrent(seq.add(sequence));
     e.setParameter(target, "opacity", 0.2);
     seq.go();

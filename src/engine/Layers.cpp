@@ -1319,7 +1319,7 @@ bool Engine::applyLayerParts(int i, const QJsonObject &o, int parts)
         for (auto it = from.constBegin(); it != from.constEnd(); ++it)
             if (partOf(it.key()) & parts) values.insert(it.key(), it.value());
         QJsonObject unknown;
-        parametersFromJson(l->parameters(), values, &unknown);
+        pxs::convert::parametersFromJson(l->parameters(), values, &unknown);
     }
     fixLayerReferences();
     emit layersChanged();
@@ -2328,7 +2328,7 @@ void Engine::setLayerPlaying(int i, bool playing)
     if (playing && l->atEnd()) startMedia(*l); // played to the end: starts again
     l->playing = playing;
     if (playing) l->ended = false;
-    ChangeFeed::layer(l->id);
+    pxs::changeFeed().layer(l->id);
 }
 
 void Engine::setLayerPlayMode(int i, PlayMode mode)
@@ -2356,7 +2356,7 @@ void Engine::seekLayer(int i, double t)
     if (!l || !l->hasTransport()) return;
     journal(QStringLiteral("seek"), QStringLiteral("%1 @ %2 s").arg(l->name).arg(t, 0, 'f', 3));
     reposition(*l, t, l->dir);
-    ChangeFeed::parameter(l->id, QStringLiteral("time")); // its playhead moved
+    pxs::changeFeed().parameter(l->id, "time"); // its playhead moved
 }
 
 void Engine::setLayerVolume(int i, float volume)
@@ -2505,8 +2505,8 @@ int Engine::timecodeOutputUser(quint64 output) const
 // ---------------------------------------------------------------------------
 // Timecode outputs and their patch (MIDI outputs, audio channels)
 // ---------------------------------------------------------------------------
-QStringList Engine::midiPorts() { return pxs::midi::outputNames(); }
-QStringList Engine::midiInputPorts() { return pxs::midi::inputNames(); }
+QStringList Engine::midiPorts() { return qsList(pxs::midi::outputNames()); }
+QStringList Engine::midiInputPorts() { return qsList(pxs::midi::inputNames()); }
 bool Engine::midiVirtualPorts() { return pxs::midi::virtualPorts(); }
 QStringList Engine::audioOutputDevices() { return AudioOutput::deviceNames(); }
 QStringList Engine::audioInputDevices() { return AudioOutput::captureDeviceNames(); }

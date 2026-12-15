@@ -14,11 +14,11 @@ int runOperatorStateTests(Engine &e)
  Engine::Snapshot snap;snap.name="Reference";snap.layers=e.captureLayers();snap.fade=0;const int si=e.addSnapshot(snap);const auto sid=e.snapshot(si).id;
  QString reason;check(e.snapshotMatches(sid,&reason),qPrintable("captured state matches: "+reason));
  e.setParameter(id,"opacity",.9);check(!e.snapshotMatches(sid),"static parameter edit changes concordance");e.setParameter(id,"opacity",.4);
- Animation animation;AnimTrack track;track.layer=id;track.param="opacity";track.oscillator=true;animation.tracks={track};const int ai=e.addAnimation(animation);e.controlAnimation(e.animation(ai).id,AnimAction::Play);e.advanceFades(.13);
+ Animation animation;pxanim::Track track;track.holder=id;track.path="opacity";track.oscillating=true;animation.tracks={track};const int ai=e.addAnimation(animation);e.controlAnimation(e.animation(ai).id,pxtime::Action::Play);e.advanceFades(.13);
  check(e.snapshotMatches(sid),"active animation output excluded from concordance");
  e.setParameter(id,"rotation",30);check(!e.snapshotMatches(sid),"manual edit still detected while other parameter is animated");e.setParameter(id,"rotation",0);
- e.controlAnimation(e.animation(ai).id,AnimAction::Stop);e.setParameter(id,"opacity",.4);
- Interaction interaction=Interaction::made(InteractionSource::Osc);interaction.layer=id;interaction.param="opacity";interaction.name="Fader";interaction.id=e.addInteraction(interaction);
+ e.controlAnimation(e.animation(ai).id,pxtime::Action::Stop);e.setParameter(id,"opacity",.4);
+ Interaction interaction=Interaction::made(InteractionSource::Osc);interaction.holder=id;interaction.path="opacity";interaction.name="Fader";interaction.id=e.addInteraction(interaction);
  // Include the interaction definition in the reference so only its live output differs.
  snap=e.snapshot(si);snap.interactions=e.captureInteractions();e.setSnapshot(si,snap);e.setParameter(id,"opacity",.8);check(e.snapshotMatches(sid),"interaction-driven value excluded from concordance");
  e.layer(li)->mapping.offsets[0]=QPointF(.1,.2);++e.layer(li)->mapping.revision;check(!e.snapshotMatches(sid),"mesh point edit detected");

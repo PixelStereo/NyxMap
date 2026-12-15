@@ -2,7 +2,7 @@
 // Qt-facing port names, status and ATC for the live inputs and viewport publishers.
 // pxs-av owns the driver, device cache, shared capture and scheduled playout.
 
-#include <pxs/Timecode.h>
+#include "PxsNames.h"
 #include <pxs/av/decklink.h>
 
 #include <QString>

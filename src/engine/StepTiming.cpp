@@ -51,12 +51,13 @@ Chosen chooseRules(const StepFade &fade, const QString &owner, const QString &pa
             c.momentFrom = from;
         }
     };
-    if (const auto it = fade.rules.find(QStringLiteral("*/cat:") + category); it != fade.rules.end()) take(it->second, Source::AllLayers);
-    if (const auto it = fade.rules.find(owner + QStringLiteral("/cat:") + category); it != fade.rules.end())
+    if (const auto it = fade.rules.find(ss(QStringLiteral("*/cat:") + category)); it != fade.rules.end()) take(it->second, Source::AllLayers);
+    if (const auto it = fade.rules.find(ss(owner + QStringLiteral("/cat:") + category)); it != fade.rules.end())
         take(it->second, Source::LayerCategory);
     std::vector<std::pair<int, const StepFade::Rule *>> own;
     const QString prefix = owner + QLatin1Char('/');
-    for (const auto &[key, rule] : fade.rules) {
+    for (const auto &[utf8, rule] : fade.rules) {
+        const QString key = qs(utf8);
         if (!key.startsWith(prefix)) continue;
         const QString address = key.mid(prefix.size());
         if (address.startsWith(QLatin1String("cat:"))) continue;
@@ -420,7 +421,7 @@ Engine::StepTimingReport Engine::stepTiming(const Snapshot &stored, const StepFa
         std::map<QString, QString> labels;
         QString name = now.value("name").toString();
         if (indexOfId(layerId) >= 0) {
-            for (const ParamInfo &info : parameters(layerId)) labels[info.path] = info.name();
+            for (const ParamInfo &info : parameters(layerId)) labels[qs(info.path)] = qs(info.name());
             if (const Layer *layer = const_cast<Engine *>(this)->layer(indexOfId(layerId))) name = layer->name;
         }
         if (name.isEmpty()) name = QStringLiteral("Layer %1").arg(id);
@@ -438,7 +439,8 @@ Engine::StepTimingReport Engine::stepTiming(const Snapshot &stored, const StepFa
             lines(now, find(before, id), QStringLiteral("%1:%2").arg(list.first, id), name.isEmpty() ? list.first + QLatin1Char(' ') + id : name, false, false, {});
         }
     for (const auto &[key, rule] : fade.rules)
-        if (!rule.isEmpty() && !valid.contains(key)) report.orphans << key;
+        if (!rule.isEmpty() && !valid.contains(qs(key))) report.orphans << qs(key);
+
     return report;
 }
 
@@ -462,7 +464,7 @@ Engine::StepTimingReport Engine::stepTiming(const Preset &stored, const StepFade
         QString ownerName = layer ? QStringLiteral("Layer %1").arg(layerId) : QStringLiteral("Composition");
         std::map<QString, QString> labels;
         if (layer && indexOfId(layerId) >= 0) {
-            for (const ParamInfo &info : parameters(layerId)) labels[info.path] = info.name();
+            for (const ParamInfo &info : parameters(layerId)) labels[qs(info.path)] = qs(info.name());
             if (const Layer *l = const_cast<Engine *>(this)->layer(indexOfId(layerId))) ownerName = l->name;
         }
         QStringList paths, discretePaths;
@@ -542,6 +544,7 @@ Engine::StepTimingReport Engine::stepTiming(const Preset &stored, const StepFade
         }
     }
     for (const auto &[key, rule] : fade.rules)
-        if (!rule.isEmpty() && !valid.contains(key)) report.orphans << key;
+        if (!rule.isEmpty() && !valid.contains(qs(key))) report.orphans << qs(key);
+
     return report;
 }

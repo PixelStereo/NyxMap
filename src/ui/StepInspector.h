@@ -6,6 +6,7 @@
 #include <QSet>
 #include <QWidget>
 #include <functional>
+#include "PxsWidgets.h"
 
 class QComboBox;
 class QFrame;
@@ -20,7 +21,6 @@ class QVBoxLayout;
 class QTableWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
-class NumberBox;
 class SegmentedControl;
 
 // The inspector of the bottom workspace, on its right in every tab: the timing of the step the sequence list is on (or of the

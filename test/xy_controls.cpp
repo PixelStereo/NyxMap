@@ -47,10 +47,10 @@ int runXyControlTests(Engine &engine, const QString &root)
     track.axes[0].keys = {{0, 0, 0}, {4, .9, 0}};
     track.axes[1].keys = {{0, 0, 0}, {4, .8, 0}};
     for (auto &axis : track.axes) axis.keys.front().isCurrentValue = true;
-    animation.loop = AnimLoop::Once;
+    animation.loop = pxtime::Loop::Once;
     const int ti = engine.addAnimation(animation);
     const quint64 tid = engine.animation(ti).id;
-    engine.controlAnimation(tid, AnimAction::Play);
+    engine.controlAnimation(tid, pxtime::Action::Play);
     check(near(read(0), .1) && near(read(1), .2), "XY captures both current values without a jump");
     engine.advanceFades(2);
     check(near(read(0), .5) && near(read(1), .5), "one timeline interpolates both independent curves");
@@ -61,28 +61,28 @@ int runXyControlTests(Engine &engine, const QString &root)
     changed.tracks[0].axes[0].enabled = false;
     engine.setAnimation(ti, changed);
     set(.3, .4);
-    engine.controlAnimation(tid, AnimAction::Seek, 3);
+    engine.controlAnimation(tid, pxtime::Action::Seek, 3);
     check(near(read(0), .3) && near(read(1), .65), "disable X without stopping the grouped Y curve");
-    check(!engine.animation(ti).tracks[0].drivenParams().contains(point + "/x"), "disabled axis is not reported as driven");
+    check(!qsList(engine.animation(ti).tracks[0].drivenPaths()).contains(point + "/x"), "disabled axis is not reported as driven");
     engine.layer(li)->locked = true;
-    engine.controlAnimation(tid, AnimAction::Seek, 4);
+    engine.controlAnimation(tid, pxtime::Action::Seek, 4);
     check(near(read(0), .3) && near(read(1), .65), "lock rejects grouped writes");
     engine.layer(li)->locked = false;
-    engine.controlAnimation(tid, AnimAction::Stop);
+    engine.controlAnimation(tid, pxtime::Action::Stop);
 
-    auto wave = engine.makeLayerAnim(layer, point, int(AnimWave::Sine));
-    check(wave.tracks[0].isPoint() && near(wave.tracks[0].axes[1].phase, .25), "XY waves start a quarter cycle apart");
-    wave.tracks[0].axes[0].center = wave.tracks[0].axes[1].center = .5;
-    wave.tracks[0].axes[0].amplitude = wave.tracks[0].axes[1].amplitude = .25;
+    auto wave = engine.makeLayerAnim(layer, point, int(pxtime::Wave::Sine));
+    check(wave.tracks[0].isPoint() && near(wave.tracks[0].axes[1].oscillator.phase, .25), "XY waves start a quarter cycle apart");
+    wave.tracks[0].axes[0].oscillator.center = wave.tracks[0].axes[1].oscillator.center = .5;
+    wave.tracks[0].axes[0].oscillator.amplitude = wave.tracks[0].axes[1].oscillator.amplitude = .25;
     engine.setLayerAnim(layer, point, &wave);
-    engine.controlLayerAnim(layer, point, AnimAction::Seek, 0);
+    engine.controlLayerAnim(layer, point, pxtime::Action::Seek, 0);
     check(near(read(0), .5) && near(read(1), .75), "phase offset produces a two-dimensional trajectory");
     Animation local;
     check(engine.layerAnim(layer, point, &local), "read grouped local animation");
     const auto serialized = layerAnimToJson(local);
     const auto decoded = layerAnimFromJson(serialized, layer);
-    check(decoded.tracks[0].isPoint() && near(decoded.tracks[0].axes[1].phase, .25) &&
-          decoded.tracks[0].axes[1].param == point + "/y", "XY curves and phases round-trip with canonical child addresses");
+    check(decoded.tracks[0].isPoint() && near(decoded.tracks[0].axes[1].oscillator.phase, .25) &&
+          decoded.tracks[0].axes[1].path == point + "/y", "XY curves and phases round-trip with canonical child addresses");
     engine.setLayerAnim(layer, point, nullptr);
 
     Interaction mapping = Interaction::made(InteractionSource::Osc);
@@ -113,23 +113,36 @@ int runXyControlTests(Engine &engine, const QString &root)
 
     // One interaction may combine different protocols.
     mapping.source = InteractionSource::Internal;
-    mapping.sourceLayer = layer;
-    mapping.sourceParam = "opacity";
+    mapping.sourceHolder = layer;
+    mapping.sourcePath = "opacity";
     mapping.filters.clear(); // the opacity as it is
     check(engine.setInteraction(mapping), "combine Internal X with OSC Y");
     check(engine.setParameter(layer, "opacity", .7), "set internal X source");
     server.handleMessage({"/xy/vertical", "f", {250.0}});
     engine.renderFrame();
     check(near(read(0), .7) && near(read(1), .3), "different source protocols drive one XY target");
-    auto state = mapping.stateJson();
+    const QJsonArray state = engine.captureInteractions();
     mapping.xyInputs[0].oscAddress = "/xy/new-address";
     mapping.xyInputs[0].master = .1;
-    mapping.applyState(state);
-    check(mapping.xyInputs[0].oscAddress == "/xy/new-address" && near(mapping.xyInputs[0].master, 1),
-          "snapshot state restores Y processing without replacing its input binding");
+    check(engine.setInteraction(mapping), "change the Y input after the capture");
+    // A partial recall changes only the captured parameter. A full snapshot
+    // also includes the source binding, just like a scalar interaction.
+    const QJsonObject processing{{"id", QString::number(mid)}, {"params", QJsonObject{{"xy/y/master", 1.0}}}};
+    engine.applyInteractions({processing}, 0);
+    const auto partial = engine.interactions();
+    check(partial.size() == 1 && partial.front().xyInputs.size() == 1 &&
+          partial.front().xyInputs.front().oscAddress == "/xy/new-address" &&
+          near(partial.front().xyInputs.front().master, 1),
+          "partial recall restores Y processing without replacing its input binding");
+    engine.applyInteractions(state, 0);
+    for (const Interaction &now : engine.interactions())
+        if (now.id == mapping.id) mapping = now;
+    if (mapping.xyInputs.size() != 1) { check(false, "restore the Y input"); return failures; }
+    check(mapping.xyInputs[0].oscAddress == "/xy/vertical" && near(mapping.xyInputs[0].master, 1),
+          "full snapshot restores the captured Y address and master");
     check(engine.setInteraction(mapping), "store independent Y settings");
-    const auto decodedMapping = Interaction::fromJson(mapping.toJson());
-    check(decodedMapping.xyInputs.size() == 1 && decodedMapping.xyInputs[0].oscAddress == "/xy/new-address" &&
+    const auto decodedMapping = interactionFromJson(interactionToJson(mapping));
+    check(decodedMapping.xyInputs.size() == 1 && decodedMapping.xyInputs[0].oscAddress == "/xy/vertical" &&
           decodedMapping.xyInputs[0].filters.size() == 1 && near(decodedMapping.xyInputs[0].filters[0].d, .6),
           "full mapping round-trip preserves both sources and their Remaps");
     InteractionStage damper = InteractionStage::made(InteractionFilter::Damper);
@@ -152,7 +165,7 @@ int runXyControlTests(Engine &engine, const QString &root)
     engine.recallSnapshot(cueIndex);
     const auto recalled = engine.interactions();
     check(recalled.size() == 1 && recalled[0].xyInputs.size() == 1 &&
-          recalled[0].xyInputs[0].oscAddress == "/xy/new-address" && near(recalled[0].xyInputs[0].master, .5) &&
+          recalled[0].xyInputs[0].oscAddress == "/xy/vertical" && near(recalled[0].xyInputs[0].master, .5) &&
           recalled[0].xyInputs[0].filters.size() == 1 && recalled[0].xyInputs[0].filters[0].kind == InteractionFilter::Damper &&
               near(recalled[0].xyInputs[0].filters[0].b, .77),
           "snapshot recreates both input definitions and their independent processing settings");
@@ -164,7 +177,7 @@ int runXyControlTests(Engine &engine, const QString &root)
     check(engine.interactions().size() == 1 && engine.interactions()[0].xyInputs.size() == 1 &&
           near(engine.interactions()[0].xyInputs[0].master, .5), "project loader restores the second input and its settings");
     engine.setInteractions({});
-    check(engine.layerAnim(layer, point, &local) && local.tracks[0].isPoint() && near(local.tracks[0].axes[1].phase, .25),
+    check(engine.layerAnim(layer, point, &local) && local.tracks[0].isPoint() && near(local.tracks[0].axes[1].oscillator.phase, .25),
           "project loader restores grouped local oscillators");
     const int restoredTimeline = engine.indexOfAnimation(tid);
     check(restoredTimeline >= 0 && engine.animation(restoredTimeline).tracks[0].isPoint(), "project loader restores grouped timeline curves");

@@ -283,10 +283,6 @@ class RecallSnapshot : public QUndoCommand
 public:
     RecallSnapshot(Engine *e, int snapshot, double fadeOverride = -1);
     RecallSnapshot(Engine *e, int snapshot, const StepFade &fade); // as a step times it
-    // Already recalled elsewhere (the cue clock), with the state it replaced: the first redo does nothing
-    RecallSnapshot(Engine *e, int snapshot, const QJsonArray &before, const QJsonObject &beforeComposition,
-                   const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures = {},
-                   const QJsonValue &beforeTimelines = QJsonValue::Undefined);
     void undo() override
     {
         m_e->restoreRecallLayers(m_before);
@@ -307,7 +303,6 @@ private:
     QJsonArray m_beforeFixtures;
     QJsonValue m_beforeTimelines; // undefined: not known (the timelines are left as they are)
     bool m_first = true;
-    bool m_done = false; // recalled before it was pushed
 };
 
 // Effect chain before / after (add, remove, reorder, enable); already done at push time

@@ -7,8 +7,8 @@
 
 namespace {
 constexpr int header = 28; // the LIVE line, then one row per timeline
-QColor ink(Engine::AnimState state) {
-    return state == Engine::AnimState::Playing ? QColor("#6fe3bc") : state == Engine::AnimState::Paused ? QColor("#efc374") : QColor("#8c91a0");
+QColor ink(pxtime::State state) {
+    return state == pxtime::State::Playing ? QColor("#6fe3bc") : state == pxtime::State::Paused ? QColor("#efc374") : QColor("#8c91a0");
 }
 QString timeText(double t) {
     if (!std::isfinite(t)) return QStringLiteral("∞");
@@ -49,9 +49,9 @@ void TimelineActivity::poll() {
     m_rows.clear(); m_playing=m_paused=0; m_total=int(sample.size());
     for (auto &a : sample) {
         if (m_only && a.id != m_only) continue;
-        m_playing += a.state==Engine::AnimState::Playing;
-        m_paused += a.state==Engine::AnimState::Paused;
-        if (m_showStopped || a.state!=Engine::AnimState::Stopped) m_rows.push_back(std::move(a));
+        m_playing += a.state==pxtime::State::Playing;
+        m_paused += a.state==pxtime::State::Paused;
+        if (m_showStopped || a.state!=pxtime::State::Stopped) m_rows.push_back(std::move(a));
     }
     updateRange();
     setAccessibleDescription(describe());
@@ -60,7 +60,7 @@ void TimelineActivity::poll() {
 QString TimelineActivity::describe() const {
     QStringList text;
     text << QStringLiteral("%1 playing · %2 paused · %3 timelines").arg(m_playing).arg(m_paused).arg(m_total);
-    for (const auto &a : m_rows) text << QStringLiteral("%1 · %2 · %3 / %4 · pass %5").arg(a.name, a.state==Engine::AnimState::Playing?"playing":a.state==Engine::AnimState::Paused?"paused":"stopped",timeText(a.position),timeText(a.duration)).arg(a.pass);
+    for (const auto &a : m_rows) text << QStringLiteral("%1 · %2 · %3 / %4 · pass %5").arg(a.name, a.state==pxtime::State::Playing?"playing":a.state==pxtime::State::Paused?"paused":"stopped",timeText(a.position),timeText(a.duration)).arg(a.pass);
     return text.join('\n');
 }
 void TimelineActivity::paintEvent(QPaintEvent *) {
@@ -90,17 +90,17 @@ void TimelineActivity::paintEvent(QPaintEvent *) {
             }
             p.setPen(color);
             p.drawText(QRect(std::max(line,w-210),y,146,m_rowHeight),Qt::AlignRight|Qt::AlignVCenter,QStringLiteral("%1 / %2").arg(timeText(a.position),timeText(a.duration)));
-            if (!m_summary) p.drawText(QRect(w-57,y,25,m_rowHeight),Qt::AlignCenter,a.state==Engine::AnimState::Playing?QStringLiteral("Ⅱ"):QStringLiteral("▶"));
+            if (!m_summary) p.drawText(QRect(w-57,y,25,m_rowHeight),Qt::AlignCenter,a.state==pxtime::State::Playing?QStringLiteral("Ⅱ"):QStringLiteral("▶"));
             if (!m_summary) p.drawText(QRect(w-29,y,24,m_rowHeight),Qt::AlignCenter,QStringLiteral("■"));
             continue;
         }
         p.drawText(QRect(10,y+1,20,18),Qt::AlignVCenter,QString::number(i+1));
         p.setPen(QColor("#e0e7f0"));
         p.drawText(QRect(34,y+1,std::max(10,w-260),18),Qt::AlignVCenter,p.fontMetrics().elidedText(a.name,Qt::ElideRight,std::max(10,w-260)));
-        const auto state=a.state==Engine::AnimState::Playing?QStringLiteral("PLAY"):a.state==Engine::AnimState::Paused?QStringLiteral("PAUSE"):QStringLiteral("STOP");
-        const QString loop=a.loop==Engine::AnimLoop::Once?QStringLiteral("ONCE"):QStringLiteral("↻ %1").arg(a.pass);
+        const auto state=a.state==pxtime::State::Playing?QStringLiteral("PLAY"):a.state==pxtime::State::Paused?QStringLiteral("PAUSE"):QStringLiteral("STOP");
+        const QString loop=a.loop==pxtime::Loop::Once?QStringLiteral("ONCE"):QStringLiteral("↻ %1").arg(a.pass);
         p.setPen(color); p.drawText(QRect(std::max(50,w-224),y+1,160,18),Qt::AlignRight|Qt::AlignVCenter,QStringLiteral("%1  %2  %3 / %4").arg(state,loop,timeText(a.position),timeText(a.duration)));
-        p.drawText(QRect(w-57,y,25,22),Qt::AlignCenter,a.state==Engine::AnimState::Playing?QStringLiteral("Ⅱ"):QStringLiteral("▶"));
+        p.drawText(QRect(w-57,y,25,22),Qt::AlignCenter,a.state==pxtime::State::Playing?QStringLiteral("Ⅱ"):QStringLiteral("▶"));
         p.drawText(QRect(w-29,y,24,22),Qt::AlignCenter,QStringLiteral("■"));
         p.fillRect(QRect(34,y+24,std::max(1,w-98),3),QColor("#303a48"));
         p.fillRect(QRectF(34,y+24,std::max(1,w-98)*std::clamp(a.position/std::max(.001,a.duration),0.,1.),3),color);
@@ -122,8 +122,8 @@ void TimelineActivity::mousePressEvent(QMouseEvent *event) {
     if (point.y()<25 && point.x()>viewport()->width()-85) { setShowStopped(!m_showStopped); return; }
     const int row=rowAt(point); if (row<0 || row>=int(m_rows.size())) return;
     select(row); const auto a=m_rows[size_t(row)];
-    if (!m_summary && point.x()>viewport()->width()-30) m_engine->controlAnimation(a.id,Engine::AnimAction::Stop);
-    else if (!m_summary && point.x()>viewport()->width()-60) m_engine->controlAnimation(a.id,a.state==Engine::AnimState::Playing?Engine::AnimAction::Pause:Engine::AnimAction::Play);
+    if (!m_summary && point.x()>viewport()->width()-30) m_engine->controlAnimation(a.id,pxtime::Action::Stop);
+    else if (!m_summary && point.x()>viewport()->width()-60) m_engine->controlAnimation(a.id,a.state==pxtime::State::Playing?pxtime::Action::Pause:pxtime::Action::Play);
     poll();
 }
 void TimelineActivity::mouseDoubleClickEvent(QMouseEvent *event) {
@@ -133,7 +133,7 @@ void TimelineActivity::mouseDoubleClickEvent(QMouseEvent *event) {
 void TimelineActivity::keyPressEvent(QKeyEvent *event) {
     int selected=-1; for (int i=0;i<int(m_rows.size());++i) if (m_rows[size_t(i)].id==m_selected) selected=i;
     if (event->key()==Qt::Key_Up || event->key()==Qt::Key_Down) select(std::clamp(selected+(event->key()==Qt::Key_Down?1:-1),0,std::max(0,int(m_rows.size())-1)));
-    else if (selected>=0 && event->key()==Qt::Key_Space) { const auto a=m_rows[size_t(selected)]; m_engine->controlAnimation(a.id,a.state==Engine::AnimState::Playing?Engine::AnimAction::Pause:Engine::AnimAction::Play); poll(); }
+    else if (selected>=0 && event->key()==Qt::Key_Space) { const auto a=m_rows[size_t(selected)]; m_engine->controlAnimation(a.id,a.state==pxtime::State::Playing?pxtime::Action::Pause:pxtime::Action::Play); poll(); }
     else if (selected>=0 && (event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter)) emit editRequested(m_selected);
     else QAbstractScrollArea::keyPressEvent(event);
 }

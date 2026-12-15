@@ -20,6 +20,7 @@ class QPainter;
 #include <functional>
 #include <array>
 #include <vector>
+#include "PxsWidgets.h"
 
 // A button of one symbol (+, −, ⧉) in a tight bar: narrow, as high as the words beside it
 inline void symbolButton(QPushButton *button)
@@ -32,7 +33,6 @@ inline void symbolButton(QPushButton *button)
 class QDoubleSpinBox;
 class QSlider;
 class QLineEdit;
-class ColorPicker;
 
 // Accent color of the interface: the selection, the bars, the buttons that are on, the links.
 // A very light grey by default, changed in the Settings tab and kept for this machine.

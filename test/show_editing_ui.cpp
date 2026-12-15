@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include <pxs/Convert.h>
 #include "Engine.h"
 #include "PresetEditor.h"
 #include "SequencePanel.h"
@@ -310,7 +311,7 @@ int main(int argc, char **argv)
         window.toggleFold(0);
         check(steps->rowCount() == 2 && steps->item(1, 0)->text() == "2", "folded: only the group");
         const int undoAtFold = undo.index();
-        check(Sequencer::stepToJson(engine.sequencer().sequence(qi).steps[0]).value("closed").toBool(), "folded is saved");
+        check(pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(engine.sequencer().sequence(qi).steps[0])).value("closed").toBool(), "folded is saved");
         // A double-click on the first line of the cell (the second one is the description)
         {
             // The click itself, on the cell's first line: what the panel reads is where it was, not where the pointer is
@@ -348,7 +349,7 @@ int main(int argc, char **argv)
         window.moveRowsTo({3}, 0, 1);
         edited = engine.sequencer().sequence(qi);
         check(edited.steps.size() == 1 && edited.steps[0].actions.size() == 3 && edited.steps[0].actions[1].description == "Third" &&
-                  edited.steps[0].actions[1].next == Sequencer::StepContinue::Wait, "a step dragged into a group");
+                  edited.steps[0].actions[1].next == Sequencer::Continue::Wait, "a step dragged into a group");
         undo.undo();
         window.moveRowsTo({1, 2}, 2, -1);
         check(engine.sequencer().sequence(qi).steps.size() == 3 && engine.sequencer().sequence(qi).steps[0].actions.empty(),
@@ -396,7 +397,7 @@ int main(int argc, char **argv)
             // Folded, saved, moved in and out
             window.toggleFolder(0);
             check(steps->rowCount() == 2 && window.rowOf(1) == 0, "folded: its row stands for its steps");
-            const auto savedSequences = engine.sequencer().toJson();
+            const QJsonArray savedSequences = pxs::convert::jsonObjectFromText(engine.sequencer().toJson()).value("sequences").toArray();
             check(savedSequences[qi].toObject().value("closed_folders").toArray().size() == 1 &&
                       savedSequences[qi].toObject().value("steps").toArray()[0].toObject().contains("folder"), "saved");
             window.toggleFolder(0);

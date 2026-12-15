@@ -16,7 +16,7 @@ int main(int argc, char **argv)
     audio.audioInput = true;
     audio.audioLow = 340;
     audio.audioHigh = 1240;
-    audio.audioFeature = Interaction::AudioFeature::Onset;
+    audio.audioFeature = pxs::core::interaction::AudioFeature::Onset;
     const quint64 id = engine.addInteraction(audio);
     const auto saved = engine.captureInteractions();
     const QJsonObject params = saved[0].toObject().value("params").toObject();
@@ -27,17 +27,17 @@ int main(int argc, char **argv)
     altered.audioInput = false;
     altered.audioLow = 20;
     altered.audioHigh = 20000;
-    altered.audioFeature = Interaction::AudioFeature::Level;
+    altered.audioFeature = pxs::core::interaction::AudioFeature::Level;
     engine.setInteraction(altered);
     engine.applyInteractions(saved, 0);
     auto restored = engine.interactions()[0];
     check(restored.id == id && restored.audioInput && restored.audioLow == 340 && restored.audioHigh == 1240 &&
-          restored.audioFeature == Interaction::AudioFeature::Onset, "snapshot restores the selected input, measure and interval");
+          restored.audioFeature == pxs::core::interaction::AudioFeature::Onset, "snapshot restores the selected input, measure and interval");
     engine.removeInteraction(id);
     engine.applyInteractions(saved, 0);
     restored = engine.interactions()[0];
     check(restored.id == id && restored.source == InteractionSource::Audio && restored.audioInput &&
-          restored.audioLow == 340 && restored.audioHigh == 1240 && restored.audioFeature == Interaction::AudioFeature::Onset,
+          restored.audioLow == 340 && restored.audioHigh == 1240 && restored.audioFeature == pxs::core::interaction::AudioFeature::Onset,
           "snapshot recreates a deleted Audio route with its complete source");
     return failures ? 1 : 0;
 }

@@ -32,14 +32,17 @@
 #include <memory>
 #include <vector>
 
-class Engine;
-class QUdpSocket;
-namespace pxs { class MdnsResponder; class QueryServer; }
-
-#include "OscCodec.h"
 #include <pxs/Convert.h>
-#include <pxs/core/tree/oscquery.h>
-#include <pxs/core/tree/tree.h>
+#include <pxs/core/osc/codec.h>
+#include <pxs/LoopPump.h>
+#include <pxs/core/net/server.h>
+#include <pxs/core/oscquery/description.h>
+#include <pxs/core/tree/model.h>
+#include <pxs/core/tree/parameter.h>
+
+#include "OscQt.h"
+
+class Engine;
 
 // One node of the namespace (container or method): a pxs-core node, which says what OSCQuery says (type, access, range,
 // description) and how to read and write the value (get, set)
@@ -57,6 +60,7 @@ public:
 
     void refresh();                         // rebuilds if the structure signature changed
     const pxs::core::tree::Tree &tree() const { return m_tree; }
+    pxs::core::tree::Tree &tree() { return m_tree; }
     int generation() const { return m_generation; } // counts the rebuilds
     QString signature() const;              // layers, sources, effects and parameters (not values)
     const OscNode *node(const QString &path) const;
@@ -70,7 +74,7 @@ public:
     QStringList layerPrefixes(quint64 layer) const; // a layer's addresses (by name, by id)
     QJsonObject toJson(const QString &path) const // node and its contents (OSCQuery)
     {
-        return pxs::convert::jsonObjectFromText(pxs::core::tree::describeJson(m_tree, pxs::convert::toUtf8(path)));
+        return pxs::convert::jsonObjectFromText(pxs::core::oscquery::describeJson(m_tree, pxs::convert::toUtf8(path)));
     }
     QStringList problems() const // what the namespace lacks of what every pxs tree must have (for the tests)
     {
@@ -86,11 +90,12 @@ public:
     static QJsonValue jsonValue(const OscNode &n, const QVariant &v, int k)
     {
         const char tag = k >= 0 && std::size_t(k) < n.type.size() ? n.type[std::size_t(k)] : 'f';
-        return pxs::convert::jsonValueFromText(pxs::core::tree::valueJson(tag, pxs::convert::toValue(v)));
+        return pxs::convert::jsonValueFromText(pxs::core::oscquery::valueJson(tag, pxs::convert::toValue(v)));
     }
 
 private:
     void build();
+    void guardSetters(); // every write of the namespace is checked
     void complete(); // the range and default of the numbers that were not declared where they are made
     void addShowControl();
     OscNode &add(const QString &path, const QString &type, int access, const QString &description);
@@ -134,15 +139,15 @@ signals:
     void eventObserved(const QString &channel, const QString &message);
 
 private:
-    void onUdp();
+    void observe(const osc::Message &m);
+    OscNamespace &ns();
     void pushListened();
 
     Engine *m_e;
-    OscNamespace m_ns;
-    QUdpSocket *m_udp = nullptr;
-    std::unique_ptr<pxs::QueryServer> m_query;
+    std::unique_ptr<OscNamespace> m_ns;
+    std::unique_ptr<pxs::core::net::Loop> m_loop; // outlives the service and the pump, which use it
+    std::unique_ptr<pxs::core::net::OscService> m_service;
+    std::unique_ptr<pxs::LoopPump> m_pump;
     QTimer m_listenTimer;
     QString m_status;
-    int m_publishedGeneration = 0;
-    pxs::MdnsResponder *m_mdns = nullptr;
 };

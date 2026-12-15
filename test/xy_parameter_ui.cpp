@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+// pxs declares sameAnimation() in TimelineEditor.h but only defines it, inline, in this private header
+#include "../third_party/pxs-qt/src/timelineview/TimelineInternal.h"
 
 int runXyParameterUiTests(Engine &engine, const QString &root)
 {
@@ -88,7 +90,7 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
     timeline.setTimeline(timelineState.id); timeline.resize(1000, 420); timeline.show(); pump();
     auto *timelineAxis = timeline.findChild<QComboBox *>("xyAnimationAxis");
     check(timelineAxis && timelineAxis->isVisible(), "global timeline exposes both component curves in one track");
-    paramanim::animate(&engine, &undo, layer, point, int(AnimWave::Sine));
+    paramanim::animate(&engine, &undo, layer, point, int(pxtime::Wave::Sine));
     Animation local;
     check(engine.layerAnim(layer, point, &local) && local.tracks[0].isPoint(), "one local animation owns both axes");
     ParamAnimEditor editor(&engine, &undo, layer, point, AnimEditor::Layout::Side);
@@ -105,10 +107,10 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
         auto *phase = editor.findChild<QDoubleSpinBox *>("animationPhase");
         check(phase && std::abs(phase->value() - .25) < 1e-6, "Y editor shows its own phase");
         if (phase) phase->setValue(.5);
-        check(engine.layerAnim(layer, point, &local) && std::abs(local.tracks[0].axes[1].phase - .5) < 1e-6 &&
-              std::abs(local.tracks[0].axes[0].phase) < 1e-6, "editing Y phase leaves X unchanged");
+        check(engine.layerAnim(layer, point, &local) && std::abs(local.tracks[0].axes[1].oscillator.phase - .5) < 1e-6 &&
+              std::abs(local.tracks[0].axes[0].oscillator.phase) < 1e-6, "editing Y phase leaves X unchanged");
         undo.undo(); pump();
-        check(engine.layerAnim(layer, point, &local) && std::abs(local.tracks[0].axes[1].phase - .25) < 1e-6,
+        check(engine.layerAnim(layer, point, &local) && std::abs(local.tracks[0].axes[1].oscillator.phase - .25) < 1e-6,
               "Undo restores the Y phase as part of the grouped animation");
         auto *preview = editor.findChild<XyPathPreview *>();
         check(preview && preview->isVisible(), "XY path stays open across axis selection and Undo");
@@ -120,9 +122,9 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
     presets.addToNew(layer, {point + "/x"});
     const auto xPreset = engine.preset(engine.presetCount() - 1);
     check(xPreset.indexOf(layer, point + "/y") < 0 && xPreset.animations.size() == 1 &&
-          xPreset.animations[0].tracks[0].param == point + "/x" && !xPreset.animations[0].tracks[0].isPoint(),
+          xPreset.animations[0].tracks[0].path == point + "/x" && !xPreset.animations[0].tracks[0].isPoint(),
           "X-only preset captures only the X animation");
-    paramanim::animate(&engine, &undo, layer, point + "/x", int(AnimWave::Triangle));
+    paramanim::animate(&engine, &undo, layer, point + "/x", int(pxtime::Wave::Triangle));
     check(engine.layerAnim(layer, point, &local) && !local.tracks[0].axes[0].enabled && local.tracks[0].axes[1].enabled &&
           engine.layerAnim(layer, point + "/x", nullptr), "adding a separate X animation preserves grouped Y");
     undo.undo(); pump();
@@ -146,16 +148,16 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
         }
         const auto list = engine.interactions();
         check(list.size() == 1 && !list[0].xyInputs.empty() && list[0].xyInputs[0].oscAddress == "/independent/y" &&
-              list[0].oscAddress.isEmpty(), "editing Y source does not replace X source");
+              list[0].oscAddress.empty(), "editing Y source does not replace X source");
     }
     engine.setInteractionLearn(false);
     engine.setInteractions({});
 
     // Compare the preview to actual engine output, especially after elapsed
     // wave time diverges from the position within a loop or ping-pong pass.
-    auto wave = engine.makeLayerAnim(layer, point, int(AnimWave::Sine));
+    auto wave = engine.makeLayerAnim(layer, point, int(pxtime::Wave::Sine));
     wave.duration = 1;
-    for (auto &axis : wave.tracks[0].axes) { axis.period = 3.7; axis.center = .5; axis.amplitude = .25; }
+    for (auto &axis : wave.tracks[0].axes) { axis.oscillator.period = 3.7; axis.oscillator.center = .5; axis.oscillator.amplitude = .25; }
     engine.setLayerAnim(layer, point, &wave);
     ParamAnimEditor pathEditor(&engine, &undo, layer, point, AnimEditor::Layout::Side);
     pathEditor.resize(1000, 560); pathEditor.show(); pump();
@@ -172,10 +174,10 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
         return std::abs(value[0] - engine.parameterValue(layer, point + "/x").toDouble()) < 1e-6 &&
                std::abs(value[1] - engine.parameterValue(layer, point + "/y").toDouble()) < 1e-6;
     };
-    engine.controlLayerAnim(layer, point, AnimAction::Play);
+    engine.controlLayerAnim(layer, point, pxtime::Action::Play);
     engine.advanceFades(2.4);
     check(previewMatchesOutput(pathEditor), "XY path uses continuous wave time across loop boundaries");
-    engine.controlLayerAnim(layer, point, AnimAction::LoopMode, 0, AnimLoop::PingPong);
+    engine.controlLayerAnim(layer, point, pxtime::Action::LoopMode, 0, pxtime::Loop::PingPong);
     engine.advanceFades(1.1);
     Engine::AnimationPlayback playback;
     check(engine.sampleAnimation(0, layer, point, &playback) && playback.backwards && std::abs(playback.played - 3.5) < 1e-6,
@@ -198,17 +200,17 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
         check(QDir().mkpath(captures), "create XY screenshot directory");
         check(pathEditor.grab().save(QDir(captures).filePath("xy-path-wave.png")), "save XY wave preview in CI");
     }
-    engine.controlLayerAnim(layer, point, AnimAction::Stop);
+    engine.controlLayerAnim(layer, point, pxtime::Action::Stop);
     wave.tracks[0].axes[0].enabled = false;
     auto &y = wave.tracks[0].axes[1];
-    y.oscillator = false; y.keys = {{0, 0, 0}, {1, .9, 0}}; y.keys[0].isCurrentValue = true;
+    y.oscillating = false; y.keys = {{0, 0, 0}, {1, .9, 0}}; y.keys[0].isCurrentValue = true;
     engine.setLayerAnim(layer, point, &wave);
     engine.setParameter(layer, point + "/x", .22); engine.setParameter(layer, point + "/y", .31);
-    engine.controlLayerAnim(layer, point, AnimAction::Play); engine.advanceFades(.4); pump();
+    engine.controlLayerAnim(layer, point, pxtime::Action::Play); engine.advanceFades(.4); pump();
     check(previewMatchesOutput(pathEditor), "XY path uses captured starts and holds a disabled axis at its live value");
     engine.setParameter(layer, point + "/x", .8);
     check(previewMatchesOutput(pathEditor), "manual X changes update the preview without recapturing the Y start");
-    engine.controlLayerAnim(layer, point, AnimAction::Stop);
+    engine.controlLayerAnim(layer, point, pxtime::Action::Stop);
 
     auto keys = engine.makeLayerAnim(layer, point, -1);
     keys.duration = 1;
@@ -225,7 +227,7 @@ int runXyParameterUiTests(Engine &engine, const QString &root)
     const int undoCount = undo.count();
     clickPath(timelinePath.findChild<XyPathPreview *>());
     const auto sought = engine.animation(previewTimeline);
-    check(sought.state == AnimState::Paused && sought.clock > .1 && sought.clock < .9 &&
+    check(sought.state == pxtime::State::Paused && sought.clock > .1 && sought.clock < .9 &&
           std::abs(engine.parameterValue(layer, point + "/x").toDouble() - sought.position()) < 1e-6 &&
           std::abs(engine.parameterValue(layer, point + "/y").toDouble() - sought.position()) < 1e-6,
           "clicking a global XY path seeks the pair instead of writing unrelated scalar values");

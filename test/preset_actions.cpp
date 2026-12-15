@@ -70,7 +70,7 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents();
         require(e.layerClock(ci)->running(), "a preset starts a countdown");
         Engine::AnimationPlayback play;
-        require(e.sampleAnimation(tl, 0, {}, &play) && play.state == AnimState::Playing, "a preset plays a timeline");
+        require(e.sampleAnimation(tl, 0, {}, &play) && play.state == pxtime::State::Playing, "a preset plays a timeline");
         double at = -1;
         QElapsedTimer seeking; // the decoder seeks on its own thread: slower machines take a few frames more
         seeking.start();
@@ -87,7 +87,7 @@ int main(int argc, char **argv)
             require(e.setLayerIsf(si, QStringLiteral(TEST_DIR) + "/../isf/generators/Basic Shape.fs", &err), qPrintable(err));
             QString rewind;
             for (const ParamInfo &i : e.parameters(shader))
-                if (i.path.endsWith(QLatin1String("rewind")) && i.label.endsWith(QLatin1String("Rewind")) && !i.path.startsWith("fx/")) rewind = i.path;
+                if (qs(i.path).endsWith(QLatin1String("rewind")) && qs(i.label).endsWith(QLatin1String("Rewind")) && !qs(i.path).startsWith("fx/")) rewind = qs(i.path);
             require(!rewind.isEmpty(), "an ISF generator has a Rewind");
             const ParamInfo ri = info(shader, rewind);
             require(ri.action && ri.presettable, "Rewind is an action a preset can hold");

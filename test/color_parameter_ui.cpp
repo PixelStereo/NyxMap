@@ -1,3 +1,4 @@
+#include "OscQt.h"
 #include "Engine.h"
 #include <functional>
 #include "LayerInspector.h"
@@ -84,11 +85,11 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         if (menu) for (auto *action : menu->findChildren<QAction *>()) if (action->text() == "Animate Color (RGB)") return action;
         return nullptr;
     };
-    const QString start = "param/" + osc::safeName("startColor");
+    const QString start = "param/" + oscSafeName("startColor");
     const auto colors = engine.animatableColors(id);
     check(colors.size() == 5, "both gradient colors, both Color adjustments and the FX color are available");
-    check(std::any_of(colors.begin(), colors.end(), [&](const auto &p) { return p.path == start; }), "startColor is a whole RGB target");
-    Animation global; AnimTrack opacity; opacity.layer = id; opacity.param = "opacity"; opacity.keys = {{0, 1, 0}};
+    check(std::any_of(colors.begin(), colors.end(), [&](const auto &p) { return qs(p.path) == start; }), "startColor is a whole RGB target");
+    Animation global; pxanim::Track opacity; opacity.holder = id; opacity.path = "opacity"; opacity.keys = {{0, 1, 0}};
     opacity.keys[0].isCurrentValue = true;
     global.tracks = {opacity};
     const int gi = engine.addAnimation(global);
@@ -98,8 +99,8 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
           numericMode->property("tone").toString() == "warn", "numeric current-value mode has a persistent highlighted badge");
     auto inlineTarget = [&](const Engine::AnimParam &target) -> QAction * {
         // The one value picker: Layers ▸ the layer ▸ its categories ▸ the value, each menu filled as it opens
-        const int cut = target.label.lastIndexOf(QStringLiteral(" › "));
-        const QStringList category = target.label.left(cut).split(QStringLiteral(" › "));
+        const int cut = qs(target.label).lastIndexOf(QStringLiteral(" › "));
+        const QStringList category = qs(target.label).left(cut).split(QStringLiteral(" › "));
         QAction *found = nullptr;
         std::function<void(QMenu *, QStringList)> look = [&](QMenu *menu, QStringList path) {
             emit menu->aboutToShow();
@@ -117,13 +118,13 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     };
     for (const auto &target : colors) {
         auto *action = inlineTarget(target);
-        check(action != nullptr, qPrintable("timeline category offers " + target.label));
+        check(action != nullptr, qPrintable("timeline category offers " + qs(target.label)));
         if (action) action->trigger();
         const auto selected = engine.animation(gi).tracks.front();
-        check(selected.color && selected.param == target.path, "inline timeline entry selects a complete color track");
-        selectTab(target.path.startsWith("fx/") ? "FX" : target.path.startsWith("param/") ? "Source" : "Color");
-        QWidget *control = findControl(target.path);
-        check(control != nullptr, qPrintable("inspector exposes " + target.path));
+        check(selected.color && selected.path == target.path, "inline timeline entry selects a complete color track");
+        selectTab(qs(target.path).startsWith("fx/") ? "FX" : qs(target.path).startsWith("param/") ? "Source" : "Color");
+        QWidget *control = findControl(qs(target.path));
+        check(control != nullptr, qPrintable("inspector exposes " + qs(target.path)));
         // The context menu must work inside the picker too, not just on its row label.
         QWidget *click = control;
         if (control) if (auto *number = control->findChild<QDoubleSpinBox *>()) click = number;
@@ -133,7 +134,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         if (create) create->trigger();
         closeMenus();
         Animation animated;
-        check(engine.layerAnim(id, target.path, &animated) && animated.tracks.front().color && !animated.tracks.front().oscillator,
+        check(engine.layerAnim(id, qs(target.path), &animated) && animated.tracks.front().color && !animated.tracks.front().oscillating,
               "inspector creates a typed RGB animation, not an R/G/B scalar");
         bool hasLane = false;
         for (auto *editor : inspector.findChildren<ParamAnimEditor *>())
@@ -142,7 +143,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         check(hasLane, "Anim tab reveals the color strip for the new local animation");
         if (!animated.tracks.empty()) {
             animated.tracks.front().keys.front().isCurrentValue = true;
-            engine.setLayerAnim(id, target.path, &animated); pump();
+            engine.setLayerAnim(id, qs(target.path), &animated); pump();
             bool visibleMode = false;
             for (auto *editor : inspector.findChildren<ParamAnimEditor *>()) if (editor->param() == target.path)
                 for (auto *button : editor->findChildren<QPushButton *>("startFromCurrent"))
@@ -150,16 +151,16 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
                                    button->property("tone").toString() == "warn";
             check(visibleMode, "RGB current-value mode stays visible in the inspector header");
         }
-        undo.undo(); pump(); check(!engine.layerAnim(id, target.path, nullptr), "Undo removes the complete color animation");
-        undo.redo(); pump(); check(engine.layerAnim(id, target.path, &animated) && animated.tracks.front().color, "Redo restores RGB type");
+        undo.undo(); pump(); check(!engine.layerAnim(id, qs(target.path), nullptr), "Undo removes the complete color animation");
+        undo.redo(); pump(); check(engine.layerAnim(id, qs(target.path), &animated) && animated.tracks.front().color, "Redo restores RGB type");
         if (!animated.tracks.empty()) {
             const auto from = animated.tracks.front().keys.front().rgb;
             animated.tracks.front().keys.front().isCurrentValue = true; // activated during playback, before a fresh capture
             animated.tracks.front().keys.back().rgb = {.1, .8, .3};
-            engine.setLayerAnim(id, target.path, &animated);
-            engine.controlLayerAnim(id, target.path, AnimAction::Seek, animated.duration / 2);
+            engine.setLayerAnim(id, qs(target.path), &animated);
+            engine.controlLayerAnim(id, qs(target.path), pxtime::Action::Seek, animated.duration / 2);
             std::array<double, 3> rgb{};
-            check(engine.animColorValue(id, target.path, &rgb) && std::abs(rgb[0] - (from[0] + .1) / 2) < 1e-4 &&
+            check(engine.animColorValue(id, qs(target.path), &rgb) && std::abs(rgb[0] - (from[0] + .1) / 2) < 1e-4 &&
                   std::abs(rgb[1] - (from[1] + .8) / 2) < 1e-4, "local RGB animation evaluates all channels together");
             pump();
             for (auto *editor : inspector.findChildren<ParamAnimEditor *>()) if (editor->param() == target.path) {
@@ -173,7 +174,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
                 }
             }
         }
-        paramanim::remove(&engine, &undo, id, target.path); pump();
+        paramanim::remove(&engine, &undo, id, qs(target.path)); pump();
     }
     // + Animate must offer the same whole colors in their original categories.
     selectTab("Anim");
@@ -241,13 +242,13 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     // engine transport. Polling must neither resize the editor nor seek it.
     const int transportRow = engine.addLayer("Transport geometry");
     const quint64 transportLayer = engine.layerId(transportRow);
-    Animation transport; transport.duration = 36000; transport.loop = AnimLoop::PingPong;
-    AnimTrack transportTrack; transportTrack.layer = transportLayer; transportTrack.param = "opacity";
+    Animation transport; transport.duration = 36000; transport.loop = pxtime::Loop::PingPong;
+    pxanim::Track transportTrack; transportTrack.holder = transportLayer; transportTrack.path = "opacity";
     transportTrack.keys = {{0, 0, 0}, {36000, 1, 0}}; transport.tracks = {transportTrack};
     const int transportIndex = engine.addAnimation(transport);
     const quint64 transportId = engine.animation(transportIndex).id;
     engine.setLayerAnim(transportLayer, "opacity", &transport);
-    engine.controlLayerAnim(transportLayer, "opacity", AnimAction::Pause); // layer animations start enabled and playing
+    engine.controlLayerAnim(transportLayer, "opacity", pxtime::Action::Pause); // layer animations start enabled and playing
     TimelineEditor wide(&engine, &undo); wide.setTimeline(transportId); wide.resize(1000, 420);
     ParamAnimEditor narrow(&engine, &undo, transportLayer, "opacity", AnimEditor::Layout::Stacked); narrow.resize(420, 520);
     auto checkTransport = [&](AnimEditor &editor, auto seek, auto read, const QString &captureName) {
@@ -270,7 +271,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         slider->setValue(slider->maximum() / 2);
         const Animation sought = read();
         check(std::abs(sought.position() - transport.duration / 2) < 1e-5 && sought.backwardsAt(sought.clock) &&
-              sought.state == AnimState::Paused && undo.count() == undoCount,
+              sought.state == pxtime::State::Paused && undo.count() == undoCount,
               "scrubbing seeks within the backwards pass without resuming playback or creating an edit");
         slider->setValue(0);
         check(std::abs(read().position()) < 1e-5 && read().backwardsAt(read().clock),
@@ -292,9 +293,9 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
         }
         editor.hide(); pump();
     };
-    checkTransport(wide, [&](double clock) { engine.controlAnimation(transportId, AnimAction::Seek, clock); },
+    checkTransport(wide, [&](double clock) { engine.controlAnimation(transportId, pxtime::Action::Seek, clock); },
                    [&] { return engine.animation(engine.indexOfAnimation(transportId)); }, "timeline");
-    checkTransport(narrow, [&](double clock) { engine.controlLayerAnim(transportLayer, "opacity", AnimAction::Seek, clock); },
+    checkTransport(narrow, [&](double clock) { engine.controlLayerAnim(transportLayer, "opacity", pxtime::Action::Seek, clock); },
                    [&] { Animation a; engine.layerAnim(transportLayer, "opacity", &a); return a; }, "parameter-animation");
     engine.removeAnimation(engine.indexOfAnimation(transportId)); engine.removeLayer(transportRow);
     check(engine.loadProject(files.filePath("colors.nyxmap"), nullptr, &error), "reload local color animations");
@@ -305,8 +306,8 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     const auto textColors = engine.animatableColors(id);
     int offered = 0;
     selectTab("Source");
-    for (const auto &target : textColors) if (target.path.startsWith("text/")) {
-        auto *widget = findControl(target.path);
+    for (const auto &target : textColors) if (qs(target.path).startsWith("text/")) {
+        auto *widget = findControl(qs(target.path));
         check(widget != nullptr, "text fill/outline/shadow color buttons are animation targets");
         auto *menu = openMenu(widget); if (colorAction(menu)) ++offered; closeMenus();
     }
@@ -318,7 +319,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     check(engine.setLayerIsf(index, root + "/../isf/generators/Clouds.fs", &error), "load the reported Clouds source");
     inspector.rebuild(); pump(); selectTab("Source");
     InteractionPanel interactions(&engine, &undo);
-    const QString shadow = "param/" + osc::safeName("colorA"), wind = "param/" + osc::safeName("direction");
+    const QString shadow = "param/" + oscSafeName("colorA"), wind = "param/" + oscSafeName("direction");
     auto submenu = [](QMenu *menu, const QString &name) -> QMenu * {
         if (menu) for (auto *action : menu->actions()) if (action->text() == name) return action->menu();
         return nullptr;
@@ -343,7 +344,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     if (timelineMenu && !timelineMenu->actions().isEmpty()) timelineMenu->actions().first()->trigger();
     check(engine.animationCount() == timelineCount + 1, "right-click creates a timeline directly from the color");
     const auto newTimeline = engine.animation(engine.animationCount() - 1);
-    check(newTimeline.tracks.size() == 1 && newTimeline.tracks[0].color && newTimeline.tracks[0].param == shadow,
+    check(newTimeline.tracks.size() == 1 && newTimeline.tracks[0].color && newTimeline.tracks[0].path == shadow,
           "new timeline receives a whole RGB color track");
     closeMenus(); undo.undo(); pump();
     check(engine.indexOfAnimation(newTimeline.id) < 0, "new timeline from a parameter is undoable");
@@ -367,7 +368,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     addWind(windTimeline); closeMenus(); pump();
     const int newIndex = engine.indexOfAnimation(newTimeline.id);
     auto tracks = engine.animation(newIndex).tracks;
-    check(tracks.size() == 2 && tracks[0].color && !tracks[1].color && tracks[1].param == wind + "/x",
+    check(tracks.size() == 2 && tracks[0].color && !tracks[1].color && tracks[1].path == wind + "/x",
           "an existing timeline keeps its color track and adds only the clicked Wind X parameter");
     windMenu = openMenu(windX); addWind(submenu(submenu(windMenu, "Animate"), "Timeline")); closeMenus();
     check(engine.animation(newIndex).tracks.size() == 2, "adding the same timeline parameter twice does not duplicate its track");
@@ -404,7 +405,7 @@ int runColorParameterUiTests(Engine &engine, const QString &root)
     auto *masterTimeline = submenu(submenu(&masterMenu, "Animate"), "Timeline");
     if (masterTimeline && !masterTimeline->actions().isEmpty()) masterTimeline->actions().first()->trigger();
     const auto masterTracks = engine.animation(engine.animationCount() - 1).tracks;
-    check(masterTracks.size() == 1 && masterTracks[0].layer == 0 && masterTracks[0].param == master,
+    check(masterTracks.size() == 1 && masterTracks[0].holder == 0 && masterTracks[0].path == master,
           "interaction settings can also be added to a timeline from their parameter menu");
     undo.undo(); engine.removeInteraction(interactionId);
     inspector.hide(); timeline.hide(); pump();

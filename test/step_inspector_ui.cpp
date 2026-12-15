@@ -43,7 +43,7 @@ int main(int argc, char **argv)
     const quint64 stormId = engine.snapshot(engine.addSnapshot(storm)).id;
 
     Sequencer::Sequence sequence;
-    sequence.name = QStringLiteral("Act II");
+    sequence.name = ss(QStringLiteral("Act II"));
     sequence.steps.resize(2);
     sequence.steps[0].snapshot = stormId;
     sequence.steps[1].snapshot = stormId;
@@ -94,8 +94,8 @@ int main(int argc, char **argv)
     if (scale) {
         scale->click();
         QCoreApplication::processEvents();
-        check(current(0).fadeMode == StepFade::Mode::Scale && std::abs(current(0).fadeOverride - 6) < 1e-6, "Scale: the step's time starts from the whole length");
-        check(current(1).fade().isDefault(), "the other step with the same snapshot is left alone");
+        check(current(0).fade.mode == StepFade::Mode::Scale && std::abs(current(0).fade.seconds - 6) < 1e-6, "Scale: the step's time starts from the whole length");
+        check(current(1).fade.isDefault(), "the other step with the same snapshot is left alone");
     }
 
     // A value selected and cut from the bulk bar
@@ -107,7 +107,7 @@ int main(int argc, char **argv)
         cut->click();
         QCoreApplication::processEvents();
         bool cutRule = false;
-        for (const auto &[key, rule] : current(0).fadeRules) cutRule = cutRule || rule.time == 0;
+        for (const auto &[key, rule] : current(0).fade.rules) cutRule = cutRule || rule.time == 0;
         check(cutRule, "Cut: a rule with no time, on the selected line");
     }
     // Several lines: their delays fanned
@@ -121,7 +121,7 @@ int main(int argc, char **argv)
         if (auto *fan = button("stepBulkFan")) fan->click();
         QCoreApplication::processEvents();
         std::vector<double> delays;
-        for (const auto &[key, rule] : current(1).fadeRules) delays.push_back(rule.delay);
+        for (const auto &[key, rule] : current(1).fade.rules) delays.push_back(rule.delay);
         std::sort(delays.begin(), delays.end());
         check(delays.size() == 3 && delays.front() == 0 && std::abs(delays.back() - 1.5) < 1e-6, "Fan: the delays spread from 0 to 1.5 s");
     }
@@ -143,7 +143,7 @@ int main(int argc, char **argv)
                 end->click();
                 QCoreApplication::processEvents();
                 bool atEnd = false;
-                for (const auto &[key, rule] : current(1).fadeRules) atEnd = atEnd || rule.anchor == 2;
+                for (const auto &[key, rule] : current(1).fade.rules) atEnd = atEnd || rule.anchor == 2;
                 check(atEnd, "a moment at the end of the step's fade");
             }
         }
@@ -152,12 +152,12 @@ int main(int argc, char **argv)
     if (auto *reset = button("stepInspectorReset")) {
         reset->click();
         QCoreApplication::processEvents();
-        check(current(1).fade().isDefault(), "Reset: the content's own timing again");
+        check(current(1).fade.isDefault(), "Reset: the content's own timing again");
     }
     // A rule that matches nothing: told, and cleaned up
     {
         Sequencer::Sequence s = engine.sequencer().sequence(engine.sequencer().current());
-        s.steps[1].fadeRules["layer:99999/opacity"].time = 1;
+        s.steps[1].fade.rules["layer:99999/opacity"].time = 1;
         engine.sequencer().setSequence(engine.sequencer().current(), s);
         list.refresh();
         QCoreApplication::processEvents();
@@ -166,7 +166,7 @@ int main(int argc, char **argv)
         if (clean) {
             clean->click();
             QCoreApplication::processEvents();
-            check(current(1).fadeRules.empty(), "Clean up removes it");
+            check(current(1).fade.rules.empty(), "Clean up removes it");
         }
     }
     // Several steps selected: their mode is set together, their lines are left (they differ from one content to another)
@@ -184,13 +184,13 @@ int main(int argc, char **argv)
         if (uniform) {
             uniform->click();
             QCoreApplication::processEvents();
-            check(current(0).fadeMode == StepFade::Mode::Uniform && current(1).fadeMode == StepFade::Mode::Uniform, "the mode is set on each selected step");
-            check(current(0).fadeOverride >= 0 && current(1).fadeOverride >= 0, "each starts from its own content's time");
+            check(current(0).fade.mode == StepFade::Mode::Uniform && current(1).fade.mode == StepFade::Mode::Uniform, "the mode is set on each selected step");
+            check(current(0).fade.seconds >= 0 && current(1).fade.seconds >= 0, "each starts from its own content's time");
         }
         if (auto *reset = button("stepInspectorReset")) {
             reset->click();
             QCoreApplication::processEvents();
-            check(current(0).fade().isDefault() && current(1).fade().isDefault(), "Reset clears each selected step");
+            check(current(0).fade.isDefault() && current(1).fade.isDefault(), "Reset clears each selected step");
         }
         steps->clearSelection();
         steps->selectRow(0);
@@ -205,7 +205,7 @@ int main(int argc, char **argv)
         StepFade hit;
         hit.seconds = 0.5;
         hit.mode = StepFade::Mode::Uniform;
-        const quint64 hitId = engine.sequencer().addProfile(QStringLiteral("Hit"), hit);
+        const quint64 hitId = engine.sequencer().addProfile(ss(QStringLiteral("Hit")), hit);
         list.refresh();
         QCoreApplication::processEvents();
         auto *box = inspector.findChild<QComboBox *>("stepInspectorProfile");
@@ -215,7 +215,7 @@ int main(int argc, char **argv)
             box->setCurrentIndex(at);
             emit box->activated(at);
             QCoreApplication::processEvents();
-            check(current(0).fadeProfile == hitId && current(0).fadeOverride < 0 && current(0).fadeMode == StepFade::Mode::Follow,
+            check(current(0).fade.profile == hitId && current(0).fade.seconds < 0 && current(0).fade.mode == StepFade::Mode::Follow,
                   "the step uses it, and says nothing of its own");
             const StepFade played = engine.sequencer().resolvedFade(current(0));
             check(played.mode == StepFade::Mode::Uniform && std::abs(played.seconds - 0.5) < 1e-9, "it plays the profile's timing");
@@ -227,14 +227,14 @@ int main(int argc, char **argv)
             if (follow) {
                 follow->click();
                 QCoreApplication::processEvents();
-                check(current(0).fadeModeSet && engine.sequencer().resolvedFade(current(0)).mode == StepFade::Mode::Follow
+                check(current(0).fade.modeSet && engine.sequencer().resolvedFade(current(0)).mode == StepFade::Mode::Follow
                           && std::abs(engine.sequencer().resolvedFade(current(0)).seconds - 0.5) < 1e-9, "Follow over a profile's Uniform: its own mode, the profile's time");
             }
             // Custom: its timing becomes the step's own
             box->setCurrentIndex(0);
             emit box->activated(0);
             QCoreApplication::processEvents();
-            check(current(0).fadeProfile == 0 && std::abs(current(0).fadeOverride - 0.5) < 1e-9, "Custom: the profile's time is copied into the step");
+            check(current(0).fade.profile == 0 && std::abs(current(0).fade.seconds - 0.5) < 1e-9, "Custom: the profile's time is copied into the step");
         }
         // The profile's editor: its categories for every layer
         inspector.showProfile(hitId);
@@ -254,7 +254,9 @@ int main(int argc, char **argv)
         undo.redo();
         // Saved with the project
         const QJsonObject project = engine.projectToJson(QString(), {});
-        check(project.value("timing_profiles").toArray().size() == 1, "the profiles are saved with the project");
+        const auto profiles = project.value("sequences").toObject().value("profiles").toArray();
+        check(profiles.size() == 1 && profiles.at(0).toObject().value("id").toString() == QString::number(hitId),
+              "the sequence document contains the edited profile");
         if (auto *rename = button("stepInspectorProfileDelete")) {
             rename->click();
             QCoreApplication::processEvents();
@@ -399,14 +401,14 @@ int main(int argc, char **argv)
         slow.rules["*/cat:color"].delay = 1;
         slow.rules["*/cat:color"].time = 6;
         slow.rules["*/cat:spatial"].time = 0;
-        const quint64 slowId = engine.sequencer().addProfile(QStringLiteral("Slow build"), slow);
+        const quint64 slowId = engine.sequencer().addProfile(ss(QStringLiteral("Slow build")), slow);
         Sequencer::Sequence s = engine.sequencer().sequence(engine.sequencer().current());
-        s.steps[0].fadeProfile = slowId;
-        s.steps[0].fadeOverride = -1;
-        s.steps[0].fadeMode = StepFade::Mode::Follow;
-        s.steps[0].fadeModeSet = false;
-        s.steps[0].fadeCurve = -1;
-        s.steps[0].fadeRules.clear();
+        s.steps[0].fade.profile = slowId;
+        s.steps[0].fade.seconds = -1;
+        s.steps[0].fade.mode = StepFade::Mode::Follow;
+        s.steps[0].fade.modeSet = false;
+        s.steps[0].fade.curve = -1;
+        s.steps[0].fade.rules.clear();
         engine.sequencer().setSequence(engine.sequencer().current(), s);
         list.refresh();
         QCoreApplication::processEvents();

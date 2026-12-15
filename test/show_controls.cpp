@@ -35,7 +35,7 @@ int main(int argc, char **argv)
             require(id != 0, "add stage pad");
             OscNamespace ns(&engine);
             ns.refresh();
-            const QString path = "/control/" + engine.control(id)->key;
+            const QString path = "/control/" + qs(engine.control(id)->key);
             const auto *node = ns.node(path);
             require(node && node->type == "ff" && node->get && node->set, "pad exposes two OSC floats");
             const auto ranges = ns.toJson(path).value("RANGE").toArray();
@@ -51,7 +51,7 @@ int main(int argc, char **argv)
                     !node->set({11.f, std::numeric_limits<float>::quiet_NaN()}) && node->get() == ValueList{75.f, -8.f},
                     "invalid pairs leave both axes alone");
             OscServer server(&engine);
-            require(server.handleMessage({path, "ff", {-250.f, 106.f}}) && node->get() == ValueList{-180.f, 106.f},
+            require(server.handleMessage({ss(path), "ff", {-250.f, 106.f}}) && node->get() == ValueList{-180.f, 106.f},
                     "OSC pair preserves native coordinates and clips to the declared bounds");
             engine.removeControl(id);
         }
@@ -63,7 +63,7 @@ int main(int argc, char **argv)
             points.count = 2;
             const auto id = engine.addControl(points);
             require(id != 0, "add positions");
-            const QString path = "/control/" + engine.control(id)->key;
+            const QString path = "/control/" + qs(engine.control(id)->key);
             ns.refresh();
             require(ns.toJson(path).value("TYPE") == "ffff", "two XY pairs");
             const int generation = ns.generation();
@@ -131,7 +131,7 @@ void main() { gl_FragColor = vec4(gain); })";
                       e = engine.addControl(color);
         require(a && b && c && d && e && a != b, "five controls with their own ids");
         {   // A preset holds the controls' values: a slider, a switch, a selector and a color, recalled as any value
-            const auto key = [&](quint64 id) { return engine.control(id)->key; };
+            const auto key = [&](quint64 id) { return qs(engine.control(id)->key); };
             Engine::Preset preset;
             preset.name = "Controls";
             preset.fade = 0;
@@ -206,17 +206,17 @@ void main() { gl_FragColor = vec4(gain); })";
             osc::Message m;
             m.address = "/control/master";
             m.types = "f";
-            m.args = {QVariant(42.0)};
+            m.args = {42.0f};
             require(osc.handleMessage(m) && near(engine.control(a)->value, 42), "set it by OSC");
             m.address = "/control/master_level";
             require(!osc.handleMessage(m), "the old OSC address no longer routes");
             m.address = "/control/scene";
             m.types = "i";
-            m.args = {QVariant(2)};
+            m.args = {std::int32_t(2)};
             require(osc.handleMessage(m) && engine.control(c)->value == 1.0, "a selector by OSC: 1 is the first choice");
             m.address = "/control/wash";
             m.types = "fff";
-            m.args = {QVariant(0.1), QVariant(0.2), QVariant(0.3)};
+            m.args = {0.1f, 0.2f, 0.3f};
             require(osc.handleMessage(m) && near(engine.control(e)->rgb[2], 0.3), "a color by OSC");
             // The tree changes when a control is added
             ShowControl extra;
@@ -237,12 +237,12 @@ void main() { gl_FragColor = vec4(gain); })";
             const quint64 la = engine.layerId(engine.addLayer("A")), lb = engine.layerId(engine.addLayer("B"));
             auto opacity = [&](quint64 id) { return engine.layer(engine.indexOfId(id))->opacity; };
             Interaction one = Interaction::made(InteractionSource::Internal);
-            one.sourceLayer = 0;
-            one.sourceParam = "control/fader";
-            one.layer = la;
-            one.param = "opacity";
+            one.sourceHolder = 0;
+            one.sourcePath = "control/fader";
+            one.holder = la;
+            one.path = "opacity";
             Interaction two = one;
-            two.layer = lb;
+            two.holder = lb;
             two.filters = {InteractionStage::remap(0, 1, 1, 0)};
             engine.addInteraction(one);
             engine.addInteraction(two);
@@ -255,10 +255,10 @@ void main() { gl_FragColor = vec4(gain); })";
             // A control as a target: a layer's opacity drives it
             engine.setInteractions({});
             Interaction back = Interaction::made(InteractionSource::Internal);
-            back.sourceLayer = la;
-            back.sourceParam = "opacity";
-            back.layer = 0;
-            back.param = "control/fader";
+            back.sourceHolder = la;
+            back.sourcePath = "opacity";
+            back.holder = 0;
+            back.path = "control/fader";
             back.takeover = Takeover::Jump;
             engine.addInteraction(back);
             require(engine.setParameter(la, "opacity", 0.45), "set a layer's opacity");
@@ -295,7 +295,7 @@ void main() { gl_FragColor = vec4(gain); })";
         junk.removeLast();
         require(engine.setControlsJson(junk, &error), "the rest is accepted");
         const auto kept = engine.controls();
-        require(kept.size() == 2 && kept[0].id != kept[1].id && kept[0].key != kept[1].key && kept[0].key.indexOf('/') < 0, "ids and keys made unique, no slash in a key");
+        require(kept.size() == 2 && kept[0].id != kept[1].id && kept[0].key != kept[1].key && qs(kept[0].key).indexOf('/') < 0, "ids and keys made unique, no slash in a key");
         require(kept[0].max > kept[0].min && kept[0].value <= kept[0].max && kept[1].choices.size() >= 2, "ranges and choices made valid");
         engine.shutdown();
         std::cout << "Show controls: parameters, OSC, project, edits passed\n";

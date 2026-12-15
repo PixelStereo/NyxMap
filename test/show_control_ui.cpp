@@ -109,9 +109,9 @@ int runShowControlUiTests(Engine &engine)
     std::vector<Engine::AnimationPlayback> playback;
     engine.sampleAnimations(&playback);
     bool playing = false;
-    for (const auto &a : playback) playing = playing || (a.id == timelineId && a.state == AnimState::Playing);
+    for (const auto &a : playback) playing = playing || (a.id == timelineId && a.state == pxtime::State::Playing);
     check(playing, "PLAY plays the timeline");
-    engine.controlAnimation(timelineId, AnimAction::Stop);
+    engine.controlAnimation(timelineId, pxtime::Action::Stop);
 
     // The list follows the project
     Engine::Snapshot later;

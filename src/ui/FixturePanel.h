@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <vector>
+#include "PxsWidgets.h"
 
 struct Fixture;
 class Engine;
@@ -18,7 +19,6 @@ class QTableWidget;
 class QTimer;
 class QToolButton;
 class QUndoStack;
-class SliderField;
 struct FixtureType;
 
 class FixturePanel : public QWidget

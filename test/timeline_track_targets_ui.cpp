@@ -58,10 +58,10 @@ int main(int argc, char **argv)
     engine.layer(layer)->name = "Layer 1";
     const quint64 id = engine.layerId(layer);
 
-    AnimTrack opacity;
-    opacity.layer = id;
-    opacity.param = "opacity";
-    opacity.keys = {AnimKey{0, 1, 3}};
+    pxanim::Track opacity;
+    opacity.holder = id;
+    opacity.path = "opacity";
+    opacity.keys = {pxtime::Key{0, 1, 3}};
     Animation timeline;
     timeline.name = "Show";
     timeline.duration = 4;
@@ -104,7 +104,7 @@ int main(int argc, char **argv)
     // Driven to the FX's size from its menu: the name follows
     if (QAction *size = action(submenu(submenu(layerMenu(), "FX"), "Pixelate"), "Size (px)")) size->trigger();
     app.processEvents();
-    check(engine.animation(engine.indexOfAnimation(aid)).tracks.front().param.startsWith("fx/"), "the FX's number is chosen");
+    check(qs(engine.animation(engine.indexOfAnimation(aid)).tracks.front().path).startsWith("fx/"), "the FX's number is chosen");
     name = nameField();
     check(name && name->placeholderText() == "Layer 1 › FX › Pixelate › Size (px)", "the name follows the destination");
     if (name) std::printf("  placeholder: %s\n", qPrintable(name->placeholderText()));

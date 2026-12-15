@@ -46,61 +46,111 @@ private:
     Engine *m_engine;
 };
 
-// What the sequencer asks of the engine (SequencerHost.h): the engine's own calls (a friend: resumeAfterStop)
-class EngineSequencerHost : public SequencerHost
+// What the sequencer asks of the engine: the engine's own calls (a friend: resumeAfterStop). Every one comes from the Engine's thread.
+class EngineSequencerHost final : public pxs::core::sequence::Host
 {
 public:
     explicit EngineSequencerHost(Engine &e) : m_e(e) {}
-    int indexOfSnapshot(quint64 id) const override { return m_e.indexOfSnapshot(id); }
-    void recallSnapshot(int index, double fade) override { m_e.recallSnapshot(index, fade); }
-    bool recallSnapshotById(quint64 id, double fade) override { return m_e.recallSnapshotById(id, fade); }
-    double snapshotDuration(quint64 id, double fade) const override { return m_e.snapshotDuration(id, fade); }
-    void recallSnapshotTimed(int index, const StepFade &fade) override { m_e.recallSnapshot(index, fade); }
-    bool recallSnapshotByIdTimed(quint64 id, const StepFade &fade) override { return m_e.recallSnapshotById(id, fade); }
-    double snapshotDurationTimed(quint64 id, const StepFade &fade) const override { return m_e.snapshotDuration(id, fade); }
-    QJsonObject captureBeforeRecall(quint64 id) const override
+    bool hasSnapshot(std::uint64_t id) const override { return m_e.indexOfSnapshot(id) >= 0; }
+    bool recallSnapshot(std::uint64_t id, const StepFade &fade) override
     {
-        return QJsonObject{{"layers", m_e.captureRecallLayersById(id)},
-                           {"composition", m_e.captureComposition()},
-                           {"interactions", m_e.captureInteractions()},
-                           {"fixtures", m_e.captureFixtures()},
-                           {"timelines", m_e.captureTimelines()}};
+        const int index = m_e.indexOfSnapshot(id);
+        if (index < 0) return false;
+        if (!m_e.m_cueSnapshotRecaller) return m_e.recallSnapshotById(id, fade);
+        m_e.m_cueSnapshotRecaller(index, fade); // the interface recalls it: undoable
+        return true;
     }
-    int indexOfPreset(quint64 id) const override { return m_e.indexOfPreset(id); }
-    void recallPreset(int index, double fade) override { m_e.recallPreset(index, fade); }
-    double presetDuration(quint64 id, double fade) const override { return m_e.presetDuration(id, fade); }
-    void recallPresetTimed(int index, const StepFade &fade, const pxs::core::tree::Preset &) override { m_e.recallPreset(index, fade); }
-    double presetDurationTimed(quint64 id, const StepFade &fade, const pxs::core::tree::Preset &) const override
+    double snapshotDuration(std::uint64_t id, const StepFade &fade) const override { return m_e.snapshotDuration(id, fade); }
+    bool hasPreset(std::uint64_t id) const override { return m_e.indexOfPreset(id) >= 0; }
+    bool recallPreset(std::uint64_t id, const StepFade &fade, const pxs::core::tree::Preset &) override
+    {
+        const int index = m_e.indexOfPreset(id);
+        if (index < 0) return false;
+        if (m_e.m_cuePresetRecaller) m_e.m_cuePresetRecaller(index, fade);
+        else m_e.recallPreset(index, fade);
+        return true;
+    }
+    double presetDuration(std::uint64_t id, const StepFade &fade, const pxs::core::tree::Preset &) const override
     {
         return m_e.presetDuration(id, fade);
     }
     void finishRecalls() override { m_e.finishRecalls(); }
-    void controlAnimation(quint64 id, AnimAction action, double value, AnimLoop loop, int repeat) override
+    void controlTimeline(std::uint64_t id, pxtime::Action action, double value, pxtime::Loop loop, int repeat) override
     {
         m_e.controlAnimation(id, action, value, loop, repeat);
     }
-    double animationPlayTime(quint64 id) const override { return m_e.animationPlayTime(id); }
-    double animationRemaining(quint64 id) const override { return m_e.animationRemaining(id); }
-    const BeatClock &beatClock() const override { return m_e.beatClock(); }
-    bool isThreaded() const override { return m_e.isThreaded(); }
-    bool fadesManual() const override { return m_e.fadesManual(); }
-    double timeScale() const override { return ::timeScale().load(); }
+    double timelinePlayTime(std::uint64_t id) const override { return m_e.animationPlayTime(id); }
+    double timelineRemaining(std::uint64_t id) const override { return m_e.animationRemaining(id); }
+    const pxs::core::sequence::BeatClock &beatClock() const override { return m_e.beatClock(); }
     void resumeAfterStop() override { m_e.resumeAfterStop(); }
-    void noteCueInput() override { m_e.noteInput(FrameTiming::Cue); }
+    void cueFired() override { m_e.noteInput(FrameTiming::Cue); }
 
 private:
     Engine &m_e;
 };
 
-std::unique_ptr<SequencerHost> Engine::makeSequencerHost(Engine &e) { return std::make_unique<EngineSequencerHost>(e); }
+void Engine::makeSequencer()
+{
+    m_sequencerHost = std::make_unique<EngineSequencerHost>(*this);
+    m_sequencer = new Sequencer(*m_sequencerHost, this);
+    const auto moved = [this] { refreshSequences(false); };
+    connect(m_sequencer, &Sequencer::changed, this, [this] { refreshSequences(true); });
+    connect(m_sequencer, &Sequencer::positionChanged, this, moved);
+    // What is on its way ends without a signal: the copy follows it while there is something
+    m_sequencesTimer = new QTimer(this);
+    m_sequencesTimer->setInterval(50);
+    connect(m_sequencesTimer, &QTimer::timeout, this, moved);
+    refreshSequences(true);
+}
+
+void Engine::refreshSequences(bool definitions)
+{
+    const Sequencer &sq = *m_sequencer;
+    auto view = std::make_shared<SequencesView>();
+    view->revision = m_sequencesRevision += definitions ? 1 : 0;
+    for (int i = 0; i < sq.count(); ++i) {
+        SequencesView::Item item;
+        item.id = sq.sequenceId(i);
+        item.sequence = sq.sequence(i);
+        const double unit = item.sequence.beats ? m_beatClock.secondsPerBeat() : 1.0;
+        for (const Sequencer::Step &step : item.sequence.steps) item.durations.push_back(sq.stepDuration(step, unit));
+        item.position = sq.positionOf(i);
+        item.active = sq.active(i);
+        view->items.push_back(std::move(item));
+    }
+    view->current = sq.current();
+    view->position = sq.position();
+    view->next = sq.next();
+    view->previous = sq.previous();
+    view->running = sq.running();
+    view->elapsed = sq.current() >= 0 ? sq.stepElapsed(sq.current()) : 0.0;
+    view->runs = sq.runs();
+    view->late = sq.timing().late;
+    view->recall = sq.timing().recall;
+    const bool active = sq.anyActive();
+    {
+        std::lock_guard<std::mutex> lock(m_sequencesMutex);
+        m_sequences = std::move(view);
+    }
+    if (active && !m_sequencesTimer->isActive()) m_sequencesTimer->start();
+    else if (!active) m_sequencesTimer->stop();
+}
+
+std::shared_ptr<const SequencesView> Engine::sequences() const
+{
+    std::lock_guard<std::mutex> lock(m_sequencesMutex);
+    return m_sequences;
+}
+
+void Engine::onSequencer(std::function<void(pxs::core::sequence::Sequencer &)> command) { m_sequencer->post(std::move(command)); }
 
 Engine::Engine(QObject *parent)
-    : QObject(parent), m_audio(std::make_unique<AudioOutput>()), m_sequencerHost(makeSequencerHost(*this)), m_sequencer(new Sequencer(*m_sequencerHost, m_mutex, this)),
-      m_tcRouter(std::make_unique<TimecodeRouter>([] { return std::make_unique<tcaudio::Device>(); }, tcaudio::kRate))
+    : QObject(parent), m_audio(std::make_unique<AudioOutput>()), m_tcRouter(std::make_unique<TimecodeRouter>([] { return std::make_unique<tcaudio::Device>(); }, tcaudio::kRate))
 {
+    makeSequencer();
     // Set the shared MIDI client name once, before any ports are opened.
     static const bool midiNamed = [] {
-        pxs::midi::setClientName(QStringLiteral("NyxMap"));
+        pxs::midi::setClientName("NyxMap");
         return true;
     }();
     Q_UNUSED(midiNamed);
@@ -108,14 +158,17 @@ Engine::Engine(QObject *parent)
     m_midiInputs->setCallback([this](const InteractionEvent &event) { feedInteraction(event); });
 
     const auto oscName = QStringLiteral("NyxMap (%1)").arg(QHostInfo::localHostName().section('.', 0, 0));
-    m_devices = std::make_unique<pxs::devices::Devices>(oscName, 0, this);
+    m_netLoop = std::make_unique<pxs::core::net::Loop>();
+    m_netPump = std::make_unique<pxs::LoopPump>(*m_netLoop);
+    m_devices = std::make_unique<pxs::devices::Devices>(*m_netLoop, oscName, 0, this);
     m_devices->setDmxSender(&m_dmx);
     m_devices->setApplicationMidi(QStringLiteral("NyxMap"));
     connect(m_devices.get(), &pxs::devices::Devices::received, this, [this](quint64 device, const QString &path, double value) {
         InteractionEvent event;
         event.source = InteractionSource::Device;
         event.holder = device;
-        event.address = path;
+        event.address = ss(path);
+
         event.value = value;
         feedInteraction(event);
     });
@@ -158,7 +211,6 @@ void Engine::stopAudio() { m_audio->stop(); }
 
 Engine::~Engine()
 {
-    m_sequencer->shutdownClock(); // the cue clock recalls snapshots on its own thread: stopped before anything goes
     m_midiInputs.reset(); // their callbacks feed the interactions: stopped first
     m_devices->setDmxSender(nullptr);
     shutdown();
@@ -207,8 +259,10 @@ void Engine::stop()
 
 void Engine::shutdown()
 {
-    // The cue clock recalls snapshots on its own thread, and a recall may wait for the render thread: stopped first
-    m_sequencer->shutdownClock();
+    // Nothing of a cue is left to fire while the show goes down
+    m_sequencer->blockSignals(true);
+    m_sequencer->stopAll();
+    m_sequencesTimer->stop();
     m_audio->stop();
     m_audioInput->stop();
     if (!m_initialized) return;
@@ -346,7 +400,6 @@ void Engine::releaseAll()
     // render thread in threaded mode, so destroy it here, before that thread exits (not later in
     // Engine's member destruction on the UI/owner thread).
     m_publishing.release(); // native publishers share QRhi's device
-    m_rhi.reset();
     // Output windows (the windows themselves belong to the interface)
     m_outWindows.clear();
     // Source transitions in progress, and those over (render thread: released here at once, their decoders closed)
@@ -362,6 +415,8 @@ void Engine::releaseAll()
         for (auto &l : m_layers) releaseLayer(*l);
         m_layers.clear();
     }
+    // Models and shaders owned by layers must release their GPU resources first.
+    m_rhi.reset();
     m_released = true;
 }
 
@@ -546,7 +601,13 @@ void Engine::resizeComposition(QSize s)
     emit fixturesChanged();
 }
 
-void Engine::updateTimeScale() { timeScale() = paused() ? 0.0 : m_compositionSpeed.load(); }
+void Engine::updateTimeScale()
+{
+    const double scale = paused() ? 0.0 : m_compositionSpeed.load();
+    timeScale() = scale;
+    // The cues' waits move at the same pace (the sequencer's own thread; a pause may come from any)
+    QMetaObject::invokeMethod(m_sequencer, [sequencer = m_sequencer, scale] { sequencer->setTimeScale(scale); });
+}
 
 void Engine::setCompositionSpeed(double speed)
 {

@@ -1,11 +1,19 @@
 #include "Engine.h"
+#include <pxs/Convert.h>
 #include "StoredContent.h"
 #include <QGuiApplication>
+#include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+
+// The sequences as the sequencer's document writes them
+static QJsonArray sequencesJson(Engine &engine)
+{
+    return pxs::convert::jsonObjectFromText(engine.sequencer().toJson()).value("sequences").toArray();
+}
 static void check(bool ok, const char *why)
 {
     if (!ok)
@@ -140,7 +148,7 @@ int main(int argc, char **argv)
         last.snapshot = cid;
         group.actions = {first, second};
         group.preWait = .1;
-        group.next = Sequencer::StepContinue::AutoFollow;
+        group.next = Sequencer::Continue::AutoFollow;
         group.postWait = .1;
         Sequencer::Sequence sequence;
         sequence.steps = {group, last};
@@ -163,7 +171,7 @@ int main(int argc, char **argv)
             late.postWait = .2;
             delayed.actions = {early, late};
             delayed.preWait = .1;
-            delayed.next = Sequencer::StepContinue::AutoFollow;
+            delayed.next = Sequencer::Continue::AutoFollow;
             Sequencer::Sequence withWaits;
             withWaits.steps = {delayed, last};
             const int wi = engine.sequencer().add(withWaits);
@@ -182,9 +190,14 @@ int main(int argc, char **argv)
             check(engine.sequencer().positionOf(wi) == 0, "not before its post-wait is over");
             engine.sequencer().advance(.1);
             check(engine.sequencer().positionOf(wi) == 1 && fired == 3, "then the next step");
-            const auto saved = engine.sequencer().toJson()[wi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray()[1].toObject();
+            const auto savedGroup = sequencesJson(engine).at(wi).toObject().value("steps").toArray().at(0).toObject();
+            const auto children = savedGroup.value("steps").toArray();
+            check(children.size() == 2, "group contains both nested steps");
+            const auto saved = children.at(1).toObject();
             check(saved.value("pre_wait").toDouble() == .3 && saved.value("post_wait").toDouble() == .2, "a step's waits in a group are saved");
-            check(Sequencer::stepFromJson(engine.sequencer().toJson()[wi].toObject().value("steps").toArray()[0].toObject()).actions[1].preWait == .3, "and read back");
+            const auto restored = pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(savedGroup));
+            check(restored && restored->actions.size() == 2 && near(restored->actions[1].preWait, .3) &&
+                  near(restored->actions[1].postWait, .2), "group waits read back");
             // STOP drops a step of a group still in its pre-wait
             engine.sequencer().setPosition(-1);
             fired = 0;
@@ -198,10 +211,11 @@ int main(int argc, char **argv)
             engine.sequencer().setCurrent(qi);
             fired = 0;
         }
-        auto json = engine.sequencer().toJson();
-        check(json[qi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray().size() == 2,
+        const std::string document = engine.sequencer().toJson();
+        const QJsonArray json = sequencesJson(engine);
+        check(json[qi].toObject().value("steps").toArray()[0].toObject().value("steps").toArray().size() == 2,
               "groups serialized");
-        engine.sequencer().fromJson(json, qi);
+        check(engine.sequencer().fromJson(document, qi), "read the sequence document");
         check(engine.sequencer().sequence(qi).steps[0].actions.size() == 2, "groups load");
         auto edit = engine.sequencer().sequence(qi);
         edit.editMode = true;
@@ -212,7 +226,7 @@ int main(int argc, char **argv)
         check(fired == 2, "edit mode manual GO auditions entire group immediately");
         engine.sequencer().advance(10);
         check(engine.sequencer().position() == 0 && fired == 2, "edit mode suppresses auto-follow");
-        check(engine.sequencer().toJson()[qi].toObject().value("edit_mode").toBool(), "edit mode saved");
+        check(sequencesJson(engine)[qi].toObject().value("edit_mode").toBool(), "edit mode saved");
         const int clockLayer = engine.addLayer("Clock");
         engine.layer(clockLayer)->type = SourceType::Text;
         const auto clockId = engine.layerId(clockLayer);
@@ -241,14 +255,14 @@ int main(int argc, char **argv)
         check(engine.sequencer().positionOf(clockIndex) == 1, "future timecode cues resume normally");
         Animation animation;
         animation.duration = 1;
-        animation.loop = AnimLoop::Once;
+        animation.loop = pxtime::Loop::Once;
         const int animationIndex = engine.addAnimation(animation);
         const auto animationId = engine.animation(animationIndex).id;
         Sequencer::Step play;
         play.timeline = animationId;
         Sequencer::Step timed;
         timed.actions = {first, play};
-        timed.next = Sequencer::StepContinue::AutoFollow;
+        timed.next = Sequencer::Continue::AutoFollow;
         Sequencer::Sequence timedSequence;
         timedSequence.steps = {timed, last};
         const int timedIndex = engine.sequencer().add(timedSequence);
@@ -257,11 +271,11 @@ int main(int argc, char **argv)
         engine.advanceFades(.3);
         engine.sequencer().advance(.3);
         check(engine.sequencer().positionOf(timedIndex) == 0, "group waits for finite timeline");
-        engine.controlAnimation(animationId, AnimAction::Speed, 0);
+        engine.controlAnimation(animationId, pxtime::Action::Speed, 0);
         engine.advanceFades(.5);
         engine.sequencer().advance(.5);
         check(engine.sequencer().positionOf(timedIndex) == 0, "frozen group timeline holds auto-follow");
-        engine.controlAnimation(animationId, AnimAction::Speed, 2);
+        engine.controlAnimation(animationId, pxtime::Action::Speed, 2);
         engine.advanceFades(.34);
         engine.sequencer().advance(.34);
         check(engine.sequencer().positionOf(timedIndex) == 0, "group tracks actual resumed playback");
@@ -269,6 +283,24 @@ int main(int argc, char **argv)
         engine.sequencer().advance(.02);
         check(engine.sequencer().positionOf(timedIndex) == 1, "group continues once timeline completes");
         QObject::disconnect(connection);
+
+        QFile legacy(directory.filePath("legacy-cues.nyxmap"));
+        check(legacy.open(QIODevice::WriteOnly), "create legacy project");
+        legacy.write(R"({"app":"NyxMap","format_version":1,"layers":[],
+            "timing_profiles":[{"id":"7","name":"Hit","seconds":0.5}],
+            "sequences":[{"name":"Old show","timecode":{"layer":"3","param":"opacity"},
+            "steps":[{"continue":"auto_follow","actions":[{"snapshot":"42","profile":"7"},{"preset":"12"}]},
+                     {"timeline":"8","action":"seek","time":1.5}]}]})");
+        legacy.close();
+        check(engine.loadProject(legacy.fileName(), nullptr, &error), "load legacy cues");
+        const auto &old = engine.sequencer().sequence(0);
+        check(old.clockLayer == 3 && old.clockParam == "opacity" && old.steps.size() == 2 &&
+              old.steps[0].next == Sequencer::Continue::AutoFollow && old.steps[0].actions.size() == 2 &&
+              old.steps[0].actions[0].snapshot == 42 && old.steps[0].actions[0].fade.profile == 7 &&
+              old.steps[0].actions[1].preset == 12 && old.steps[1].timeline == 8 && near(old.steps[1].seekTime, 1.5),
+              "legacy groups, clock, targets and timing survive conversion");
+        check(engine.sequencer().profiles().size() == 1 && engine.sequencer().profiles()[0].id == 7,
+              "legacy timing profiles join the sequence document");
         engine.shutdown();
         std::cout << "Stored-content transfer, deletion, partial recall, project persistence, action groups and edit "
                      "mode passed\n";

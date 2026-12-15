@@ -163,7 +163,7 @@ int LibraryRail::usesOf(const Engine *engine, Kind kind, quint64 id)
         case Snapshots: return s.snapshot == id && !s.timeline && !s.preset;
         case Presets: return s.preset == id;
         case Timelines: return s.timeline == id;
-        case Profiles: return s.fadeProfile == id;
+        case Profiles: return s.fade.profile == id;
         }
         return false;
     };
@@ -336,7 +336,7 @@ void LibraryRail::refresh()
         for (int i = 0; i < m_engine->animationCount(); ++i) {
             const Engine::Animation a = m_engine->animation(i);
             const double length = a.length();
-            add(Timelines, QStringLiteral("T%1").arg(i + 1), a.name,
+            add(Timelines, QStringLiteral("T%1").arg(i + 1), qs(a.name),
                 (std::isfinite(length) ? seconds(length) : QStringLiteral("∞")) + QStringLiteral(" · timeline"), a.id);
         }
     } else {
@@ -344,7 +344,7 @@ void LibraryRail::refresh()
         for (const auto &profile : m_engine->sequencer().profiles()) {
             const StepFade &f = profile.fade;
             const QString mode = f.mode == StepFade::Mode::Scale ? QStringLiteral("Scale") : f.mode == StepFade::Mode::Uniform ? QStringLiteral("Uniform") : QStringLiteral("Follow");
-            add(Profiles, QStringLiteral("PR%1").arg(++n), profile.name, mode + (f.seconds >= 0 ? QStringLiteral(" · ") + seconds(f.seconds) : QString()), profile.id);
+            add(Profiles, QStringLiteral("PR%1").arg(++n), qs(profile.name), mode + (f.seconds >= 0 ? QStringLiteral(" · ") + seconds(f.seconds) : QString()), profile.id);
         }
     }
     m_filling = false;

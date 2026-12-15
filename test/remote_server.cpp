@@ -192,7 +192,7 @@ int main(int argc, char **argv)
             step.description = k ? "Everybody on stage" : "On the conductor";
             step.preWait = k ? 0 : 1.5;
             step.postWait = k ? 0 : 2;
-            step.next = k ? Sequencer::StepContinue::Wait : Sequencer::StepContinue::AutoFollow;
+            step.next = k ? Sequencer::Continue::Wait : Sequencer::Continue::AutoFollow;
             sequence.steps.push_back(step);
         }
         engine.sequencer().setSequence(0, sequence); // the project's first sequence (Sequence 1), filled
@@ -475,9 +475,9 @@ int main(int argc, char **argv)
                         edited.name == "Gain" && edited.unit == " dB" && edited.gw == 4,
                     "a tile's widget, accent, curve, range and name set from the phone, its place kept");
             phone.sendText(QJsonDocument(QJsonObject{{"t", "edit"}, {"id", ida}, {"props", QJsonObject{{"widget", "<script>"}, {"accent", "red"}, {"curve", 99}}}}).toJson(QJsonDocument::Compact));
-            phone.pumpUntil([&] { return engine.control(t)->widget.isEmpty(); });
+            phone.pumpUntil([&] { return engine.control(t)->widget.empty(); });
             const ShowControl cleaned = *engine.control(t);
-            require(cleaned.widget.isEmpty() && cleaned.accent.isEmpty() && cleaned.curve <= 10.0, "what is not a widget, a color or a sane curve is dropped");
+            require(cleaned.widget.empty() && cleaned.accent.empty() && cleaned.curve <= 10.0, "what is not a widget, a color or a sane curve is dropped");
             // A multi-point pad: each point an X and a Y, all in one message, each a parameter, the count changed from the phone
             ShowControl swarm;
             swarm.name = "Swarm";

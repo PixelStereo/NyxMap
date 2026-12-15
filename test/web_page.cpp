@@ -2,6 +2,7 @@
 // OSC reach them, with a browser of the test's own (a solid color). Then, when NyxMap is built with Qt WebEngine
 // (NYXMAP_HAS_WEB), a real page: a local HTML file of one color, loaded, and its picture read back in the layer.
 #include "Engine.h"
+#include <pxs/Convert.h>
 #include "WebPage.h"
 #include "WebPageQt.h"
 
@@ -125,7 +126,7 @@ int main(int argc, char **argv)
     ParamInfo info;
     check(e.parameterInfo(id, "web/url", &info) && info.type == ParamInfo::Type::Text, "web/url: a text parameter");
     check(e.parameterInfo(id, "web/reload", &info) && info.type == ParamInfo::Type::Trigger, "web/reload: a trigger");
-    check(e.parameterInfo(id, "web/width", &info) && info.defaultValue.toInt() == 64, "web/width: composition's by default");
+    check(e.parameterInfo(id, "web/width", &info) && pxs::convert::toVariant(info.defaultValue).toInt() == 64, "web/width: composition's by default");
     check(e.parameterValue(id, "web/url") == QJsonValue(s.url), "web/url read");
     check(e.setParameter(id, "web/url", QStringLiteral("https://nyxmap.fr")) && fakeLog.url == "https://nyxmap.fr",
           "web/url written: the page is given it");

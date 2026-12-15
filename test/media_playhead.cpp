@@ -38,7 +38,7 @@ int runMediaPlayheadTests(Engine &e, const QString &root)
     auto value = [&](const char *path) { // as an Internal interaction reads it (not a stored value)
         Engine::Lock lk(&e.mutex());
         const Parameter *p = e.layer(e.indexOfId(video))->parameter(QString::fromLatin1(path));
-        return p ? p->value().toDouble() : -1.0;
+        return p ? pxs::convert::toVariant(p->value()).toDouble() : -1.0;
     };
 
     // Listed for Internal interactions: readable numbers, not written, not animated
@@ -70,11 +70,11 @@ int runMediaPlayheadTests(Engine &e, const QString &root)
     e.layer(ti)->type = SourceType::Text; // no GPU source needed
     const quint64 follower = e.layerId(ti);
     Interaction link = Interaction::made(InteractionSource::Internal);
-    link.sourceLayer = video;
-    link.sourceParam = QStringLiteral("progress");
+    link.sourceHolder = video;
+    link.sourcePath = ss(QStringLiteral("progress"));
     link.filters = {InteractionStage::remap(0, 1, 100, 300)};
-    link.layer = follower;
-    link.param = QStringLiteral("position/x");
+    link.holder = follower;
+    link.path = ss(QStringLiteral("position/x"));
     link.takeover = Takeover::Jump;
     e.addInteraction(link);
     e.renderFrame();
@@ -144,11 +144,11 @@ int runMediaPlayheadTests(Engine &e, const QString &root)
         // An interaction writes what changes only: a source that stands still holds the media where it said
         const double span = d;
         Interaction hold = Interaction::made(InteractionSource::Internal);
-        hold.sourceLayer = follower;
-        hold.sourceParam = QStringLiteral("opacity");
+        hold.sourceHolder = follower;
+        hold.sourcePath = ss(QStringLiteral("opacity"));
         hold.filters = {InteractionStage::remap(0, 1, 0, span)};
-        hold.layer = id;
-        hold.param = QStringLiteral("time");
+        hold.holder = id;
+        hold.path = ss(QStringLiteral("time"));
         hold.takeover = Takeover::Jump;
         const std::vector<Interaction> listBefore = e.interactions();
         e.addInteraction(hold);
@@ -186,7 +186,7 @@ int runMediaPlayheadTests(Engine &e, const QString &root)
         {
             Engine::Lock lk(&e.mutex());
             const Parameter *p = e.layer(e.indexOfId(clock))->parameter(QStringLiteral("tc/time"));
-            check(p && std::abs(p->value().toDouble() - 10.0) < 0.05, "Timecode › Time reads what the clock shows");
+            check(p && std::abs(pxs::convert::toVariant(p->value()).toDouble() - 10.0) < 0.05, "Timecode › Time reads what the clock shows");
         }
         e.setInteractions(e.withTimecodeFollow(e.interactions(), id, clock, 8.0));
         const auto followed = e.timecodeFollowed(id);

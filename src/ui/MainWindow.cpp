@@ -1103,34 +1103,24 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_seqWindow, &SequenceWindow::backRequested, this, &MainWindow::sequenceBack);
     connect(m_seqWindow, &SequenceWindow::goToRequested, this, &MainWindow::sequenceGoTo);
     connect(m_seqWindow, &SequenceWindow::edited, this, &MainWindow::markDirty);
-    connect(m_seqWindow, &SequenceWindow::stopRequested, &m_engine->sequencer(), &Sequencer::stop);
-    connect(m_seqWindow, &SequenceWindow::stopAllRequested, &m_engine->sequencer(), &Sequencer::stopAll);
+    connect(m_seqWindow, &SequenceWindow::stopRequested, &m_engine->sequencer(), [this] { m_engine->sequencer().stop(); });
+    connect(m_seqWindow, &SequenceWindow::stopAllRequested, &m_engine->sequencer(), [this] { m_engine->sequencer().stopAll(); });
     m_timelineWindow->addActions({m_undoAction, m_redoAction}); // undo / redo from the Timelines window too
     connect(m_timelineWindow, &TimelineWindow::edited, this, &MainWindow::markDirty);
     connect(m_timelineWindow, &TimelineWindow::showRequested, this, &MainWindow::openTimelines);
-    // A step's snapshot, when its pre-wait is over (GO, Space, OSC, or a step that follows): undoable; the panel
-    // then shows the step unchanged
-    m_engine->sequencer().setTimedRecaller([this](int snapshot, const StepFade &fade) {
-        m_snapshots->recall(snapshot, fade);
-        m_cueUndoIndex = m_undo->index();
-        m_seqWindow->setModified(false);
-        m_feedback->setModified(false);
-    });
-    m_engine->sequencer().setTimedPresetRecaller([this](int preset, const StepFade &fade) {
-        if (preset >= 0 && preset < m_engine->presetCount())
-            m_undo->push(new cmd::RecallPreset(m_engine, m_engine->preset(preset).id, fade));
-    });
-    // A step the cue clock fired (its pre-wait, a follow): already recalled on time, recorded here for undo
-    m_engine->sequencer().setRecallRecorder([this](int snapshot, const Sequencer::RecallBefore &before) {
-        if (snapshot < 0 || snapshot >= m_engine->snapshotCount()) return;
-        m_undo->push(new cmd::RecallSnapshot(m_engine, snapshot, before.value("layers").toArray(), before.value("composition").toObject(),
-                                                 before.value("interactions").toArray(), before.value("fixtures").toArray(),
-                                                 before.value("timelines")));
-        scheduleRecallRefresh();
-        m_cueUndoIndex = m_undo->index();
-        m_seqWindow->setModified(false);
-        m_feedback->setModified(false);
-    });
+    // A step's snapshot or preset, when its pre-wait is over (GO, Space, OSC, or a step that follows): undoable; the
+    // panel then shows the step unchanged
+    m_engine->setCueRecallers(
+        [this](int snapshot, const StepFade &fade) {
+            m_snapshots->recall(snapshot, fade);
+            m_cueUndoIndex = m_undo->index();
+            m_seqWindow->setModified(false);
+            m_feedback->setModified(false);
+        },
+        [this](int preset, const StepFade &fade) {
+            if (preset >= 0 && preset < m_engine->presetCount())
+                m_undo->push(new cmd::RecallPreset(m_engine, m_engine->preset(preset).id, fade));
+        });
     // Played elsewhere (OSC) or another sequence: nothing changed since; any edit afterwards: the panel says so
     connect(&m_engine->sequencer(), &Sequencer::positionChanged, this, [this] {
         m_cueUndoIndex = m_undo->index();
@@ -1281,9 +1271,7 @@ MainWindow::~MainWindow()
     // The undo stack is a child, deleted after this window's members: it clears itself (indexChanged) when
     // deleted, which must not reach this window's slots (they use members already destroyed, m_binTimer…)
     m_undo->disconnect(this);
-    m_engine->sequencer().setRecaller(nullptr);
-    m_engine->sequencer().setPresetRecaller(nullptr);
-    m_engine->sequencer().setRecallRecorder(nullptr);
+    m_engine->setCueRecallers(nullptr, nullptr);
     if (m_remoteThread) {
         QMetaObject::invokeMethod(m_remote, [this] { m_remote->stop(); }, Qt::BlockingQueuedConnection);
         m_remoteThread->quit();
@@ -1695,7 +1683,7 @@ void MainWindow::buildMenus()
     seq->addAction(QStringLiteral("GO BACK — previous step (Alt+Space)"), this, &MainWindow::sequenceBack);
     seq->addAction(QStringLiteral("Next step without its timing, straight to its state (Shift+Space)"), this, &MainWindow::sequenceGoWithoutTiming);
     seq->addAction(QStringLiteral("Previous step without its timing, straight to its state (Alt+Shift+Space)"), this, &MainWindow::sequenceBackWithoutTiming);
-    seq->addAction(QStringLiteral("Stop the waits (pre-waits and follows still to come)"), &m_engine->sequencer(), &Sequencer::stop);
+    seq->addAction(QStringLiteral("Stop the waits (pre-waits and follows still to come)"), &m_engine->sequencer(), [this] { m_engine->sequencer().stop(); });
     // The key is handled by the event filter (also from the output windows): only shown here, after the tab
     { // A real shortcut of the application: the macOS menu catches Cmd+Esc itself (the key filter alone may not see it)
         QAction *stop = seq->addAction(QStringLiteral("STOP ALL"), this, &MainWindow::emergencyStop);

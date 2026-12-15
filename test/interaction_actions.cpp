@@ -2,10 +2,11 @@
 // all or any), the "if true" actions done when the answer becomes true, the "if false" ones when it becomes false —
 // a switch, a number, a show action. Saved with the project; a snapshot does not hold its definition.
 // Standalone CTest area: nyxmap_tests --area interaction_actions.
+#include "OscQt.h"
 #include "EngineInternal.h"
 #include "InteractionOutput.h"
 #include "Osc.h"
-#include "OscCodec.h"
+#include <pxs/core/osc/codec.h>
 #include <QNetworkDatagram>
 #include <QUdpSocket>
 
@@ -38,18 +39,18 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     auto press = [&](const char *key, double v) {
         InteractionEvent ev;
         ev.source = InteractionSource::Keyboard;
-        ev.address = QString::fromLatin1(key);
+        ev.address = ss(QString::fromLatin1(key));
         ev.value = v;
         e.feedInteraction(ev);
     };
 
     // A key: pressed, B is hidden; let go, it shows again
     Interaction key = Interaction::made(InteractionSource::Keyboard);
-    key.key = QStringLiteral("H");
+    key.key = ss(QStringLiteral("H"));
     key.mode = InteractionMode::Action;
     key.conditions = {InteractionCondition{ConditionOp::GreaterOrEqual, 0.5, 1}};
-    key.onTrue = {InteractionConsequence{b, QStringLiteral("enable"), 0}};
-    key.onFalse = {InteractionConsequence{b, QStringLiteral("enable"), 1}};
+    key.onTrue = {InteractionConsequence{b, ss(QStringLiteral("enable")), 0}};
+    key.onFalse = {InteractionConsequence{b, ss(QStringLiteral("enable")), 1}};
     const quint64 keyId = e.addInteraction(key);
     e.renderFrame();
     check(visible(b), "nothing before the key");
@@ -67,7 +68,7 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
 
     // A mapping without a target yet: its source is shown moving all the same, and nothing is written
     Interaction loose = Interaction::made(InteractionSource::Keyboard);
-    loose.key = QStringLiteral("L");
+    loose.key = ss(QStringLiteral("L"));
     const quint64 looseId = e.addInteraction(loose);
     press("L", 1);
     e.renderFrame();
@@ -81,7 +82,7 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     // No condition: each value the source gives does the actions if true (counted in the journal)
     Interaction each = key;
     each.conditions.clear();
-    each.onTrue = {InteractionConsequence{b, QStringLiteral("enable"), 1}};
+    each.onTrue = {InteractionConsequence{b, ss(QStringLiteral("enable")), 1}};
     each.onFalse.clear();
     const quint64 eachId = e.addInteraction(each);
     e.takeFrameTimingWindow();
@@ -97,12 +98,12 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
 
     // Internal: A's opacity in a range sets B's
     Interaction range = Interaction::made(InteractionSource::Internal);
-    range.sourceLayer = a;
-    range.sourceParam = QStringLiteral("opacity");
+    range.sourceHolder = a;
+    range.sourcePath = ss(QStringLiteral("opacity"));
     range.mode = InteractionMode::Action;
     range.conditions = {InteractionCondition{ConditionOp::InRange, 0.2, 0.4}};
-    range.onTrue = {InteractionConsequence{b, QStringLiteral("opacity"), 0.9}};
-    range.onFalse = {InteractionConsequence{b, QStringLiteral("opacity"), 0.1}};
+    range.onTrue = {InteractionConsequence{b, ss(QStringLiteral("opacity")), 0.9}};
+    range.onFalse = {InteractionConsequence{b, ss(QStringLiteral("opacity")), 0.1}};
     check(e.setParameter(a, "opacity", 0.8) && e.setParameter(b, "opacity", 0.5), "set the opacities");
     const quint64 rangeId = e.addInteraction(range);
     e.renderFrame();
@@ -172,8 +173,8 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
 
     // A show action: the blackout, done on the engine's thread
     any.conditions = {InteractionCondition{ConditionOp::Greater, 0.5, 0}};
-    any.onTrue = {InteractionConsequence{0, QStringLiteral("show/blackout"), 1}};
-    any.onFalse = {InteractionConsequence{0, QStringLiteral("show/blackout"), 0}};
+    any.onTrue = {InteractionConsequence{0, ss(QStringLiteral("show/blackout")), 1}};
+    any.onFalse = {InteractionConsequence{0, ss(QStringLiteral("show/blackout")), 0}};
     check(e.setInteraction(any), "a show action");
     e.setParameter(a, "opacity", 0.9);
     e.renderFrame();
@@ -184,15 +185,19 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     e.setBlackout(false, 0);
 
     // Saved with its definition; a snapshot's state of it leaves that alone
-    const Interaction back = Interaction::fromJson(any.toJson());
+    const Interaction back = interactionFromJson(interactionToJson(any));
     check(back.isAction() && back.conditions == any.conditions && back.conditionsAll == any.conditionsAll &&
               back.onTrue == any.onTrue && back.onFalse == any.onFalse,
           "an Action read back as it was written");
     Interaction xy = any;
     xy.xyInputs = {Interaction::made(InteractionSource::Osc)};
-    check(!Interaction::fromJson(xy.toJson()).isAction(), "an XY mapping is never read back as an Action");
-    const QJsonObject state = any.stateJson();
-    check(!state.contains("conditions") && !state.contains("if_true") && !state.contains("mode"), "a snapshot keeps its on / off, not its definition");
+    check(!interactionFromJson(interactionToJson(xy)).isAction(), "an XY mapping is never read back as an Action");
+    bool keptDefinition = false;
+    for (const QJsonValue &v : e.captureInteractions()) {
+        const QJsonObject state = v.toObject().value("params").toObject();
+        keptDefinition |= state.contains("conditions") || state.contains("if_true") || state.contains("mode");
+    }
+    check(!keptDefinition, "a snapshot keeps its on / off, not its definition");
     QString err;
     const QString file = tmp + QStringLiteral("/interaction-actions.nyxmap");
     check(e.saveProject(file, {}, &err), "save the project");
@@ -200,7 +205,7 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     check(e.loadProject(file, nullptr, &err), "open it again");
     bool found = false;
     for (const Interaction &x : e.interactions())
-        if (x.id == rangeId && x.isAction() && x.onTrue.size() == 1 && x.onTrue.front().param == QLatin1String("show/blackout"))
+        if (x.id == rangeId && x.isAction() && x.onTrue.size() == 1 && x.onTrue.front().path == QLatin1String("show/blackout"))
             found = true;
     check(found, "an Action saved with the project");
 
@@ -211,11 +216,11 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     const quint64 c = layer("C");
     e.setParameter(c, "opacity", 1.0);
     Interaction fade = Interaction::made(InteractionSource::Keyboard);
-    fade.key = QStringLiteral("F");
+    fade.key = ss(QStringLiteral("F"));
     fade.mode = InteractionMode::Action;
     fade.conditions = {InteractionCondition{ConditionOp::GreaterOrEqual, 0.5, 1}};
-    fade.onTrue = {InteractionConsequence{c, QStringLiteral("opacity"), 0, 2, 0}}; // 2 s, linear
-    fade.onFalse = {InteractionConsequence{c, QStringLiteral("opacity"), 1, 1, 0}}; // 1 s
+    fade.onTrue = {InteractionConsequence{c, ss(QStringLiteral("opacity")), 0, 2, 0}}; // 2 s, linear
+    fade.onFalse = {InteractionConsequence{c, ss(QStringLiteral("opacity")), 1, 1, 0}}; // 1 s
     fade.id = e.addInteraction(fade);
     e.renderFrame();
     press("F", 1);
@@ -238,7 +243,7 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     press("F", 0);
     e.renderFrame();
     e.advanceFades(1);
-    fade.onTrue = {InteractionConsequence{c, QStringLiteral("opacity"), 0, 2, 1}}; // ease in
+    fade.onTrue = {InteractionConsequence{c, ss(QStringLiteral("opacity")), 0, 2, 1}}; // ease in
     check(e.setInteraction(fade), "an eased fade");
     press("F", 1);
     e.renderFrame();
@@ -248,12 +253,12 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     press("F", 0);
     e.renderFrame();
     e.advanceFades(1);
-    fade.onTrue = {InteractionConsequence{c, QStringLiteral("enable"), 0, 2, 0}};
+    fade.onTrue = {InteractionConsequence{c, ss(QStringLiteral("enable")), 0, 2, 0}};
     check(e.setInteraction(fade), "a switch with a time");
     press("F", 1);
     e.renderFrame();
     check(!visible(c), "a switch is set at once, whatever its time");
-    const Interaction timed = Interaction::fromJson(fade.toJson());
+    const Interaction timed = interactionFromJson(interactionToJson(fade));
     check(timed.onTrue == fade.onTrue && timed.onFalse == fade.onFalse && near(timed.onFalse.front().time, 1),
           "an action's time and curve read back as written");
 
@@ -273,8 +278,8 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     device.addresses = {{"/gain", -20, 20}};
     const quint64 deviceId = e.devices().add(device);
     Interaction mapping = Interaction::made(InteractionSource::Keyboard);
-    mapping.key = QStringLiteral("D");
-    mapping.param = InteractionOutput{QStringLiteral("device"), QString::number(deviceId), QStringLiteral("/gain"), {}}.path();
+    mapping.key = ss(QStringLiteral("D"));
+    mapping.path = ss(InteractionOutput{QStringLiteral("device"), QString::number(deviceId), QStringLiteral("/gain"), {}}.path());
     e.addInteraction(mapping);
     const auto send = [&](double input, double expected) {
         press("D", input);
@@ -284,9 +289,9 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
         while (!receiver.hasPendingDatagrams() && wait.elapsed() < 1000)
             QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
         std::vector<osc::Message> received;
-        if (receiver.hasPendingDatagrams()) osc::decode(receiver.receiveDatagram().data(), received);
+        if (receiver.hasPendingDatagrams()) oscDecode(receiver.receiveDatagram().data(), received);
         return received.size() == 1 && received.front().address == "/gain" &&
-               near(received.front().args.value(0).toDouble(), expected);
+               near(oscArguments(received.front()).value(0).toDouble(), expected);
     };
     check(deviceId && send(1, 20), "interaction sends through the shared OSC device");
     const QString deviceProject = tmp + QStringLiteral("/interaction-devices.nyxmap");
@@ -309,9 +314,9 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     while (!e.devices().online(queryId) && queryWait.elapsed() < 3000)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     check(e.devices().online(queryId), "PXS discovers the remote namespace");
-    mapping.key = QStringLiteral("Q");
-    mapping.param = InteractionOutput{QStringLiteral("device"), QString::number(queryId),
-                                      QStringLiteral("/layer/Receiver/opacity"), {}}.path();
+    mapping.key = ss(QStringLiteral("Q"));
+    mapping.path = ss(InteractionOutput{QStringLiteral("device"), QString::number(queryId),
+                                      QStringLiteral("/layer/Receiver/opacity"), {}}.path());
     e.addInteraction(mapping);
     press("Q", 0.25);
     e.renderFrame();

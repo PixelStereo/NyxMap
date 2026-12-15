@@ -6,51 +6,53 @@
 #include "ShowControl.h"
 
 #include <QJsonDocument>
-#include <pxs/ControlList.h>
+#include <pxs/Convert.h>
 
 namespace {
-constexpr int kMaxControls = pxs::controls::kMaxControls;
+constexpr int kMaxControls = controls::kMaxControls;
 
-QString controlKey(const QString &name, const QStringList &taken, int index) { return faustControlKey(name, taken, index); }
+std::string controlKey(const std::string &name, const std::vector<std::string> &taken, int index)
+{
+    QStringList used;
+    for (const std::string &key : taken) used << qs(key);
+    return ss(faustControlKey(qs(name), used, index));
+}
 } // namespace
 
 // The parameters of the show, as the views of a parameter see them (lock held by the caller)
-class EngineParameterSource final : public pxs::controls::ParameterSource
+class EngineParameterSource final : public controls::ParameterSource
 {
 public:
     explicit EngineParameterSource(Engine *e) : m_e(e) {}
-    bool info(quint64 scope, const QString &path, pxs::core::tree::ParamInfo *out) const override
+    bool info(std::uint64_t scope, const std::string &path, ParamInfo *out) const override
     {
-        ParamInfo mine;
-        if (!m_e->parameterInfo(scope, path, &mine)) return false;
-        *out = mine.toCore();
-        return true;
+        return m_e->parameterInfo(scope, qs(path), out);
     }
-    QJsonValue value(quint64 scope, const QString &path) const override
+    pxs::core::Value value(std::uint64_t scope, const std::string &path) const override
     {
-        const Parameter *p = m_e->findParameter(scope, path);
-        return p ? p->json() : QJsonValue(QJsonValue::Undefined);
+        const Parameter *p = m_e->findParameter(scope, qs(path));
+        return p ? p->stored() : pxs::core::Value();
     }
-    bool setNumber(quint64 scope, const QString &path, double v) override
+    bool setNumber(std::uint64_t scope, const std::string &path, double v) override
     {
-        Parameter *p = m_e->findParameter(scope, path);
+        Parameter *p = m_e->findParameter(scope, qs(path));
         return p && p->setNumber(v);
     }
-    bool setJson(quint64 scope, const QString &path, const QJsonValue &v) override
+    bool setValue(std::uint64_t scope, const std::string &path, const pxs::core::Value &v) override
     {
-        Parameter *p = m_e->findParameter(scope, path);
-        return p && p->setJson(v);
+        Parameter *p = m_e->findParameter(scope, qs(path));
+        return p && p->setStored(v);
     }
-    void touched(quint64 scope, const QString &path) override
+    void touched(std::uint64_t scope, const std::string &path) override
     {
-        if (scope) m_e->releaseFromFades(scope, path);
+        if (scope) m_e->releaseFromFades(scope, qs(path));
     }
 
     // What a value set on a control is for the show: its address, control/<key>[/<address>]
-    static pxs::controls::Feed feed(Engine *e, const QString &key)
+    static controls::Feed feed(Engine *e, const std::string &key)
     {
-        return [e, key](const QString &address, double v) {
-            e->feedControlAction(QStringLiteral("control/") + key + (address.isEmpty() ? QString() : QLatin1Char('/') + address), v);
+        return [e, key = qs(key)](const std::string &address, double v) {
+            e->feedControlAction(QStringLiteral("control/") + key + (address.empty() ? QString() : QLatin1Char('/') + qs(address)), v);
         };
     }
 
@@ -64,8 +66,8 @@ std::vector<ShowControl> Engine::controls() const
     std::vector<ShowControl> list = m_controls;
     EngineParameterSource source(const_cast<Engine *>(this));
     for (ShowControl &c : list)
-        if (!c.boundParam.isEmpty()) pxs::controls::fillBound(c, source);
-    pxs::controls::fillPhysics(list);
+        if (!c.boundParam.empty()) controls::fillBound(c, source);
+    controls::fillPhysics(list);
     return list;
 }
 
@@ -73,7 +75,7 @@ QJsonArray Engine::controlsJson() const
 {
     Lock lk(&m_mutex);
     QJsonArray a;
-    for (const ShowControl &c : m_controls) a.append(c.toJson());
+    for (const ShowControl &c : m_controls) a.append(pxs::convert::jsonObjectFromText(c.toJson()));
     return a;
 }
 
@@ -87,20 +89,25 @@ void Engine::remapControlKeys(const QHash<QString, QString> &keys)
         const auto key = keys.constFind(path.mid(prefix.size(), slash < 0 ? -1 : slash - prefix.size()));
         if (key != keys.cend()) path = prefix + key.value() + (slash < 0 ? QString() : path.mid(slash));
     };
+    const auto remapUtf8 = [&](quint64 holder, std::string &path) {
+        QString text = qs(path);
+        remap(holder, text);
+        path = ss(text);
+    };
     const auto interaction = [&](Interaction &entry) {
         const auto binding = [&](Interaction &item) {
-            if (item.source == InteractionSource::Internal) remap(item.sourceLayer, item.sourceParam);
-            remap(item.layer, item.param);
+            if (item.source == InteractionSource::Internal) remapUtf8(item.sourceHolder, item.sourcePath);
+            remapUtf8(item.holder, item.path);
             for (auto *actions : {&item.onTrue, &item.onFalse})
-                for (auto &action : *actions) remap(action.layer, action.param);
+                for (auto &action : *actions) remapUtf8(action.holder, action.path);
         };
         binding(entry);
         for (auto &axis : entry.xyInputs) binding(axis);
     };
     const auto timeline = [&](Animation &entry) {
         for (auto &track : entry.tracks) {
-            remap(track.layer, track.param);
-            for (auto &axis : track.axes) remap(axis.layer, axis.param);
+            remapUtf8(track.holder, track.path);
+            for (auto &axis : track.axes) remapUtf8(axis.holder, axis.path);
         }
     };
     const auto remapGraph = [&](InteractionGraph &graph) {
@@ -115,9 +122,9 @@ void Engine::remapControlKeys(const QHash<QString, QString> &keys)
         }
         if (path == "graph") {
             InteractionGraph graph;
-            if (InteractionGraph::fromJson(QJsonDocument::fromJson(text.toUtf8()).object(), &graph)) {
+            if (pxs::interaction::interactionGraphFromJson(QJsonDocument::fromJson(text.toUtf8()).object(), &graph)) {
                 remapGraph(graph);
-                return QJsonValue(QString::fromUtf8(QJsonDocument(graph.toJson()).toJson(QJsonDocument::Compact)));
+                return QJsonValue(QString::fromUtf8(QJsonDocument(pxs::interaction::interactionGraphToJson(graph)).toJson(QJsonDocument::Compact)));
             }
         }
         return value;
@@ -139,9 +146,9 @@ void Engine::remapControlKeys(const QHash<QString, QString> &keys)
         for (qsizetype i = 0; i < snapshot.interactions.size(); ++i) {
             auto entry = snapshot.interactions.at(i).toObject();
             if (entry.contains("definition")) {
-                auto definition = Interaction::fromJson(entry.value("definition").toObject());
+                auto definition = pxs::interaction::interactionFromJson(entry.value("definition").toObject());
                 interaction(definition);
-                entry["definition"] = definition.toJson();
+                entry["definition"] = pxs::interaction::interactionToJson(definition);
             }
             auto params = entry.value("params").toObject();
             for (const char *path : {"source/internal", "target", "graph"})
@@ -155,7 +162,7 @@ void Engine::remapControlKeys(const QHash<QString, QString> &keys)
         m_interactionGraphDirty = true;
     }
     m_interactionDefinitionsDirty = true;
-    m_interactionRunner.remapControlEvents([&](QString &path) { remap(0, path); });
+    m_interactionRunner.remapControlEvents([&](std::string &path) { remapUtf8(0, path); });
 }
 
 bool Engine::setControlsJson(const QJsonArray &a, QString *error, bool remapKeys)
@@ -165,16 +172,16 @@ bool Engine::setControlsJson(const QJsonArray &a, QString *error, bool remapKeys
         return false;
     }
     std::vector<ShowControl> next;
-    quint64 highest = 0;
+    std::uint64_t highest = 0;
     QStringList seen;
     for (const QJsonValue &v : a) {
         if (!v.isObject()) {
             if (error) *error = QStringLiteral("Invalid control");
             return false;
         }
-        ShowControl c = ShowControl::fromJson(v.toObject());
-        if (c.key.contains(QLatin1Char('/')) || seen.contains(c.key)) c.key.clear(); // a hand-edited duplicate: a new key
-        if (!c.key.isEmpty()) seen << c.key;
+        ShowControl c = ShowControl::fromJson(pxs::convert::toJsonText(v.toObject()));
+        if (c.key.find('/') != std::string::npos || seen.contains(qs(c.key))) c.key.clear(); // a hand-edited duplicate: a new key
+        if (!c.key.empty()) seen << qs(c.key);
         highest = std::max(highest, c.id);
         next.push_back(std::move(c));
     }
@@ -184,18 +191,18 @@ bool Engine::setControlsJson(const QJsonArray &a, QString *error, bool remapKeys
         if (!c.id || ids.contains(c.id)) c.id = 0;
         else ids.insert(c.id);
     }
-    quint64 id = std::max(highest, m_nextControlId - 1);
+    std::uint64_t id = std::max(highest, m_nextControlId - 1);
     for (ShowControl &c : next)
         if (!c.id) c.id = ++id;
-    pxs::controls::keyAll(next, controlKey);
-    pxs::controls::tidyGroups(next);
+    controls::keyAll(next, controlKey);
+    controls::tidyGroups(next);
     {
         Lock lk(&m_mutex);
         if (remapKeys) {
             QHash<QString, QString> keys;
             for (const auto &control : next)
                 if (const auto *old = controlLocked(control.id); old && old->key != control.key)
-                    keys.insert(old->key, control.key);
+                    keys.insert(qs(old->key), qs(control.key));
             remapControlKeys(keys);
         }
         m_controls = std::move(next);
@@ -217,7 +224,7 @@ quint64 Engine::addControl(const ShowControl &control)
     quint64 id = 0;
     {
         Lock lk(&m_mutex);
-        id = pxs::controls::add(m_controls, m_nextControlId, control, controlKey);
+        id = controls::add(m_controls, m_nextControlId, control, controlKey);
         if (!id) return 0;
         ++m_controlsRevision;
     }
@@ -230,7 +237,7 @@ bool Engine::setControlLayouts(const QHash<quint64, std::array<int, 4>> &places)
     bool changed = false;
     {
         Lock lk(&m_mutex);
-        changed = pxs::controls::setLayouts(m_controls, places);
+        changed = controls::setLayouts(m_controls, std::unordered_map<std::uint64_t, std::array<int, 4>>(places.keyValueBegin(), places.keyValueEnd()));
         if (changed) ++m_controlsRevision;
     }
     if (changed) emit controlsChanged();
@@ -240,7 +247,7 @@ bool Engine::setControlLayouts(const QHash<quint64, std::array<int, 4>> &places)
 quint64 Engine::addControlForParameter(quint64 layer, const QString &path, quint64 group)
 {
     EngineParameterSource source(this);
-    const std::optional<ShowControl> c = pxs::controls::forParameter(source, layer, path, group);
+    const std::optional<ShowControl> c = controls::forParameter(source, layer, ss(path), group);
     return c ? addControl(*c) : 0;
 }
 
@@ -251,12 +258,12 @@ quint64 Engine::driveParameterFromControl(quint64 layer, const QString &path, qu
     const std::optional<ShowControl> control = this->control(controlId);
     if (!control) return 0;
     const auto sources = control->numberSources();
-    if (std::none_of(sources.begin(), sources.end(), [&](const auto &s) { return s.second == sub; })) return 0;
+    if (std::none_of(sources.begin(), sources.end(), [&](const auto &s) { return s.second == ss(sub); })) return 0;
     Interaction it = Interaction::made(InteractionSource::Internal);
-    it.sourceLayer = 0;
-    it.sourceParam = QStringLiteral("control/") + control->key + (sub.isEmpty() ? QString() : QLatin1Char('/') + sub);
-    it.layer = layer;
-    it.param = path;
+    it.sourceHolder = 0;
+    it.sourcePath = "control/" + control->key + (sub.isEmpty() ? std::string() : "/" + ss(sub));
+    it.holder = layer;
+    it.path = ss(path);
     it.takeover = Takeover::Jump;
     const double lo = control->kind == ShowControl::Kind::Adsr ? 0.0 : control->min, hi = control->kind == ShowControl::Kind::Adsr
                                                                                                 ? (sub == QLatin1String("sustain") ? 1.0 : control->max)
@@ -270,10 +277,10 @@ bool Engine::updateControl(quint64 id, const ShowControl &change)
     bool keyChanged = false;
     {
         Lock lk(&m_mutex);
-        const pxs::controls::Updated u = pxs::controls::update(m_controls, id, change, controlKey);
+        const controls::Updated u = controls::update(m_controls, id, change, controlKey);
         if (!u.found) return false;
         keyChanged = u.keyChanged;
-        if (keyChanged) remapControlKeys({{u.oldKey, u.newKey}});
+        if (keyChanged) remapControlKeys({{qs(u.oldKey), qs(u.newKey)}});
         ++m_controlsRevision;
     }
     emit controlsChanged();
@@ -290,7 +297,7 @@ bool Engine::removeControl(quint64 id)
 {
     {
         Lock lk(&m_mutex);
-        if (!pxs::controls::remove(m_controls, id)) return false;
+        if (!controls::remove(m_controls, id)) return false;
         ++m_controlsRevision;
     }
     emit controlsChanged();
@@ -301,7 +308,7 @@ bool Engine::moveControl(quint64 id, int to)
 {
     {
         Lock lk(&m_mutex);
-        if (!pxs::controls::move(m_controls, id, to)) return false;
+        if (!controls::move(m_controls, id, to)) return false;
         ++m_controlsRevision;
     }
     emit controlsChanged();
@@ -311,17 +318,17 @@ bool Engine::moveControl(quint64 id, int to)
 bool Engine::setControlValue(quint64 id, double value)
 {
     Lock lk(&m_mutex);
-    ShowControl *c = pxs::controls::find(m_controls, id);
+    ShowControl *c = controls::find(m_controls, id);
     if (!c || c->kind == ShowControl::Kind::Color || c->kind == ShowControl::Kind::Group || !std::isfinite(value)) return false;
-    if (c->physTarget) return pxs::controls::setPhysics(m_controls, id, value);
-    if (!c->boundParam.isEmpty()) { // a view of a parameter: the parameter is what is set
+    if (c->physTarget) return controls::setPhysics(m_controls, id, value);
+    if (!c->boundParam.empty()) { // a view of a parameter: the parameter is what is set
         EngineParameterSource source(this);
-        return pxs::controls::setBound(*c, source, value);
+        return controls::setBound(*c, source, value);
     }
-    const bool kept = pxs::controls::setValue(m_controls, id, value, EngineParameterSource::feed(this, c->key));
+    const bool kept = controls::setValue(m_controls, id, value, EngineParameterSource::feed(this, c->key));
     if (c->macro()) { // a macro: its value goes to each parameter it sends to, in that one's range and curve
         EngineParameterSource source(this);
-        return pxs::controls::setTargets(*c, source, value, 0, c->widget != QLatin1String("tap")) || kept;
+        return controls::setTargets(*c, source, value, 0, c->widget != "tap") || kept;
     }
     return kept;
 }
@@ -337,15 +344,15 @@ void Engine::setMousePosition(double x, double y)
 bool Engine::setControlPoint(quint64 id, double x, double y)
 {
     Lock lk(&m_mutex);
-    const ShowControl *c = pxs::controls::find(m_controls, id);
-    if (c && !c->boundParam2.isEmpty()) { // a pad over two parameters
+    const ShowControl *c = controls::find(m_controls, id);
+    if (c && !c->boundParam2.empty()) { // a pad over two parameters
         EngineParameterSource source(this);
-        return pxs::controls::setBoundPoint(*c, source, x, y);
+        return controls::setBoundPoint(*c, source, x, y);
     }
-    const bool kept = c && pxs::controls::setPoint(m_controls, id, x, y, EngineParameterSource::feed(this, c->key));
+    const bool kept = c && controls::setPoint(m_controls, id, x, y, EngineParameterSource::feed(this, c->key));
     if (c && c->macro()) { // a macro pad: X and Y each go to their targets
         EngineParameterSource source(this);
-        const bool a = pxs::controls::setTargets(*c, source, x, 0), b = pxs::controls::setTargets(*c, source, y, 1);
+        const bool a = controls::setTargets(*c, source, x, 0), b = controls::setTargets(*c, source, y, 1);
         return a || b || kept;
     }
     return kept;
@@ -354,54 +361,54 @@ bool Engine::setControlPoint(quint64 id, double x, double y)
 bool Engine::setControlPoints(quint64 id, const std::vector<double> &xy)
 {
     Lock lk(&m_mutex);
-    const ShowControl *c = pxs::controls::find(m_controls, id);
-    return c && pxs::controls::setPoints(m_controls, id, xy, EngineParameterSource::feed(this, c->key));
+    const ShowControl *c = controls::find(m_controls, id);
+    return c && controls::setPoints(m_controls, id, xy, EngineParameterSource::feed(this, c->key));
 }
 
 bool Engine::setControlMulti(quint64 id, const std::vector<double> &values)
 {
     Lock lk(&m_mutex);
-    const ShowControl *c = pxs::controls::find(m_controls, id);
-    return c && pxs::controls::setMulti(m_controls, id, values, EngineParameterSource::feed(this, c->key));
+    const ShowControl *c = controls::find(m_controls, id);
+    return c && controls::setMulti(m_controls, id, values, EngineParameterSource::feed(this, c->key));
 }
 
 bool Engine::setControlAdsr(quint64 id, const std::array<double, 4> &adsr)
 {
     Lock lk(&m_mutex);
-    const ShowControl *c = pxs::controls::find(m_controls, id);
-    return c && pxs::controls::setAdsr(m_controls, id, adsr, EngineParameterSource::feed(this, c->key));
+    const ShowControl *c = controls::find(m_controls, id);
+    return c && controls::setAdsr(m_controls, id, adsr, EngineParameterSource::feed(this, c->key));
 }
 
 bool Engine::setControlColor(quint64 id, double r, double g, double b)
 {
     Lock lk(&m_mutex);
-    ShowControl *c = pxs::controls::find(m_controls, id);
+    ShowControl *c = controls::find(m_controls, id);
     if (!c || c->kind != ShowControl::Kind::Color) return false;
-    if (!c->boundParam.isEmpty()) { // a view of a color: its three channels
+    if (!c->boundParam.empty()) { // a view of a color: its three channels
         EngineParameterSource source(this);
-        return pxs::controls::setBoundColor(*c, source, r, g, b);
+        return controls::setBoundColor(*c, source, r, g, b);
     }
-    return pxs::controls::setColor(*c, r, g, b, EngineParameterSource::feed(this, c->key));
+    return controls::setColor(*c, r, g, b, EngineParameterSource::feed(this, c->key));
 }
 
 std::optional<ShowControl> Engine::control(quint64 id) const
 {
     Lock lk(&m_mutex);
-    const ShowControl *c = pxs::controls::find(m_controls, id);
+    const ShowControl *c = controls::find(m_controls, id);
     if (!c) return std::nullopt;
     ShowControl out = *c;
-    if (!out.boundParam.isEmpty()) {
+    if (!out.boundParam.empty()) {
         EngineParameterSource source(const_cast<Engine *>(this));
-        pxs::controls::fillBound(out, source);
+        controls::fillBound(out, source);
     }
     if (out.physTarget) {
-        const ShowControl *target = pxs::controls::find(m_controls, out.physTarget);
+        const ShowControl *target = controls::find(m_controls, out.physTarget);
         if (target)
-            if (const auto view = pxs::controls::forPhysics(*target, out.physKey))
+            if (const auto view = controls::forPhysics(*target, out.physKey))
                 out.value = std::clamp(view->value, out.min, out.max);
     }
     return out;
 }
 
 // A control's parameters, by its id (the lookups of the bindings: its place in the list changes)
-ShowControl *Engine::controlLocked(quint64 id) { return pxs::controls::find(m_controls, id); }
+ShowControl *Engine::controlLocked(quint64 id) { return controls::find(m_controls, id); }

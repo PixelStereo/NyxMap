@@ -1,4 +1,5 @@
 #include "ParamPanel.h"
+#include "OscQt.h"
 #include "ColorPicker.h"
 #include "Commands.h"
 #include "Engine.h"
@@ -401,7 +402,7 @@ void ParamPanel::attachAnimate(AnimateMenu *menu)
         } else {
             QStringList names;
             for (const auto &x : l->effects) names << x->name();
-            const QStringList segs = osc::uniqueSegments(names);
+            const QStringList segs = oscUniqueSegments(names);
             if (m_slot >= segs.size()) return;
             base = QStringLiteral("fx/%1/param/").arg(segs[m_slot]);
             speed = QStringLiteral("fx/%1/speed").arg(segs[m_slot]);
@@ -412,7 +413,7 @@ void ParamPanel::attachAnimate(AnimateMenu *menu)
             for (QWidget *w : r.all) menu->attach(w, {speed});
             continue;
         }
-        const QString p = base + osc::safeName(r.input);
+        const QString p = base + oscSafeName(r.input);
         QStringList all;
         for (const QString &suffix : r.suffixes) all << p + suffix;
         for (QWidget *w : r.all) menu->attach(w, all);

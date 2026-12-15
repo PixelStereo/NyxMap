@@ -39,7 +39,7 @@ int main(int argc, char **argv)
           saved.value("output/exposure") == 1.25, "project serialization retains color settings");
     Layer restored;
     restored.isViewport = true;
-    parametersFromJson(restored.parameters(), saved);
+    pxs::convert::parametersFromJson(restored.parameters(), saved);
     check(restored.outputInputSpace == "displayp3" && restored.outputSpace == "linear709" &&
           restored.outputExposure == 1.25, "ordinary project parameter restore restores output color");
     undo.undo();
@@ -91,10 +91,10 @@ int main(int argc, char **argv)
     sourceLayer.imageProfile = QColorSpace::DisplayP3;
     check(sourceColorKey(sourceLayer) == "displayp3", "Auto recognizes the embedded P3 profile");
     sourceLayer.parameter("source/color_space")->setValue("linear709");
-    const auto sourceParams = parametersToJson(sourceLayer.parameters());
+    const auto sourceParams = pxs::convert::parametersToJson(sourceLayer.parameters());
     Layer restoredSource;
     restoredSource.type = SourceType::Image;
-    parametersFromJson(restoredSource.parameters(), sourceParams);
+    pxs::convert::parametersFromJson(restoredSource.parameters(), sourceParams);
     check(restoredSource.sourceColorSpace == "linear709", "source declarations survive parameter serialization");
     sourceLayer.type = SourceType::Layer;
     check(!sourceLayer.parameter("source/color_space") && sourceColorKey(sourceLayer) == "srgb",

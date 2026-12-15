@@ -224,8 +224,8 @@ Engine::Preset StoredContent::select(const Engine::Preset &preset, const std::ve
         }
         if (item.key.startsWith("@animation/"))
             for (const auto &a : preset.animations)
-                if (!a.tracks.empty() && a.tracks.front().layer == item.layer &&
-                    a.tracks.front().param == item.key.mid(11))
+                if (!a.tracks.empty() && a.tracks.front().holder == item.layer &&
+                    a.tracks.front().path == item.key.mid(11))
                     result.animations.push_back(a);
         if (item.key.startsWith("@interaction/"))
             for (const auto &i : preset.interactions)
@@ -254,8 +254,8 @@ void StoredContent::remove(Engine::Preset &preset, const std::vector<PresetSelec
                        [&](const auto &a) {
                            return std::any_of(removed.animations.begin(), removed.animations.end(), [&](const auto &r) {
                                return !a.tracks.empty() && !r.tracks.empty() &&
-                                      a.tracks.front().layer == r.tracks.front().layer &&
-                                      a.tracks.front().param == r.tracks.front().param;
+                                      a.tracks.front().holder == r.tracks.front().holder &&
+                                      a.tracks.front().path == r.tracks.front().path;
                            });
                        }),
         preset.animations.end());
@@ -291,7 +291,7 @@ void StoredContent::merge(Engine::Preset &preset, const Engine::Preset &added)
     for (const auto &a : added.animations) {
         if (a.tracks.empty())
             continue;
-        remove(preset, {{a.tracks.front().layer, "@animation/" + a.tracks.front().param}});
+        remove(preset, {{a.tracks.front().holder, "@animation/" + qs(a.tracks.front().path)}});
         preset.animations.push_back(a);
     }
     for (const auto &i : added.interactions) {
@@ -390,18 +390,18 @@ Engine::Snapshot StoredContent::fromPreset(const Engine::Preset &preset)
     }
     for (const auto &a : preset.animations)
         if (!a.tracks.empty()) {
-            auto row = layerRow(a.tracks.front().layer);
+            auto row = layerRow(a.tracks.front().holder);
             auto anims = row.value("anims").toArray();
             anims.append(layerAnimToJson(a));
             row["anims"] = anims;
-            put(out, {Owner::Layer, QString::number(a.tracks.front().layer), {}}, row);
+            put(out, {Owner::Layer, QString::number(a.tracks.front().holder), {}}, row);
         }
     for (const auto &i : preset.interactions) {
         Selection selection{Owner::Interaction, QString::number(i.id), {}};
         auto row = object(out, selection);
         row["id"] = QString::number(i.id);
-        row["name"] = i.name;
-        row["definition"] = i.toJson();
+        row["name"] = qs(i.name);
+        row["definition"] = interactionToJson(i);
         put(out, selection, row);
     }
     return out;
@@ -475,7 +475,7 @@ Engine::Preset StoredContent::toPreset(const Engine::Snapshot &snapshot)
                 params["enable"] = row.value("enabled");
             values(0, (owner == Owner::Interaction ? "interaction/" : "fixture/") + id + '/', params, row);
             if (owner == Owner::Interaction && row.contains("definition"))
-                out.interactions.push_back(Interaction::fromJson(row.value("definition").toObject()));
+                out.interactions.push_back(interactionFromJson(row.value("definition").toObject()));
         }
     return out;
 }
@@ -508,17 +508,17 @@ bool StoredContent::simplify(Engine::Preset &preset, const Engine::Preset &previ
     for (const auto &animation : preset.animations) {
         if (animation.tracks.empty()) continue;
         const auto &track = animation.tracks.front();
-        if (rebuilt.contains(track.layer)) continue;
+        if (rebuilt.contains(track.holder)) continue;
         for (const auto &old : previous.animations)
-            if (!old.tracks.empty() && old.tracks.front().layer == track.layer &&
-                old.tracks.front().param == track.param && layerAnimToJson(old) == layerAnimToJson(animation)) {
-                redundant.push_back({track.layer, "@animation/" + track.param});
+            if (!old.tracks.empty() && old.tracks.front().holder == track.holder &&
+                old.tracks.front().path == track.path && layerAnimToJson(old) == layerAnimToJson(animation)) {
+                redundant.push_back({track.holder, "@animation/" + qs(track.path)});
                 break;
             }
     }
     for (const auto &interaction : preset.interactions)
         for (const auto &old : previous.interactions)
-            if (old.id == interaction.id && old.toJson() == interaction.toJson()) {
+            if (old.id == interaction.id && interactionToJson(old) == interactionToJson(interaction)) {
                 redundant.push_back({0, QStringLiteral("@interaction/%1").arg(interaction.id)});
                 break;
             }

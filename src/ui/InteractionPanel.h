@@ -1,4 +1,5 @@
 #pragma once
+#include "PxsNames.h"
 // "Interactions" tab (left, after Media Bin and Layers): values of the show driven by a key, a MIDI controller, an OSC
 // message, or by another value of the show (Internal). One sub-tab per kind of source and one with all of them; a list
 // (on / off, source, target, what it does now), + / − / Learn / search; under it, the settings of the one selected:

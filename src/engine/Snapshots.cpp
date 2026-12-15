@@ -291,19 +291,19 @@ void Engine::applyParams(Layer &layer, const QJsonObject &params, const QJsonObj
     Layer *l = &layer;
     auto fadeTo = [&](Parameter &p, double from, double to) {
         const ParamInfo info = p.info();
-        const double t = timeOf(timing, info.path, fade);
+        const double t = timeOf(timing, qs(info.path), fade);
         if (t > 0 && std::abs(to - from) > 1e-12) {
-            job.tracks.push_back({info.path, info.ramp, from, to, t, easingOf(easing, info.path)});
+            job.tracks.push_back({qs(info.path), info.ramp, from, to, t, easingOf(easing, qs(info.path))});
             p.setNumber(from);
         } else {
             p.setNumber(to);
         }
     };
         for (Parameter *p : l->parameters()) {
-            const auto it = params.constFind(p->path());
+            const auto it = params.constFind(qs(p->path()));
             if (it == params.constEnd() || !p->isStored()) continue;
             const ParamInfo info = p->info();
-            const QString &path = info.path;
+            const QString &path = qs(info.path);
             const double delay = delayOf(delays, path);
             if (delay > 0) {
                 const QString ek = Engine::timingKeyOf(easing, path);
@@ -316,7 +316,7 @@ void Engine::applyParams(Layer &layer, const QJsonObject &params, const QJsonObj
                 TextSource &t = l->text;
                 const QString target = it.value().toString();
                 if (path != "text/content" || target == t.content) {
-                    p->setJson(it.value());
+                    p->setStored(pxs::convert::fromJson(it.value()));
                     continue;
                 }
                 const double dur = timeOf(timing, path, fade);
@@ -351,16 +351,16 @@ void Engine::applyParams(Layer &layer, const QJsonObject &params, const QJsonObj
                 fadeTo(*p, showing ? 0.0 : p->number(), hiding ? 0.0 : target);
                 continue;
             }
-            if (cut) p->setJson(it.value());
+            if (cut) p->setStored(pxs::convert::fromJson(it.value()));
             else fadeTo(*p, p->number(), it.value().toDouble(p->number()));
         }
         // Its actions (Rewind, Seek To, Start…), after its values: a media rewound once its source and range are set
         for (Parameter *p : l->parameters()) {
-            const auto it = params.constFind(p->path());
+            const auto it = params.constFind(qs(p->path()));
             if (it == params.constEnd() || p->isStored() || !p->info().action) continue;
-            const double delay = delayOf(delays, p->path());
-            if (delay > 0) scheduleRecall(l->id, p->path(), it.value(), 0, QString(), delay);
-            else p->setJson(it.value());
+            const double delay = delayOf(delays, qs(p->path()));
+            if (delay > 0) scheduleRecall(l->id, qs(p->path()), it.value(), 0, QString(), delay);
+            else p->setStored(pxs::convert::fromJson(it.value()));
         }
 }
 
@@ -653,7 +653,7 @@ void Engine::recallPresetCopy(Preset p)
                 return std::any_of(p.animations.begin(), p.animations.end(), [&](const Animation &animation) {
                     if (animation.tracks.empty()) return false;
                     const auto &track = animation.tracks.front();
-                    return track.layer == savedLayerId && track.drives(path);
+                    return track.holder == savedLayerId && track.drives(ss(path));
                 });
             };
             bool changed = false;
@@ -661,18 +661,18 @@ void Engine::recallPresetCopy(Preset p)
                 if (animation.tracks.empty() || !animation.tracks.front().enabled) continue;
                 auto &track = animation.tracks.front();
                 const auto missing = [&](const QString &path) {
-                    return (owned.contains(path) || owned.contains(track.param)) && !saved(path);
+                    return (owned.contains(path) || owned.contains(qs(track.path))) && !saved(path);
                 };
                 if (track.isPoint()) {
                     for (auto &axis : track.axes) {
-                        if (!axis.enabled || !missing(axis.param)) continue;
+                        if (!axis.enabled || !missing(qs(axis.path))) continue;
                         axis.enabled = false;
                         changed = true;
                     }
-                    if (track.drivenParams().isEmpty()) track.enabled = false;
+                    if (track.drivenPaths().empty()) track.enabled = false;
                 } else {
-                    const auto paths = track.drivenParams();
-                    if (std::any_of(paths.begin(), paths.end(), missing)) {
+                    const auto paths = track.drivenPaths();
+                    if (std::any_of(paths.begin(), paths.end(), [&](const std::string &path) { return missing(qs(path)); })) {
                         track.enabled = false;
                         changed = true;
                     }
@@ -705,22 +705,23 @@ void Engine::recallPresetCopy(Preset p)
         if (a.tracks.empty()) continue;
         Lock lock(&m_mutex); // preserve unrelated clocks across the read/replace
         const auto &target = a.tracks.front();
-        const quint64 layerId = target.layer;
+        const quint64 layerId = target.holder;
         const int idx = indexOfId(layerId);
         if (idx < 0 || isLocked(idx)) continue;
         auto current = layerAnims(layerId);
-        const auto paths = target.drivenParams();
+        const auto paths = target.drivenPaths();
         if (!target.isPoint()) for (auto &other : current) {
             if (other.tracks.empty() || !other.tracks.front().isPoint()) continue;
             for (auto &axis : other.tracks.front().axes)
-                if (paths.contains(axis.param)) axis.enabled = false;
+                if (std::find(paths.begin(), paths.end(), axis.path) != paths.end()) axis.enabled = false;
         }
         current.erase(std::remove_if(current.begin(), current.end(), [&](const Animation &other) {
-            return !other.tracks.empty() && other.tracks.front().param != target.param &&
-                   std::any_of(paths.begin(), paths.end(), [&](const QString &path) { return other.tracks.front().drives(path); });
+            return !other.tracks.empty() && other.tracks.front().path != target.path &&
+                   std::any_of(paths.begin(), paths.end(), [&](const std::string &path) { return other.tracks.front().drives(path); });
+
         }), current.end());
         const auto same = std::find_if(current.begin(), current.end(), [&](const Animation &other) {
-            return !other.tracks.empty() && other.tracks.front().param == target.param;
+            return !other.tracks.empty() && other.tracks.front().path == target.path;
         });
         if (same == current.end()) current.push_back(a);
         else *same = a;
@@ -844,8 +845,8 @@ QJsonArray Engine::captureLayers(bool withAnimated) const
         if (!withAnimated) {
             QJsonObject params = o.value("params").toObject();
             for (const Animation &an : m_layers[size_t(i)]->anims)
-                for (const AnimTrack &t : an.tracks)
-                    for (const QString &path : t.drivenParams()) params.remove(path);
+                for (const pxanim::Track &t : an.tracks)
+                    for (const auto &path : t.drivenPaths()) params.remove(qs(path));
             o["params"] = params;
         }
         o["included"] = true;
@@ -951,7 +952,7 @@ void Engine::restoreRecallLayers(const QJsonArray &states)
         for (const QJsonValue &entry : state.value("anims").toArray()) {
             const QJsonObject saved = entry.toObject();
             Animation a = layerAnimFromJson(saved, id);
-            if (a.tracks.empty() || a.tracks.front().param.isEmpty()) continue;
+            if (a.tracks.empty() || a.tracks.front().path.empty()) continue;
             a.state = animStateFromJson(saved);
             a.clock = saved.value("_undo_clock").toDouble(saved.value("clock").toDouble());
             a.oscillatorOffset = saved.value("_undo_oscillator_offset").toDouble();
@@ -1166,25 +1167,25 @@ void Engine::recallLayerAnims(Layer &l, const QJsonArray &stored)
     for (const QJsonValue &v : stored) {
         const QJsonObject o = v.toObject();
         Animation a = layerAnimFromJson(o, l.id);
-        if (a.tracks.empty() || a.tracks.front().param.isEmpty() || want.contains(a.tracks.front().param)) continue;
-        want.insert(a.tracks.front().param, o);
+        if (a.tracks.empty() || a.tracks.front().path.empty() || want.contains(qs(a.tracks.front().path))) continue;
+        want.insert(qs(a.tracks.front().path), o);
         next.push_back(a);
     }
     for (const Animation &a : l.anims)
-        if (!a.tracks.empty() && !want.contains(a.tracks.front().param)) next.push_back(a);
+        if (!a.tracks.empty() && !want.contains(qs(a.tracks.front().path))) next.push_back(a);
     assignLayerAnims(l, next);
     for (Animation &a : l.anims) {
-        const QString &param = a.tracks.front().param;
+        const QString &param = qs(a.tracks.front().path);
         const auto it = want.constFind(param);
-        const AnimState to = it == want.constEnd() ? AnimState::Stopped : animStateFromJson(it.value());
-        if (to == a.state && to != AnimState::Paused) continue;
-        if (to == AnimState::Stopped || !a.tracks.front().enabled) {
-            controlLocked(&a, AnimAction::Stop, 0, a.loop, a.repeat, &l);
-        } else if (to == AnimState::Playing) {
-            controlLocked(&a, AnimAction::Play, 0, a.loop, a.repeat, &l); // a paused one goes on
+        const pxtime::State to = it == want.constEnd() ? pxtime::State::Stopped : animStateFromJson(it.value());
+        if (to == a.state && to != pxtime::State::Paused) continue;
+        if (to == pxtime::State::Stopped || !a.tracks.front().enabled) {
+            controlLocked(&a, pxtime::Action::Stop, 0, a.loop, a.repeat, &l);
+        } else if (to == pxtime::State::Playing) {
+            controlLocked(&a, pxtime::Action::Play, 0, a.loop, a.repeat, &l); // a paused one goes on
         } else { // paused where the snapshot has it
-            controlLocked(&a, AnimAction::Pause, 0, a.loop, a.repeat, &l);
-            controlLocked(&a, AnimAction::Seek, it.value().value("clock").toDouble(0), a.loop, a.repeat, &l);
+            controlLocked(&a, pxtime::Action::Pause, 0, a.loop, a.repeat, &l);
+            controlLocked(&a, pxtime::Action::Seek, it.value().value("clock").toDouble(0), a.loop, a.repeat, &l);
         }
     }
 }
@@ -1301,9 +1302,9 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
         // A number on its way from `from` to the snapshot's, in its time; at once when it has none
         auto fadeTo = [&](Parameter &p, double from, double to) {
             const ParamInfo info = p.info();
-            const double t = timeOf(timing, info.path, fade);
+            const double t = timeOf(timing, qs(info.path), fade);
             if (t > 0 && std::abs(to - from) > 1e-12) {
-                job->tracks.push_back({info.path, info.ramp, from, to, t, easingOf(easing, info.path)});
+                job->tracks.push_back({qs(info.path), info.ramp, from, to, t, easingOf(easing, qs(info.path))});
                 p.setNumber(from);
             } else {
                 p.setNumber(to);
@@ -1355,7 +1356,7 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
             if (!l || tr == m_transitions.end()) continue;
             Layer &old = *tr->second->from;
             for (Parameter *p : l->parameters()) {
-                const QString &path = p->path();
+                const QString &path = qs(p->path());
                 if (delayOf(delays, path) > 0) continue;
                 const bool carried = (partOf(path) & (PartRoi | PartColor | PartSpatial | PartCompositing)) || path == "volume";
                 Parameter *q = carried && p->isNumber() && p->info().ramp != ParamInfo::Ramp::Cut ? old.parameter(path) : nullptr;
@@ -1501,7 +1502,7 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
 // affected layer/transition/animation state is protected by the engine mutex.
 void Engine::stopShowPlayback()
 {
-    m_sequencer->stopAll();
+    onSequencer([](auto &sq) { sq.stopAll(); });
     Lock lk(&m_mutex);
     m_emergencyHeld = true;
     updateTimeScale();
@@ -1519,7 +1520,7 @@ void Engine::stopShowPlayback()
     m_blackTarget = m_blackLevel;  // freeze a running blackout transition
     m_blackSpeed = 0;
     for (Animation &a : m_animations) {
-        a.state = AnimState::Stopped;
+        a.state = pxtime::State::Stopped;
         a.clock = 0;
         a.oscillatorOffset = 0;
         a.reversed = false;
@@ -1527,7 +1528,7 @@ void Engine::stopShowPlayback()
     for (auto &lp : m_layers) {
         Layer &l = *lp;
         for (Animation &a : l.anims) {
-            a.state = AnimState::Stopped;
+            a.state = pxtime::State::Stopped;
             a.clock = 0;
             a.oscillatorOffset = 0;
             a.reversed = false;
@@ -2039,13 +2040,13 @@ QJsonArray Engine::captureInteractions() const
     auto *self = const_cast<Engine *>(this);
     QJsonArray out;
     if (!m_interactionGraph.nodes.empty()) out.append(QJsonObject{{"id", QStringLiteral("0")}, {"name", QStringLiteral("Interaction graph")}, {"included", true},
-        {"params", QJsonObject{{"graph", QString::fromUtf8(QJsonDocument(m_interactionGraph.toJson()).toJson(QJsonDocument::Compact))}}}});
+        {"params", QJsonObject{{"graph", QString::fromUtf8(QJsonDocument(interactionGraphToJson(m_interactionGraph)).toJson(QJsonDocument::Compact))}}}});
     for (const Interaction &it : m_interactions) {
         QJsonObject params;
         const QString prefix = QStringLiteral("interaction/%1/").arg(it.id);
         for (const QString &k : interactionKeys(it))
-            if (const Parameter *p = self->findParameter(0, prefix + k); p && p->isStored()) params.insert(k, p->json());
-        out.append(QJsonObject{{"id", QString::number(it.id)}, {"name", it.name}, {"included", true}, {"params", params}});
+            if (const Parameter *p = self->findParameter(0, prefix + k); p && p->isStored()) params.insert(k, pxs::convert::toJson(p->stored()));
+        out.append(QJsonObject{{"id", QString::number(it.id)}, {"name", qs(it.name)}, {"included", true}, {"params", params}});
     }
     return out;
 }
@@ -2063,7 +2064,7 @@ void Engine::applyInteractions(const QJsonArray &states, double fade)
             const QJsonObject o = v.toObject();
             if (!o.value("included").toBool(true)) continue;
             if (o.contains("definition")) {
-                auto interaction = Interaction::fromJson(o.value("definition").toObject());
+                auto interaction = interactionFromJson(o.value("definition").toObject());
                 const auto id = o.value("id").toString().toULongLong();
                 interaction.id = id;
                 if (!setInteraction(interaction)) {
@@ -2145,7 +2146,7 @@ void Engine::applyStoredValues(const QString &prefix, const QStringList &order, 
             if (std::abs(f.to - f.from) > 1e-12) m_interactionFades.push_back(f);
             else p->setNumber(f.to);
         } else {
-            p->setJson(value);
+            p->setStored(pxs::convert::fromJson(value));
         }
     }
 }
@@ -2166,7 +2167,7 @@ QJsonArray Engine::captureFixtures() const
         QStringList keys = fixtureKeys();
         for (const FixedChannel &fc : fixedChannels(m_fixtures, f)) keys << QStringLiteral("ch%1").arg(fc.channel); // its fixed channels
         for (const QString &k : keys)
-            if (const Parameter *p = self->findParameter(0, prefix + k)) params.insert(k, p->json());
+            if (const Parameter *p = self->findParameter(0, prefix + k)) params.insert(k, pxs::convert::toJson(p->stored()));
         out.append(QJsonObject{{"id", QString::number(f.id)}, {"name", f.name}, {"included", true}, {"params", params}});
     }
     return out;
@@ -2180,7 +2181,7 @@ void Engine::applyFixtures(const QJsonArray &states, double fade, bool disableOt
         for (const QJsonValue &v : states) held.insert(v.toObject().value("id").toString().toULongLong());
         for (const Fixture &f : m_fixtures.fixtures)
             if (!held.contains(f.id))
-                if (Parameter *p = findParameter(0, QStringLiteral("fixture/%1/enable").arg(f.id))) p->setJson(false);
+                if (Parameter *p = findParameter(0, QStringLiteral("fixture/%1/enable").arg(f.id))) p->setStored(pxs::convert::fromJson(false));
     }
     for (const QJsonValue &v : states) {
         const QJsonObject o = v.toObject();
@@ -2248,13 +2249,14 @@ bool Engine::snapshotMatches(quint64 id, QString *reason) const
     const Snapshot snapshot = resolveMedia(m_snapshots[size_t(index)]);
     std::set<std::pair<quint64, QString>> driven;
     auto collect = [&](const Animation &animation) {
-        if (animation.state == AnimState::Stopped) return;
+        if (animation.state == pxtime::State::Stopped) return;
         for (const auto &track : animation.tracks) if (track.enabled)
-            for (const auto &path : track.drivenParams()) driven.insert({track.layer, path});
+            for (const auto &path : track.drivenPaths()) driven.insert({track.holder, qs(path)});
     };
     for (const auto &animation : m_animations) collect(animation);
     for (const auto &layer : m_layers) for (const auto &animation : layer->anims) collect(animation);
-    for (const auto &interaction : m_interactions) if (interaction.enabled) driven.insert({interaction.layer, interaction.param});
+    for (const auto &interaction : m_interactions) if (interaction.enabled) driven.insert({interaction.holder, qs(interaction.path)});
+
     auto isDriven = [&](quint64 layer, const QString &path) {
         if (driven.count({layer, path})) return true;
         for (const auto &[owner, group] : driven)

@@ -10,7 +10,7 @@
 // The render thread writes the frames; any thread notes the inputs; any thread reads the totals.
 
 #include <QJsonObject>
-#include <pxs/TimingHistogram.h>
+#include <pxs/core/sequence/timing_histogram.h>
 #include <QtGlobal>
 #include <array>
 #include <atomic>
@@ -71,8 +71,8 @@ struct FramePacer {
 class FrameTiming
 {
 public:
-    // Milliseconds in fixed buckets, fine around 8.3, 16.7, 20, 33.3 and 40 ms; the last: beyond (pxs's)
-    using Histogram = pxs::TimingHistogram;
+    // Milliseconds in fixed buckets, fine around 8.3, 16.7, 20, 33.3 and 40 ms; the last: beyond (pxs-core's)
+    using Histogram = pxs::core::sequence::TimingHistogram;
     enum Input { Osc = 0, Cue, InputCount };
     struct Stats {
         quint64 frames = 0, presented = 0, missed = 0;
@@ -118,3 +118,5 @@ private:
     std::array<std::atomic<qint64>, InputCount> m_pending{{std::atomic<qint64>{-1}, std::atomic<qint64>{-1}}};
     std::array<std::atomic<quint64>, InputCount> m_inputCount{{std::atomic<quint64>{0}, std::atomic<quint64>{0}}};
 };
+
+QJsonObject histogramJson(const FrameTiming::Histogram &histogram); // {"count", "mean_ms", "p50_ms"…}

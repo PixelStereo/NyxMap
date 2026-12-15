@@ -23,7 +23,7 @@ int runCueLifecycleTests(Engine &engine)
     }
     auto reset = [&] {
         seq.clear(); fired.clear();
-        seq.setRecaller([&](int index, double) { fired.push_back(index); });
+        engine.setCueRecallers([&](int index, const StepFade &) { fired.push_back(index); }, nullptr);
         Sequencer::Sequence s;
         for (int i = 0; i < 3; ++i) {
             Sequencer::Step step; step.snapshot = engine.snapshot(i).id;
@@ -31,20 +31,25 @@ int runCueLifecycleTests(Engine &engine)
         }
         seq.add(s); seq.setCurrent(0);
     };
+    auto post = [&](auto command) {
+        std::thread worker([&] { engine.onSequencer(command); });
+        worker.join();
+    };
     auto drain = [&] { QCoreApplication::sendPostedEvents(&seq, QEvent::MetaCall); };
     reset();
-    std::thread burst([&] { seq.go(); seq.go(); seq.go(); }); burst.join();
+    for (int i = 0; i < 3; ++i) post([](auto &sq) { sq.go(); });
     check(fired.empty(), "worker commands wait for the owner thread");
     drain();
     check(fired == std::vector<int>({0, 1, 2}), "three queued GO commands advance three times");
-    std::thread backs([&] { seq.back(); seq.back(); }); backs.join(); drain();
+    for (int i = 0; i < 2; ++i) post([](auto &sq) { sq.back(); });
+    drain();
     check(fired == std::vector<int>({0, 1, 2, 1, 0}), "queued BACK commands resolve in execution order");
 
     // Shift+Space and Alt+Shift+Space: the next and the previous step at once, whatever their timing (a pre-wait, a follow)
     reset();
     {
         auto timed = seq.sequence(0);
-        for (auto &step : timed.steps) { step.preWait = 5; step.next = Sequencer::StepContinue::AutoFollow; }
+        for (auto &step : timed.steps) { step.preWait = 5; step.next = Sequencer::Continue::AutoFollow; }
         seq.setSequence(0, timed);
         check(seq.goWithoutTiming(), "the next step without its timing is played");
         check(fired == std::vector<int>({0}) && seq.position() == 0 && !seq.anyActive(),
@@ -57,21 +62,37 @@ int runCueLifecycleTests(Engine &engine)
     }
 
     reset();
-    std::thread canceled([&] { seq.go(); seq.goTo(2); }); canceled.join();
-    seq.stopAll(); drain();
-    check(fired.empty() && !seq.anyActive(), "STOP invalidates queued relative and absolute commands");
-    seq.go(); check(fired == std::vector<int>({0}), "a deliberate GO after STOP still works");
+    // post() delivers in FIFO order. STOP cancels pending runs once dispatched.
+    auto waiting = seq.sequence(0);
+    for (auto &step : waiting.steps) step.preWait = 1;
+    seq.setSequence(0, waiting);
+    post([](auto &sq) { sq.go(); });
+    post([](auto &sq) { sq.goTo(2); });
+    drain();
+    check(seq.anyActive() && seq.position() == 2 && fired.empty(), "absolute GO waits at the requested step");
+    post([](auto &sq) { sq.stopAll(); });
+    drain();
+    seq.advance(2);
+    check(fired.empty() && !seq.anyActive(), "STOP cancels pending relative and absolute runs");
+    seq.goTo(0); seq.advance(1);
+    check(fired == std::vector<int>({0}), "a deliberate GO after STOP still works");
 
     reset();
-    const int other = seq.add(seq.sequence(0));
-    std::thread independent([&] { seq.goSequence(0); seq.goSequence(other); }); independent.join();
-    seq.stopSequence(0); seq.setCurrent(other); drain();
-    check(fired == std::vector<int>({0}) && seq.positionOf(0) == -1 && seq.positionOf(other) == 0,
-          "selected STOP preserves another sequence's queued GO and original owner");
+    seq.setSequence(0, waiting);
+    const int other = seq.add(waiting);
+    post([](auto &sq) { sq.goSequence(0); });
+    post([other](auto &sq) { sq.goSequence(other); });
+    seq.setCurrent(other);
+    drain();
+    check(seq.active(0) && seq.active(other), "explicit GO commands retain their sequence across selection changes");
+    seq.stopSequence(0);
+    seq.advance(1);
+    check(fired == std::vector<int>({0}) && !seq.active(0) && seq.positionOf(other) == 0,
+          "selected STOP preserves the other sequence's pending GO");
 
     reset();
     auto s = seq.sequence(0);
-    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::StepContinue::AutoFollow;
+    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::Continue::AutoFollow;
     s.steps[0].postWait = 1;
     seq.setSequence(0, s); seq.go();
     s = seq.sequence(0);
@@ -88,20 +109,21 @@ int runCueLifecycleTests(Engine &engine)
     check(fired.empty(), "deleting a waiting cue cancels its old snapshot");
 
     reset();
-    std::thread absolute([&] { seq.goTo(1); }); absolute.join();
+    post([](auto &sq) { sq.goTo(1); });
+    drain();
     s = seq.sequence(0); std::swap(s.steps[0], s.steps[1]); seq.setSequence(0, s); drain();
-    check(fired == std::vector<int>({1}) && seq.position() == 0, "queued absolute cue follows its identity through reorder");
+    check(fired == std::vector<int>({1}) && seq.position() == 0, "dispatched absolute cue follows its identity through reorder");
 
     reset(); s = seq.sequence(0);
-    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::StepContinue::AutoFollow;
+    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::Continue::AutoFollow;
     seq.setSequence(0, s);
-    seq.setRecaller([&](int index, double) { fired.push_back(index); seq.stopAll(); });
+    engine.setCueRecallers([&](int index, const StepFade &) { fired.push_back(index); seq.stopAll(); }, nullptr);
     seq.go(); seq.advance(1); seq.advance(10);
     check(fired == std::vector<int>({0}) && !seq.anyActive(), "STOP during recall cancels its already prepared follow");
 
     reset(); s = seq.sequence(0); s.steps[0].preWait = 1; s.steps[1].preWait = 1;
     seq.setSequence(0, s); seq.go(); seq.go();
-    seq.setRecaller([&](int index, double) { fired.push_back(index); seq.stopAll(); });
+    engine.setCueRecallers([&](int index, const StepFade &) { fired.push_back(index); seq.stopAll(); }, nullptr);
     seq.advance(1);
     check(fired == std::vector<int>({0}), "STOP during first recall cancels remaining actions in the same batch");
 
@@ -133,7 +155,7 @@ int runCueLifecycleTests(Engine &engine)
         engine.setParameter(layer, "opacity", .1);
     }
     Sequencer::Step recall; recall.preset = engine.preset(pi).id; recall.preWait = .2;
-    recall.next = Sequencer::StepContinue::AutoFollow;
+    recall.next = Sequencer::Continue::AutoFollow;
     Sequencer::Step afterPreset; afterPreset.snapshot = engine.snapshot(0).id;
     s = seq.sequence(0); s.steps = {recall, afterPreset}; seq.setSequence(0, s);
     check(std::abs(seq.stepDuration(recall) - 1.0) < 1e-9, "preset action includes per-value delay and fade");
@@ -147,7 +169,7 @@ int runCueLifecycleTests(Engine &engine)
     reset();
     Sequencer::Sequence child; child.name = "Child";
     Sequencer::Step first; first.snapshot = engine.snapshot(1).id; first.preWait = .5;
-    first.next = Sequencer::StepContinue::AutoFollow; first.postWait = .2;
+    first.next = Sequencer::Continue::AutoFollow; first.postWait = .2;
     Sequencer::Step second; second.snapshot = engine.snapshot(2).id; second.preWait = .1;
     child.steps = {first, second};
     const int ci = seq.add(child);
@@ -173,11 +195,12 @@ int runCueLifecycleTests(Engine &engine)
     s.steps.push_back(savedPreset); seq.setSequence(seq.indexOfSequence(callerId), s);
     const auto saved = seq.toJson();
     const int callerIndex = seq.indexOfSequence(callerId);
-    std::thread stale([&] { seq.goToStepOf(callerIndex, 0); }); stale.join();
-    seq.fromJson(saved, callerIndex); drain();
+    post([callerIndex](auto &sq) { sq.goToStepOf(callerIndex, 0); });
+    drain();
+    seq.fromJson(saved, callerIndex); seq.advance(1);
     check(seq.toJson() == saved && seq.sequence(seq.indexOfSequence(callerId)).steps[0].sequence == childId &&
           seq.sequence(seq.indexOfSequence(callerId)).steps[1].preset == engine.preset(pi).id &&
-          seq.positionOf(seq.indexOfSequence(callerId)) == -1, "sequence links survive insert/rename/reload and stale commands are canceled");
+          seq.positionOf(seq.indexOfSequence(callerId)) == -1, "sequence links survive insert/rename/reload and pending runs are canceled");
     seq.remove(seq.indexOfSequence(childId));
     seq.add(child);
     check(seq.indexOfSequence(childId) < 0 && seq.sequenceId(seq.count() - 1) != childId,
@@ -197,7 +220,7 @@ int runCueLifecycleTests(Engine &engine)
     seq.goSequence(cycleIndex);
     check(!seq.anyActive(), "direct sequence self-calls are rejected");
 
-    seq.setRecaller(nullptr); seq.setPresetRecaller(nullptr); seq.clear(); engine.setFadesManual(false); engine.newProject();
+    engine.setCueRecallers(nullptr, nullptr); seq.clear(); engine.setFadesManual(false); engine.newProject();
 
     // Without timing: straight to the state, whatever the fade of the snapshot
     engine.newProject();
@@ -214,7 +237,7 @@ int runCueLifecycleTests(Engine &engine)
         engine.layer(engine.indexOfId(layerId))->opacity = 0.0f;
         auto &seq2 = engine.sequencer();
         seq2.clear();
-        seq2.setRecaller({});
+        engine.setCueRecallers(nullptr, nullptr);
         Sequencer::Sequence s2;
         Sequencer::Step step;
         step.snapshot = engine.snapshot(shownIndex).id;

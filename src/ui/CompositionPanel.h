@@ -2,10 +2,10 @@
 #include "Publish.h"
 #include <QTimer>
 #include <QWidget>
+#include "PxsWidgets.h"
 
 class Engine;
 class QUndoStack;
-class SliderField;
 class QSlider;
 class QPushButton;
 class QDoubleSpinBox;

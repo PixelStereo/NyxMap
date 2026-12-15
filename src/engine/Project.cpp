@@ -99,7 +99,7 @@ void Engine::ensureSequence()
 {
     if (m_sequencer->count() == 0) {
         Sequencer::Sequence first;
-        first.name = QStringLiteral("Sequence 1");
+        first.name = "Sequence 1";
         m_sequencer->add(first);
     }
     if (m_sequencer->current() < 0) m_sequencer->setCurrent(0);
@@ -357,7 +357,7 @@ QJsonObject Engine::layerToJson(Layer &l, const QString &projectDir) const
     if (!l.isViewport) o["mesh"] = l.mapping.meshJson();
     else o["warp"] = l.warp.meshJson(); // the points of its output's mesh (its corners are parameters)
 
-    QJsonObject params = parametersToJson(l.parameters());
+    QJsonObject params = pxs::convert::parametersToJson(l.parameters());
     for (auto it = l.extraParams.constBegin(); it != l.extraParams.constEnd(); ++it)
         if (!params.contains(it.key())) params.insert(it.key(), it.value());
     // Animation definitions below are authoritative. Their virtual control addresses remain writable by
@@ -383,7 +383,15 @@ QJsonObject Engine::layerToJson(Layer &l, const QString &projectDir) const
     if (l.sonificationViewport) o["sonification_viewport"] = QString::number(l.sonificationViewport);
     if (!l.anims.empty()) {
         QJsonArray anims;
-        for (const Animation &a : l.anims) anims.append(layerAnimToJson(a));
+        for (const Animation &a : l.anims) {
+            QJsonObject saved = layerAnimToJson(a);
+            if (a.tracks.empty()) continue;
+            if (const auto view = l.animViews.find(qs(a.tracks.front().path)); view != l.animViews.end()) {
+                if (view->second.pinned) saved["pinned"] = true;
+                if (view->second.folded) saved["folded"] = true;
+            }
+            anims.append(saved);
+        }
         o["anims"] = anims;
     }
     return o;
@@ -664,7 +672,7 @@ void Engine::layerFromJson(int index, const QJsonObject &stored, const QString &
     l->fx3dNext = std::max<quint64>(o.value("fx3d_next").toString().toULongLong(), 1);
     for (const Fx3dEntry &e : l->fx3d) l->fx3dNext = std::max(l->fx3dNext, e.id + 1);
     const auto layerParams = o.value("params").toObject();
-    parametersFromJson(l->parameters(), layerParams, &l->extraParams);
+    pxs::convert::parametersFromJson(l->parameters(), layerParams, &l->extraParams);
     if (l->hasTransport()) {
         // Played or paused: its parameter (a snapshot that rewinds it plays it)
         const QJsonObject params = o.value("params").toObject();
@@ -678,12 +686,17 @@ void Engine::loadLayerAnims(Layer &layer, const QJsonArray &anims)
 {
     Layer *l = &layer;
     l->anims.clear();
+    l->animViews.clear();
     for (const QJsonValue &v : anims) {
         const Animation a = layerAnimFromJson(v.toObject(), l->id);
-        const QString &param = a.tracks.front().param;
-        const bool twice = std::any_of(l->anims.begin(), l->anims.end(), [&](const Animation &x) { return x.tracks.front().param == param; });
-        if (!param.isEmpty() && !twice) l->anims.push_back(a);
+        const std::string &param = a.tracks.front().path;
+        const bool twice = std::any_of(l->anims.begin(), l->anims.end(), [&](const Animation &x) { return x.tracks.front().path == param; });
+        if (param.empty() || twice) continue;
+        l->anims.push_back(a);
+        const LayerAnimView view{v.toObject().value("pinned").toBool(false), v.toObject().value("folded").toBool(false)};
+        if (view.pinned || view.folded) l->animViews[qs(param)] = view;
     }
+
     for (Animation &a : l->anims)
         if (a.tracks.front().enabled) startLayerAnim(a);
 }
@@ -728,8 +741,8 @@ void Engine::updateDeviceReferences()
     std::set<quint64> ids;
     {
         Lock lock(&m_mutex);
-        for (const auto &interaction : m_interactions) collectDeviceReferences(interaction.toJson(), ids);
-        collectDeviceReferences(m_interactionGraph.toJson(), ids);
+        for (const auto &interaction : m_interactions) collectDeviceReferences(interactionToJson(interaction), ids);
+        collectDeviceReferences(interactionGraphToJson(m_interactionGraph), ids);
         collectDeviceReferences(animationsToJson(), ids);
         for (const auto &preset : m_presets) collectDeviceReferences(presetToJson(preset), ids);
         for (const auto &snapshot : m_snapshots) collectDeviceReferences(snapshotToJson(snapshot, {}), ids);
@@ -803,16 +816,16 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         for (const auto &[timecode, routes] : m_tcViewports) viewports[QString::number(timecode)] = QJsonArray::fromStringList(routes);
         root["timecode_viewports"] = viewports;
         QJsonArray interactions;
-        for (const Interaction &it : this->interactions()) interactions.append(it.toJson());
+        for (const Interaction &it : this->interactions()) interactions.append(interactionToJson(it));
         root["interactions"] = interactions;
         if (!m_interactionGroups.empty()) {
             QJsonArray groups;
-            for (const InteractionGroup &g : m_interactionGroups) groups.append(g.toJson());
+            for (const InteractionGroup &g : m_interactionGroups) groups.append(interactionGroupToJson(g));
             root["interaction_groups"] = groups;
         }
-        root["interaction_graph"] = m_interactionGraph.toJson();
-        root["sequences"] = m_sequencer->toJson();
-        if (const QJsonArray profiles = m_sequencer->profilesToJson(); !profiles.isEmpty()) root["timing_profiles"] = profiles;
+        root["interaction_graph"] = interactionGraphToJson(m_interactionGraph);
+        // The sequences and their timing profiles: one document (pxs-core's)
+        root["sequences"] = QJsonDocument::fromJson(QByteArray::fromStdString(m_sequencer->toJson())).object();
         root["clock"] = m_beatClock.toJson();
         if (!m_controls.empty()) root["controls"] = controlsJson();
         root["current_sequence"] = m_sequencer->current();
@@ -831,6 +844,54 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         root["devices"] = devices;
     root["ui"] = uiState;
     return root;
+}
+
+// The previous Qt sequencer saved the target in the key itself. Keep old
+// format-1 cues playable when passing them to pxs-core's document reader.
+static QJsonArray legacySteps(const QJsonArray &steps, bool inGroup = false)
+{
+    QJsonArray result;
+    for (const auto &value : steps) {
+        auto step = value.toObject();
+        if (!inGroup && step.value("actions").isArray()) {
+            step["kind"] = "group";
+            step["steps"] = legacySteps(step.take("actions").toArray(), true);
+        } else {
+            for (const char *key : {"sequence", "preset", "timeline", "snapshot"}) {
+                if (!step.contains(key)) continue;
+                step["kind"] = QString::fromLatin1(key);
+                step["id"] = step.take(key);
+                break;
+            }
+        }
+        if (step.value("continue") == "auto_follow") step["follow"] = true;
+        QJsonObject fade;
+        if (step.contains("fade_override")) fade["seconds"] = step.take("fade_override");
+        for (const char *field : {"mode", "curve", "rules"}) {
+            const QString key = QStringLiteral("fade_") + QString::fromLatin1(field);
+            if (step.contains(key)) fade[QString::fromLatin1(field)] = step.take(key);
+        }
+        if (step.contains("profile")) fade["profile"] = step.take("profile");
+        if (!fade.isEmpty()) step["fade"] = fade;
+        if (step.contains("preset_overrides"))
+            step["overrides"] = QJsonDocument::fromJson(step.take("preset_overrides").toString().toUtf8()).object();
+        result.append(step);
+    }
+    return result;
+}
+
+static QJsonObject sequenceDocument(const QJsonObject &root)
+{
+    const auto value = root.value("sequences");
+    if (!value.isArray()) return value.toObject();
+    QJsonArray sequences;
+    for (const auto &entry : value.toArray()) {
+        auto sequence = entry.toObject();
+        if (sequence.contains("timecode")) sequence["clock"] = sequence.take("timecode");
+        sequence["steps"] = legacySteps(sequence.value("steps").toArray());
+        sequences.append(sequence);
+    }
+    return {{"sequences", sequences}, {"profiles", root.value("timing_profiles").toArray()}};
 }
 
 // Preflight is deliberately limited to structural errors: missing media and
@@ -869,14 +930,27 @@ static QString projectPreflightError(const QJsonObject &root)
     for (const QString &key : {QStringLiteral("layers"), QStringLiteral("media"),
                                QStringLiteral("snapshots"),
                                QStringLiteral("presets"), QStringLiteral("timelines"),
-                               QStringLiteral("interactions"),
-                               QStringLiteral("sequences")}) {
+                               QStringLiteral("interactions")}) {
         const QString error = optionalArray(root, key, rootPath);
         if (!error.isEmpty()) return error;
         const QJsonArray arr = root.value(key).toArray();
         for (int i = 0; i < arr.size(); ++i) {
             if (!arr[i].isObject())
                 return invalid(QStringLiteral("$/%1/%2").arg(key).arg(i), QStringLiteral("object"));
+        }
+    }
+    const auto sequences = root.value("sequences");
+    if (!sequences.isUndefined()) {
+        const auto document = sequences.isArray() ? QJsonObject{{"sequences", sequences}} : sequences.toObject();
+        if (!document.value("sequences").isArray())
+            return invalid(QStringLiteral("$/sequences"), QStringLiteral("sequence array or document"));
+        for (const QString &key : {QStringLiteral("sequences"), QStringLiteral("profiles")}) {
+            if (!document.contains(key)) continue;
+            const QString path = sequences.isArray() ? QStringLiteral("$/sequences") : QStringLiteral("$/sequences/") + key;
+            if (!document.value(key).isArray()) return invalid(path, QStringLiteral("array"));
+            const auto entries = document.value(key).toArray();
+            for (int i = 0; i < entries.size(); ++i)
+                if (!entries[i].isObject()) return invalid(path + "/" + QString::number(i), QStringLiteral("object"));
         }
     }
     const QJsonValue mapping = root.value("pixel_mapping");
@@ -1145,8 +1219,9 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
             if (!p.id) p.id = m_nextPresetId++;
         normalizeLibraryTree(); // the snapshots and the presets are in: each once, in the tree's order
         animationsFromJson(root.value("timelines").toArray());
-        m_sequencer->fromJson(root.value("sequences").toArray(), root.value("current_sequence").toInt(0));
-        m_sequencer->profilesFromJson(root.value("timing_profiles").toArray());
+        if (!m_sequencer->fromJson(QJsonDocument(sequenceDocument(root)).toJson(QJsonDocument::Compact).toStdString(),
+                                   root.value("current_sequence").toInt(0)))
+            m_sequencer->clear();
         m_beatClock.fromJson(root.value("clock").toObject());
         m_sequencer->setStartupSequence(root.value("startup_sequence").toInt(-1));
         m_sequencer->setStartupStep(root.value("startup_step").toInt(0));
@@ -1164,19 +1239,19 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
     {
         std::vector<Interaction> interactions;
         for (const QJsonValue &v : root.value("interactions").toArray()) {
-            Interaction it = Interaction::fromJson(v.toObject());
+            Interaction it = interactionFromJson(v.toObject());
             if (std::any_of(interactions.begin(), interactions.end(), [&](const Interaction &x) { return x.id == it.id; }))
                 it.id = 0; // given one
             interactions.push_back(it);
         }
         std::vector<InteractionGroup> groups;
-        for (const QJsonValue &v : root.value("interaction_groups").toArray()) groups.push_back(InteractionGroup::fromJson(v.toObject()));
+        for (const QJsonValue &v : root.value("interaction_groups").toArray()) groups.push_back(interactionGroupFromJson(v.toObject()));
         setInteractions(interactions, groups);
     }
     if (root.contains("interaction_graph")) {
         InteractionGraph graph;
         QString graphError;
-        if (InteractionGraph::fromJson(root.value("interaction_graph").toObject(), &graph, &graphError))
+        if (interactionGraphFromJson(root.value("interaction_graph").toObject(), &graph, &graphError))
             setInteractionGraph(graph, &graphError);
         if (!graphError.isEmpty()) warnings << QStringLiteral("Interaction graph: ") + graphError;
     }

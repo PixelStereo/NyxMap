@@ -21,9 +21,9 @@
 #include <cmath>
 #include <cstdio>
 
-static AnimKey key(double time, std::array<double, 3> rgb, int curve = 0)
+static pxtime::Key key(double time, std::array<double, 3> rgb, int curve = 0)
 {
-    AnimKey k{time, 0, curve}; k.rgb = rgb; return k;
+    pxtime::Key k{time, 0, curve}; k.rgb = rgb; return k;
 }
 
 int main(int argc, char **argv)
@@ -47,38 +47,38 @@ int main(int argc, char **argv)
     check(std::any_of(colors.begin(), colors.end(), [](const auto &p) { return p.path == "add"; }), "color adjustment RGB is a grouped target");
     check(std::none_of(colors.begin(), colors.end(), [](const auto &p) { return p.path == "position"; }), "non-color components are never grouped");
     check(engine.setParameter(id, "text/color/a", .37), "set independent alpha");
-    AnimTrack track; track.layer = id; track.param = "text/color"; track.color = true;
+    pxanim::Track track; track.holder = id; track.path = "text/color"; track.color = true;
     track.keys = {key(0, {1, 0, 0}), key(4, {0, 0, 1})};
     auto rgb = track.colorAt(1);
     check(near(rgb[0], .75) && near(rgb[1], 0) && near(rgb[2], .25), "RGB interpolation shares one normalized time");
     track.keys[0].curve = 1;
     rgb = track.colorAt(1);
     check(rgb[0] > .75 && rgb[2] < .25, "easing applies to all three components");
-    track.keys[0].curve = kAnimHold;
+    track.keys[0].curve = pxtime::kHold;
     check(track.colorAt(3.99) == track.keys[0].rgb && track.colorAt(4) == track.keys[1].rgb, "hold changes color exactly at the next key");
     track.keys[0].curve = 0;
     check(track.colorAt(-1) == track.keys.front().rgb && track.colorAt(8) == track.keys.back().rgb, "end colors extend outside the key interval");
-    check(std::isnan(AnimTrack().colorAt(0)[0]), "empty color track has no value");
-    Animation animation; animation.name = "Color fade"; animation.duration = 4; animation.loop = AnimLoop::Once; animation.tracks = {track};
-    AnimTrack scalar; scalar.layer = id; scalar.param = "opacity"; scalar.keys = {{0, .2, 0}, {4, 1, 0}};
+    check(std::isnan(pxanim::Track().colorAt(0)[0]), "empty color track has no value");
+    Animation animation; animation.name = "Color fade"; animation.duration = 4; animation.loop = pxtime::Loop::Once; animation.tracks = {track};
+    pxanim::Track scalar; scalar.holder = id; scalar.path = "opacity"; scalar.keys = {{0, .2, 0}, {4, 1, 0}};
     animation.tracks.push_back(scalar);
     const int ai = engine.addAnimation(animation);
     const quint64 aid = engine.animation(ai).id;
-    engine.controlAnimation(aid, AnimAction::Play);
+    engine.controlAnimation(aid, pxtime::Action::Play);
     engine.advanceFades(1);
     check(engine.animColorValue(id, "text/color", &rgb) && near(rgb[0], .75) && near(rgb[2], .25), "playback writes a complete RGB color");
     check(near(engine.parameterValue(id, "text/color/a").toDouble(), .37), "RGB track leaves alpha unchanged");
     check(near(engine.parameterValue(id, "opacity").toDouble(), .4), "a numeric track still plays beside RGB");
-    engine.controlAnimation(aid, AnimAction::Seek, 3);
+    engine.controlAnimation(aid, pxtime::Action::Seek, 3);
     check(engine.animColorValue(id, "text/color", &rgb) && near(rgb[0], .25) && near(rgb[2], .75), "scrubbing evaluates RGB immediately");
     engine.layer(layer)->locked = true;
-    engine.controlAnimation(aid, AnimAction::Seek, 4);
+    engine.controlAnimation(aid, pxtime::Action::Seek, 4);
     std::array<double, 3> locked;
     check(engine.animColorValue(id, "text/color", &locked) && locked == rgb, "locked layer rejects the entire RGB write");
     engine.layer(layer)->locked = false;
     auto disabled = engine.animation(ai); disabled.tracks[0].enabled = false;
     engine.setAnimation(ai, disabled);
-    engine.controlAnimation(aid, AnimAction::Seek, 0);
+    engine.controlAnimation(aid, pxtime::Action::Seek, 0);
     check(engine.animColorValue(id, "text/color", &locked) && locked == rgb, "disabled color track does not write");
     engine.setAnimation(ai, animation);
     QUndoStack undo;
@@ -107,7 +107,7 @@ int main(int argc, char **argv)
     restored.layer(restoredLayer)->type = SourceType::Text;
     restored.layer(restoredLayer)->id = id;
     restored.addAnimation(loaded);
-    restored.controlAnimation(aid, AnimAction::Seek, 2);
+    restored.controlAnimation(aid, pxtime::Action::Seek, 2);
     check(restored.animColorValue(id, "text/color", &rgb) && near(rgb[0], .5) && near(rgb[2], .5), "restored color animation plays");
 
     TimelineEditor editor(&engine, &undo);
@@ -181,9 +181,9 @@ int main(int argc, char **argv)
     // Exercise key creation/cancellation and transition preview without involving transport.
     ColorLane isolated;
     isolated.resize(500, 110); isolated.setTrack(track, 4); isolated.setView(0, 4); isolated.show();
-    AnimTrack edited = track;
+    pxanim::Track edited = track;
     int edits = 0;
-    QObject::connect(&isolated, &ColorLane::edited, &isolated, [&](const AnimTrack &t, int) { edited = t; ++edits; });
+    QObject::connect(&isolated, &ColorLane::edited, &isolated, [&](const pxanim::Track &t, int) { edited = t; ++edits; });
     auto click = [&](QEvent::Type type, Qt::MouseButtons buttons) {
         const QPointF pos(250, 45);
         QMouseEvent event(type, pos, isolated.mapToGlobal(pos.toPoint()), Qt::LeftButton, buttons, Qt::NoModifier);
@@ -211,7 +211,7 @@ int main(int argc, char **argv)
     bool holdAction = false;
     for (auto *menu : isolated.findChildren<QMenu *>()) for (auto *action : menu->actions())
         if (action->text() == "Hold (steps)") { action->trigger(); holdAction = true; }
-    check(holdAction && edited.keys[0].curve == kAnimHold, "transition menu changes the complete RGB segment");
+    check(holdAction && edited.keys[0].curve == pxtime::kHold, "transition menu changes the complete RGB segment");
     const QColor held = colorAt(&isolated, 250, 48);
     check(held.red() > 250 && held.green() < 3 && held.blue() < 3, "hold preview remains at the first color");
     for (auto *menu : isolated.findChildren<QMenu *>()) menu->close();
@@ -252,12 +252,12 @@ int main(int argc, char **argv)
     auto one = cleanup.makeLayerAnim(cid, oldFirst, -1), two = cleanup.makeLayerAnim(cid, oldSecond, -1);
     one.tracks[0].keys = {{0, 1, 0}}; two.tracks[0].keys = {{0, 2, 0}};
     cleanup.setLayerAnim(cid, oldFirst, &one); cleanup.setLayerAnim(cid, oldSecond, &two);
-    AnimTrack firstTarget; firstTarget.layer = cid; firstTarget.param = oldFirst; firstTarget.keys = {{0, 1, 0}};
-    AnimTrack secondTarget = firstTarget; secondTarget.param = oldSecond; secondTarget.keys[0].v = 2;
+    pxanim::Track firstTarget; firstTarget.holder = cid; firstTarget.path = ss(oldFirst); firstTarget.keys = {{0, 1, 0}};
+    pxanim::Track secondTarget = firstTarget; secondTarget.path = ss(oldSecond); secondTarget.keys[0].v = 2;
     Animation targets; targets.tracks = {firstTarget, secondTarget};
     targets.tracks[0].keys[0].isCurrentValue = true;
     const int targetIndex = cleanup.addAnimation(targets);
-    cleanup.controlAnimation(cleanup.animation(targetIndex).id, AnimAction::Seek, .75);
+    cleanup.controlAnimation(cleanup.animation(targetIndex).id, pxtime::Action::Seek, .75);
     const double capturedStart = cleanup.animation(targetIndex).tracks[0].captured;
     const auto beforeFx = cleanup.effectsJson(ci);
     const auto beforeTargets = cleanup.captureAnimationTargets(cid);

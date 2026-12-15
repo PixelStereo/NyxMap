@@ -58,7 +58,7 @@
 // What a timeline step does
 static QString actionName(const Sequencer::Step &st)
 {
-    using A = Engine::AnimAction;
+    using A = pxtime::Action;
     switch (st.action) {
     case A::Play: return QStringLiteral("▶ Play");
     case A::Pause: return QStringLiteral("❚❚ Pause");
@@ -68,8 +68,8 @@ static QString actionName(const Sequencer::Step &st)
     case A::Speed: return QStringLiteral("Speed × %1").arg(st.speed, 0, 'f', 2);
     case A::LoopMode: {
         const QString n = st.repeat > 0 ? QStringLiteral(" × %1").arg(st.repeat) : QStringLiteral(" ∞");
-        return st.loop == Engine::AnimLoop::Once ? QStringLiteral("Loop: once")
-             : st.loop == Engine::AnimLoop::PingPong ? QStringLiteral("Loop: ping-pong") + n
+        return st.loop == pxtime::Loop::Once ? QStringLiteral("Loop: once")
+             : st.loop == pxtime::Loop::PingPong ? QStringLiteral("Loop: ping-pong") + n
                                                     : QStringLiteral("Loop") + n;
     }
     }
@@ -79,7 +79,7 @@ static QString actionName(const Sequencer::Step &st)
 static QString timelineName(Engine *e, quint64 id)
 {
     const int i = e->indexOfAnimation(id);
-    return i < 0 ? QStringLiteral("(missing)") : e->animation(i).name;
+    return i < 0 ? QStringLiteral("(missing)") : qs(e->animation(i).name);
 }
 
 // What a step does: its snapshot (with its number), or its timeline and the action on it
@@ -96,7 +96,7 @@ static QString stepTarget(Engine *e, const Sequencer::Step &st, bool numbered = 
     }
     if (st.sequence) {
         const int index = e->sequencer().indexOfSequence(st.sequence);
-        return index < 0 ? QStringLiteral("(sequence gone)") : QStringLiteral("▶ Sequence · %1").arg(e->sequencer().sequence(index).name);
+        return index < 0 ? QStringLiteral("(sequence gone)") : QStringLiteral("▶ Sequence · %1").arg(qs(e->sequencer().sequence(index).name));
     }
     if (st.preset) {
         const int index = e->indexOfPreset(st.preset);
@@ -155,31 +155,31 @@ static QString seconds(double t)
     return QStringLiteral("%1:%2").arg(m).arg(t - m * 60, 4, 'f', 1, QLatin1Char('0'));
 }
 
-static QString continueName(Sequencer::StepContinue c)
+static QString continueName(Sequencer::Continue c)
 {
     switch (c) {
-    case Sequencer::StepContinue::AutoFollow: return QStringLiteral("AUTO");
+    case Sequencer::Continue::AutoFollow: return QStringLiteral("AUTO");
     default: return QStringLiteral("GO");
     }
 }
 
-static QColor continueColor(Sequencer::StepContinue c)
+static QColor continueColor(Sequencer::Continue c)
 {
     switch (c) {
-    case Sequencer::StepContinue::AutoFollow: return QColor("#b7a1d9");
+    case Sequencer::Continue::AutoFollow: return QColor("#b7a1d9");
     default: return QColor("#d5bd82");
     }
 }
 
-static QString continueHelp(Sequencer::StepContinue c)
+static QString continueHelp(Sequencer::Continue c)
 {
     switch (c) {
-    case Sequencer::StepContinue::AutoFollow: return QStringLiteral("AUTO: next step goes when this action ends + post-wait; an endless action holds here. Double-click: wait for a GO.");
+    case Sequencer::Continue::AutoFollow: return QStringLiteral("AUTO: next step goes when this action ends + post-wait; an endless action holds here. Double-click: wait for a GO.");
     default: return QStringLiteral("GO: next step waits for a manual GO. Post-wait is not used. Double-click: go on by itself.");
     }
 }
 
-static void drawContinueBadge(QPainter *p, const QRectF &rect, Sequencer::StepContinue mode, QFont font)
+static void drawContinueBadge(QPainter *p, const QRectF &rect, Sequencer::Continue mode, QFont font)
 {
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
@@ -279,7 +279,7 @@ static void folderRange(const Sequencer::Sequence &s, int step, int *first, int 
 static quint64 newFolderId(const Sequencer::Sequence &s)
 {
     quint64 id = 0;
-    for (const Sequencer::Step &st : s.steps) id = std::max(id, st.folder);
+    for (const Sequencer::Step &st : s.steps) id = std::max<quint64>(id, st.folder);
     for (quint64 closed : s.closedFolders) id = std::max(id, closed);
     return id + 1;
 }
@@ -296,7 +296,7 @@ static void normalizeFolders(Sequencer::Sequence &s)
         previous = was;
         if (was) seen.insert(was);
     }
-    std::vector<quint64> closed;
+    std::vector<std::uint64_t> closed;
     for (quint64 id : s.closedFolders)
         if (seen.count(id)) closed.push_back(id);
     s.closedFolders = closed;
@@ -647,7 +647,7 @@ private:
         o.text.clear();
         const QWidget *w = opt.widget;
         (w ? w->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &o, p, w);
-        const auto next = Sequencer::StepContinue(idx.sibling(idx.row(), ColNext).data(Qt::EditRole).toInt());
+        const auto next = Sequencer::Continue(idx.sibling(idx.row(), ColNext).data(Qt::EditRole).toInt());
         if (col == ColNext) {
             if (m_w->actionOfRow(idx.row()) != -1) return; // the group says what comes next
             drawContinueBadge(p, QRectF(opt.rect.left() + 7, opt.rect.center().y() - 10, opt.rect.width() - 14, 20), next, opt.font);
@@ -658,13 +658,13 @@ private:
 
     // The step's times on one bar, each part in its share of it: its pre-wait (yellow), its action (green), its post-wait (blue,
     // when it counts: with a follow). A part's number when it fits; the whole time at the end, or the time gone by on its way.
-    void paintTime(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx, Sequencer::StepContinue next) const
+    void paintTime(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx, Sequencer::Continue next) const
     {
         const double unit = m_w->m_beats->isChecked() ? m_w->m_engine->beatClock().secondsPerBeat() : 1.0;
         const double pre = idx.sibling(idx.row(), ColPre).data(Qt::EditRole).toDouble();
         const double action = idx.sibling(idx.row(), ColAction).data(Qt::EditRole).toDouble(); // -1: endless
         const int child = m_w->actionOfRow(idx.row());
-        const double post = child < 0 && next == Sequencer::StepContinue::Wait ? 0.0 : idx.sibling(idx.row(), ColPost).data(Qt::EditRole).toDouble();
+        const double post = child < 0 && next == Sequencer::Continue::Wait ? 0.0 : idx.sibling(idx.row(), ColPost).data(Qt::EditRole).toDouble();
         const bool endless = action < 0;
         const double known = pre * unit + std::max(0.0, action) + post * unit;
         const Sequencer::Run *run = nullptr; // on its way (the latest, should it be there twice in a loop)
@@ -1159,13 +1159,13 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         if (m_filling || i < 0 || name.isEmpty()) return;
         Sequencer::Sequence s = m_engine->sequencer().sequence(i);
         if (s.name == name) return;
-        s.name = name;
+        s.name = ss(name);
         applySequence(i, s);
         emit edited();
     });
     connect(m_add, &QPushButton::clicked, this, [this] {
         Sequencer::Sequence s;
-        s.name = QStringLiteral("Sequence %1").arg(m_engine->sequencer().count() + 1);
+        s.name = ss(QStringLiteral("Sequence %1").arg(m_engine->sequencer().count() + 1));
         m_engine->sequencer().setCurrent(m_engine->sequencer().add(s));
         emit edited();
     });
@@ -1173,8 +1173,8 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         if (current() < 0) return;
         Sequencer::Sequence s = m_engine->sequencer().sequence(current());
         QStringList taken;
-        for (int k = 0; k < m_engine->sequencer().count(); ++k) taken << m_engine->sequencer().sequence(k).name;
-        s.name = numberedName(s.name, taken);
+        for (int k = 0; k < m_engine->sequencer().count(); ++k) taken << qs(m_engine->sequencer().sequence(k).name);
+        s.name = ss(numberedName(qs(s.name), taken));
         m_engine->sequencer().setCurrent(m_engine->sequencer().add(s, current() + 1));
         emit edited();
     });
@@ -1198,7 +1198,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         auto choose = [this, current](quint64 layer, const QString &param) {
             Sequencer::Sequence s = m_engine->sequencer().sequence(current());
             s.clockLayer = layer;
-            s.clockParam = param;
+            s.clockParam = ss(param);
             applySequence(current(), s);
             emit edited();
         };
@@ -1215,7 +1215,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
             for (const char *path : {"playhead", "tc/time", "tc/position"}) {
                 ParamInfo info;
                 if (m_engine->parameterInfo(id, QString::fromLatin1(path), &info))
-                    menu->addAction(QStringLiteral("%1 › %2").arg(name, info.label.section(QStringLiteral(" › "), -1)), this,
+                    menu->addAction(QStringLiteral("%1 › %2").arg(name, qs(info.label).section(QStringLiteral(" › "), -1)), this,
                                     [choose, layerId = id, path] { choose(layerId, QString::fromLatin1(path)); });
             }
     });
@@ -1240,7 +1240,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         if (!found) return;
         Sequencer::Step &st = *found;
         switch (it->column()) {
-        case ColDescription: st.description = it->text(); break;
+        case ColDescription: st.description = ss(it->text()); break;
         case ColAt: {
             st.at = parseTimecode(it->text());
             const QSignalBlocker blocker(m_steps);
@@ -1252,10 +1252,10 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         case ColQuantize: st.quantize = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 64.0); break;
         case ColFade:
             if (stepDefaultFade(m_engine, st) < 0) return;
-            st.fadeOverride = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 3600.0);
+            st.fade.seconds = std::clamp(it->data(Qt::EditRole).toDouble(), 0.0, 3600.0);
             break;
         case ColNext: {
-            st.next = Sequencer::StepContinue(std::clamp(it->data(Qt::EditRole).toInt(), 0, 1));
+            st.next = Sequencer::Continue(std::clamp(it->data(Qt::EditRole).toInt(), 0, 1));
             const QSignalBlocker blocker(m_steps);
             it->setToolTip(continueHelp(st.next));
             it->setData(Qt::AccessibleTextRole, continueName(st.next));
@@ -1343,7 +1343,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         Sequencer::TimingProfile profile;
         for (const auto &p : list) profile.id = std::max(profile.id, p.id);
         ++profile.id;
-        profile.name = QStringLiteral("Timing %1").arg(list.size() + 1);
+        profile.name = ss(QStringLiteral("Timing %1").arg(list.size() + 1));
         profile.fade.seconds = 3;
         list.push_back(profile);
         setProfiles(list, QStringLiteral("New Timing Profile"));
@@ -1424,8 +1424,8 @@ void SequenceWindow::giveProfile(const QList<int> &rows, quint64 profile)
     bool changed = false;
     for (int row : rows) {
         Sequencer::Step *st = stepAt(s, row);
-        if (!st || (!st->snapshot && !st->preset) || st->timeline || st->fadeProfile == profile) continue;
-        st->fadeProfile = profile;
+        if (!st || (!st->snapshot && !st->preset) || st->timeline || st->fade.profile == profile) continue;
+        st->fade.profile = profile;
         changed = true;
     }
     if (!changed) return;
@@ -1487,8 +1487,8 @@ void SequenceWindow::toggleNext(int row)
 {
     if (actionOfRow(row) != -1) return;
     if (QTableWidgetItem *cell = m_steps->item(row, ColNext))
-        cell->setData(Qt::EditRole, cell->data(Qt::EditRole).toInt() == int(Sequencer::StepContinue::Wait)
-                                        ? int(Sequencer::StepContinue::AutoFollow) : int(Sequencer::StepContinue::Wait));
+        cell->setData(Qt::EditRole, cell->data(Qt::EditRole).toInt() == int(Sequencer::Continue::Wait)
+                                        ? int(Sequencer::Continue::AutoFollow) : int(Sequencer::Continue::Wait));
 }
 
 void SequenceWindow::openTimeEditor(int row, bool post)
@@ -1503,15 +1503,15 @@ void SequenceWindow::openTimeEditor(int row, bool post)
     const double storedLength = st.preset ? m_engine->presetDuration(st.preset) : st.snapshot ? m_engine->snapshotDuration(st.snapshot) : -1;
     auto *editor = new StepTimeEditor(this, s.beats ? QStringLiteral(" beats") : QStringLiteral(" s"), st.preWait,
                                       QStringLiteral("%1 s").arg(seconds(length)), st.postWait,
-                                      actionOfRow(row) >= 0 || st.next != Sequencer::StepContinue::Wait,
-                                      defaultFade, storedLength, st.fade(), [this, cur, row, defaultFade](double pre, double postWait, StepFade fade) {
+                                      actionOfRow(row) >= 0 || st.next != Sequencer::Continue::Wait,
+                                      defaultFade, storedLength, st.fade, [this, cur, row, defaultFade](double pre, double postWait, StepFade fade) {
         Sequencer::Sequence edited = m_engine->sequencer().sequence(cur);
         Sequencer::Step *target = stepAt(edited, row);
         if (!target) return;
         Sequencer::Step &step = *target;
-        if (defaultFade < 0) fade = step.fade();
-        if (step.preWait == pre && step.postWait == postWait && step.fade() == fade) return;
-        step.setFade(fade);
+        if (defaultFade < 0) fade = step.fade;
+        if (step.preWait == pre && step.postWait == postWait && step.fade == fade) return;
+        step.fade = fade;
         step.preWait = pre;
         step.postWait = postWait;
         applySequence(cur, edited);
@@ -1556,7 +1556,7 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
     QMenu *tl = menu->addMenu(row >= 0 ? QStringLiteral("Timeline of this step") : QStringLiteral("New step with timeline"));
     for (int i = 0; i < m_engine->animationCount(); ++i) {
         const Engine::Animation a = m_engine->animation(i);
-        tl->addAction(a.name, this, [this, row, id = a.id] {
+        tl->addAction(qs(a.name), this, [this, row, id = a.id] {
             if (row >= 0) setStepTimeline(row, id);
             else addStep(-1, 0, id);
         });
@@ -1584,7 +1584,7 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
                 if (callsBack(step.sequence)) return true;
             return false;
         };
-        auto *action = sequences->addAction(sequence.name, this, [this, row, id] {
+        auto *action = sequences->addAction(qs(sequence.name), this, [this, row, id] {
             if (row >= 0) setStepLibraryTarget(row, 0, id); else addStep(-1, 0, 0, 0, id);
         });
         const bool cycle = callsBack(id);
@@ -1597,12 +1597,12 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
     Sequencer::Sequence shown = cs;
     if (const Sequencer::Step *st = stepAt(shown, row); st && st->timeline)
         fillActionMenu(menu->addMenu(QStringLiteral("Timeline action")), row);
-    if (const auto *step = stepAt(shown, row); step && !step->fade().isDefault() && stepDefaultFade(m_engine, *step) >= 0)
+    if (const auto *step = stepAt(shown, row); step && !step->fade.isDefault() && stepDefaultFade(m_engine, *step) >= 0)
         menu->addAction(QStringLiteral("Use the Snapshot's Fade (%1 s)").arg(stepDefaultFade(m_engine, *step), 0, 'g', 4), this, [this, row] {
             const int cur = m_engine->sequencer().current();
             Sequencer::Sequence edited = m_engine->sequencer().sequence(cur);
             if (Sequencer::Step *target = stepAt(edited, row)) {
-                target->setFade({}); // its time, its mode and its curve: the content's again
+                target->fade = {}; // its time, its mode and its curve: the content's again
                 applySequence(cur, edited);
                 emit this->edited();
             }
@@ -1652,8 +1652,8 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
 // The actions a timeline step can have; the one it has is checked
 void SequenceWindow::fillActionMenu(QMenu *menu, int row)
 {
-    using A = Engine::AnimAction;
-    using L = Engine::AnimLoop;
+    using A = pxtime::Action;
+    using L = pxtime::Loop;
     Sequencer::Sequence s = m_engine->sequencer().sequence(m_engine->sequencer().current());
     const Sequencer::Step *shown = stepAt(s, row);
     if (!shown) return;
@@ -1722,8 +1722,8 @@ void SequenceWindow::fillActionMenu(QMenu *menu, int row)
 QString SequenceWindow::proposedTimecode(int row) const
 {
     const Sequencer::Sequence s = m_engine->sequencer().sequence(m_engine->sequencer().current());
-    if (!s.clockParam.isEmpty()) {
-        const double now = m_engine->parameterValue(s.clockLayer, s.clockParam).toDouble(-1);
+    if (!s.clockParam.empty()) {
+        const double now = m_engine->parameterValue(s.clockLayer, qs(s.clockParam)).toDouble(-1);
         if (now >= 0) return timecodeText(now);
     }
     for (int k = std::min(row, int(s.steps.size())) - 1; k >= 0; --k)
@@ -1805,7 +1805,7 @@ SequenceWindow::CurrentStep SequenceWindow::currentStep() const
     c.sequence = current;
     c.snapshot = st->snapshot;
     c.preset = st->preset;
-    c.fade = st->fade();
+    c.fade = st->fade;
     if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
     for (int before = row - 1; before >= 0; --before) { // the step before it that recalls something
         const Sequencer::Step *p = stepAt(s, before);
@@ -1823,8 +1823,8 @@ void SequenceWindow::setCurrentStepFade(const StepFade &fade)
     const int current = m_engine->sequencer().current();
     Sequencer::Sequence s = m_engine->sequencer().sequence(current);
     Sequencer::Step *target = stepAt(s, row);
-    if (!target || !target->actions.empty() || target->fade() == fade) return;
-    target->setFade(fade);
+    if (!target || !target->actions.empty() || target->fade == fade) return;
+    target->fade = fade;
     applySequence(current, s, QStringLiteral("Edit Step Timing"));
     emit edited();
 }
@@ -1843,7 +1843,7 @@ std::vector<SequenceWindow::CurrentStep> SequenceWindow::selectedFadeSteps() con
         c.sequence = current;
         c.snapshot = st->snapshot;
         c.preset = st->preset;
-        c.fade = st->fade();
+        c.fade = st->fade;
         if (const QTableWidgetItem *number = m_steps->item(row, ColNum)) c.number = number->text();
         out.push_back(c);
     }
@@ -1858,11 +1858,11 @@ void SequenceWindow::changeSelectedFades(const std::function<void(StepFade &, co
     for (const CurrentStep &c : selectedFadeSteps()) {
         Sequencer::Step *target = stepAt(s, c.row);
         if (!target) continue;
-        StepFade fade = target->fade();
+        StepFade fade = target->fade;
         change(fade, c);
         for (auto it = fade.rules.begin(); it != fade.rules.end();) it = it->second.isEmpty() ? fade.rules.erase(it) : std::next(it);
-        if (fade == target->fade()) continue;
-        target->setFade(fade);
+        if (fade == target->fade) continue;
+        target->fade = fade;
         changed = true;
     }
     if (!changed) return;
@@ -1890,7 +1890,7 @@ void SequenceWindow::refresh()
     const int n = m_engine->sequencer().count(), cur = m_engine->sequencer().current();
     m_shownSequence = m_engine->sequencer().sequenceId(cur);
     QStringList names;
-    for (int i = 0; i < n; ++i) names << m_engine->sequencer().sequence(i).name;
+    for (int i = 0; i < n; ++i) names << qs(m_engine->sequencer().sequence(i).name);
     QStringList shown;
     for (int i = 0; i < m_sequences->count(); ++i) shown << m_sequences->itemText(i);
     if (names != shown) { // not under a name being typed
@@ -1906,7 +1906,7 @@ void SequenceWindow::refresh()
     m_steps->horizontalHeaderItem(ColPre)->setToolTip(QStringLiteral("In %1, between the step's GO (and its quantize) and its snapshot").arg(unit));
     m_tracking->setChecked(s.tracking);
     QString clock = QStringLiteral("none");
-    if (!s.clockParam.isEmpty()) {
+    if (!s.clockParam.empty()) {
         ParamInfo info;
         QString owner = QStringLiteral("Composition");
         if (s.clockLayer) {
@@ -1914,13 +1914,13 @@ void SequenceWindow::refresh()
             const Layer *l = m_engine->layer(m_engine->indexOfId(s.clockLayer));
             owner = l ? l->name : QStringLiteral("?");
         }
-        clock = m_engine->parameterInfo(s.clockLayer, s.clockParam, &info)
-                    ? QStringLiteral("%1 › %2").arg(owner, info.label.section(QStringLiteral(" › "), -1))
-                    : QStringLiteral("%1 (gone)").arg(s.clockParam);
+        clock = m_engine->parameterInfo(s.clockLayer, qs(s.clockParam), &info)
+                    ? QStringLiteral("%1 › %2").arg(owner, qs(info.label).section(QStringLiteral(" › "), -1))
+                    : QStringLiteral("%1 (gone)").arg(qs(s.clockParam));
     }
     m_clock->setText(QStringLiteral("Timecode: %1%2").arg(clock, s.editMode ? QStringLiteral(" · MUTED") : QString()));
-    m_steps->setColumnHidden(ColAt, s.clockParam.isEmpty());
-    m_steps->setColumnHidden(ColQuantize, !s.clockParam.isEmpty());
+    m_steps->setColumnHidden(ColAt, s.clockParam.empty());
+    m_steps->setColumnHidden(ColQuantize, !s.clockParam.empty());
     m_editMode->setChecked(s.editMode);
     m_editMode->setEnabled(cur >= 0);
     for (QWidget *w : std::initializer_list<QWidget *>{m_dup, m_del, m_loop, m_beats, m_tracking, m_clock}) // steps: a first one makes a sequence
@@ -1990,19 +1990,19 @@ void SequenceWindow::refresh()
             if (!st.actions.empty()) { chip = QStringLiteral("G"); name = isGroup && st.open ? target : stepTarget(m_engine, st, false, false); }
             else if (st.sequence) { chip = QStringLiteral("SEQ"); name = stepTarget(m_engine, st, false, false).section(QStringLiteral(" · "), 1); }
             else if (const int pi = st.preset ? m_engine->indexOfPreset(st.preset) : -1; pi >= 0) { chip = QStringLiteral("P%1").arg(pi + 1); name = m_engine->preset(pi).name; }
-            else if (const int ti = st.timeline ? m_engine->indexOfAnimation(st.timeline) : -1; ti >= 0) { chip = QStringLiteral("T%1").arg(ti + 1); name = m_engine->animation(ti).name; }
+            else if (const int ti = st.timeline ? m_engine->indexOfAnimation(st.timeline) : -1; ti >= 0) { chip = QStringLiteral("T%1").arg(ti + 1); name = qs(m_engine->animation(ti).name); }
             else if (const int si = st.snapshot ? m_engine->indexOfSnapshot(st.snapshot) : -1; si >= 0) { chip = QStringLiteral("S%1").arg(si + 1); name = m_engine->snapshot(si).name; }
             else name = stepTarget(m_engine, st, false, false);
             mem->setData(kStepChipRole, chip);
             mem->setData(kStepNameRole, name);
-            mem->setData(kStepDescRole, st.description);
+            mem->setData(kStepDescRole, qs(st.description));
         }
         auto *pre = new QTableWidgetItem;
         pre->setData(Qt::EditRole, st.preWait);
         auto *action = new QTableWidgetItem;
         // A timeline played without end: no time to wait for, shown as ∞
         const int ai = st.timeline ? m_engine->indexOfAnimation(st.timeline) : -1;
-        const bool endless = ai >= 0 && st.action == Engine::AnimAction::Play && !std::isfinite(m_engine->animation(ai).length());
+        const bool endless = ai >= 0 && st.action == pxtime::Action::Play && !std::isfinite(m_engine->animation(ai).length());
         const double length = m_engine->sequencer().stepDuration(st, s.beats ? m_engine->beatClock().secondsPerBeat() : 1.0);
         action->setData(Qt::EditRole, endless || !std::isfinite(length) ? -1.0 : length); // ∞: a frozen timeline too
         action->setFlags(kRowFlags);
@@ -2023,15 +2023,15 @@ void SequenceWindow::refresh()
         quantize->setTextAlignment(Qt::AlignCenter);
         m_steps->setItem(row, ColQuantize, quantize);
         m_steps->setItem(row, ColNext, next);
-        auto *description = new QTableWidgetItem(st.description);
-        description->setToolTip(st.description);
+        auto *description = new QTableWidgetItem(qs(st.description));
+        description->setToolTip(qs(st.description));
         m_steps->setItem(row, ColDescription, description);
         auto *time = new QTableWidgetItem;
         time->setFlags(kRowFlags);
         const QString unitName = s.beats ? QStringLiteral(" beats") : QStringLiteral(" s");
         const QString times = QStringLiteral("Pre-wait %1%4 · Action %2 s · Post-wait %3")
                                   .arg(seconds(st.preWait), std::isfinite(length) && !endless ? seconds(length) : QStringLiteral("∞"),
-                                       child < 0 && st.next == Sequencer::StepContinue::Wait ? QStringLiteral("not used") : seconds(st.postWait) + unitName, unitName);
+                                       child < 0 && st.next == Sequencer::Continue::Wait ? QStringLiteral("not used") : seconds(st.postWait) + unitName, unitName);
         time->setToolTip(times);
         time->setData(Qt::AccessibleTextRole, times);
         m_steps->setItem(row, ColTime, time);
@@ -2041,7 +2041,7 @@ void SequenceWindow::refresh()
             const StepFade played = m_engine->sequencer().resolvedFade(st);
             QString profileName;
             for (const auto &profile : m_engine->sequencer().profiles())
-                if (profile.id == st.fadeProfile) profileName = profile.name;
+                if (profile.id == st.fade.profile) profileName = qs(profile.name);
             const bool own = played.seconds >= 0;
             const double shown = own ? played.seconds : byDefault;
             fade->setData(Qt::EditRole, shown);
@@ -2050,10 +2050,10 @@ void SequenceWindow::refresh()
             if (!profileName.isEmpty()) { fade->setData(kFadeModeRole, profileName); fade->setData(kFadeProfileRole, true); } // the profile, in place of the mode
             else if (own && played.mode != StepFade::Mode::Follow) fade->setData(kFadeModeRole, fadeModeName(played.mode));
             // What the step says of its timing: its mode, time, curve, and a rule per value or category
-            const int said = int(st.fadeModeSet || st.fadeMode != StepFade::Mode::Follow) + int(st.fadeOverride >= 0) + int(st.fadeCurve >= 0)
-                             + int(st.fadeRules.size());
+            const int said = int(st.fade.modeSet || st.fade.mode != StepFade::Mode::Follow) + int(st.fade.seconds >= 0) + int(st.fade.curve >= 0)
+                             + int(st.fade.rules.size());
             fade->setData(kFadeCountRole, said);
-            if (!st.fadeRules.empty() || st.fadeProfile) {
+            if (!st.fade.rules.empty() || st.fade.profile) {
                 const StepFade resolved = m_engine->sequencer().resolvedFade(st);
                 const auto report = st.preset ? m_engine->stepTiming(m_engine->preset(std::max(0, m_engine->indexOfPreset(st.preset))), resolved)
                                               : m_engine->stepTiming(m_engine->snapshot(std::max(0, m_engine->indexOfSnapshot(st.snapshot))), resolved);
@@ -2076,7 +2076,7 @@ void SequenceWindow::refresh()
             fade->setFlags(kRowFlags); // a timeline, a sequence, a group: no fade of its own
             if (st.timeline && ai >= 0) { // its action, and how long it plays
                 fade->setData(kFadeModeRole, actionName(st));
-                if (st.action == Engine::AnimAction::Play) fade->setData(kFadeTextRole, endless || !std::isfinite(length) ? QStringLiteral("∞") : QStringLiteral("%1 s").arg(seconds(length)));
+                if (st.action == pxtime::Action::Play) fade->setData(kFadeTextRole, endless || !std::isfinite(length) ? QStringLiteral("∞") : QStringLiteral("%1 s").arg(seconds(length)));
             }
         }
         m_steps->setItem(row, ColFade, fade);
@@ -2222,7 +2222,7 @@ void SequenceWindow::setStepTimeline(int row, quint64 timeline)
     Sequencer::Sequence s = m_engine->sequencer().sequence(cur);
     Sequencer::Step *st = targetAt(s, row);
     if (!st) return;
-    if (!st->timeline) st->action = Engine::AnimAction::Play; // a step that recalled a snapshot: Play
+    if (!st->timeline) st->action = pxtime::Action::Play; // a step that recalled a snapshot: Play
     st->timeline = timeline;
     st->snapshot = st->preset = st->sequence = 0;
     applySequence(cur, s);
@@ -2299,14 +2299,14 @@ void SequenceWindow::setGroupOneGoEach(int step)
     auto steps = group.actions;
     for (auto &st : steps) {
         st.runtimeId = 0;
-        st.next = Sequencer::StepContinue::Wait;
+        st.next = Sequencer::Continue::Wait;
         st.folder = folder;
     }
     steps.front().runtimeId = group.runtimeId;
     steps.front().preWait += group.preWait;
     steps.front().at = group.at;
     steps.front().quantize = group.quantize;
-    if (!group.description.isEmpty()) steps.front().description = group.description;
+    if (!group.description.empty()) steps.front().description = group.description;
     steps.back().postWait += group.postWait;
     steps.back().next = group.next;
     sequence.steps.erase(sequence.steps.begin() + step);
@@ -2493,7 +2493,7 @@ void SequenceWindow::moveRowsTo(QList<int> rows, int top, int action, quint64 fo
     if (action >= 0) // in a group: its GO and what comes next are the group's
         for (Sequencer::Step &step : moved) {
             step.runtimeId = 0;
-            step.next = Sequencer::StepContinue::Wait;
+            step.next = Sequencer::Continue::Wait;
             step.at = -1;
             step.folder = 0;
         }
@@ -2530,7 +2530,7 @@ void SequenceWindow::moveRowsTo(QList<int> rows, int top, int action, quint64 fo
     const auto same = [](const std::vector<Sequencer::Step> &x, const std::vector<Sequencer::Step> &y) {
         if (x.size() != y.size()) return false;
         for (size_t k = 0; k < x.size(); ++k)
-            if (Sequencer::stepToJson(x[k]) != Sequencer::stepToJson(y[k])) return false;
+            if (pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(x[k])) != pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(y[k]))) return false;
         return true;
     };
     if (same(out, s.steps)) return;
@@ -2715,7 +2715,7 @@ void SequenceWindow::refreshTransport()
         };
         auto named = [&](int step) {
             const auto &st = s.steps[size_t(step)];
-            const QString desc = st.description.isEmpty() ? QString() : QStringLiteral(" <span style='color:#8f8f8f'>%1</span>").arg(st.description.toHtmlEscaped());
+            const QString desc = st.description.empty() ? QString() : QStringLiteral(" <span style='color:#8f8f8f'>%1</span>").arg(qs(st.description).toHtmlEscaped());
             return QStringLiteral("<b>%1 · %2</b>%3").arg(step + 1).arg(stepTarget(m_engine, st, false, false).toHtmlEscaped(), desc);
         };
         QStringList lines;
@@ -2948,10 +2948,10 @@ void SequenceWindow::copySteps(bool cut)
         if (actionOfRow(row) == kHeaderRow) {
             int first, last;
             folderRange(sequence, stepOfRow(row), &first, &last);
-            for (int k = first; k <= last; ++k) steps.append(Sequencer::stepToJson(sequence.steps[size_t(k)]));
+            for (int k = first; k <= last; ++k) steps.append(pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(sequence.steps[size_t(k)])));
             continue;
         }
-        if (const Sequencer::Step *st = stepAt(sequence, row)) steps.append(Sequencer::stepToJson(*st));
+        if (const Sequencer::Step *st = stepAt(sequence, row)) steps.append(pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(*st)));
     }
     if (steps.isEmpty())
         return;
@@ -2989,7 +2989,7 @@ void SequenceWindow::pasteSteps()
     for (const auto &value : steps) {
         if (!value.isObject())
             return;
-        pasted.push_back(Sequencer::stepFromJson(value.toObject()));
+        if (auto step = pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(value.toObject()))) pasted.push_back(std::move(*step));
     }
     const quint64 pastedFolder = actionOfRow(row) == -1 && stepOfRow(row) >= 0 ? sequence.steps[size_t(stepOfRow(row))].folder : 0;
     for (auto &st : pasted) st.folder = pastedFolder; // in the group it is pasted in, or none
@@ -3112,7 +3112,7 @@ void SequenceWindow::groupRange(QList<int> rows, bool leaveFolder)
         return;
     for (auto &action : group.actions) { // each keeps its waits, but for what the group itself takes on
         action.runtimeId = 0;
-        action.next = Sequencer::StepContinue::Wait;
+        action.next = Sequencer::Continue::Wait;
         action.at = -1;
         action.folder = 0;
     }
@@ -3149,13 +3149,13 @@ void SequenceWindow::ungroupStep()
     auto actions = group.actions;
     for (auto &action : actions) {
         action.runtimeId = 0;
-        action.next = Sequencer::StepContinue::AutoFollow;
+        action.next = Sequencer::Continue::AutoFollow;
         action.folder = group.folder;
     }
     actions.front().runtimeId = group.runtimeId;
     actions.front().preWait += group.preWait;
     actions.front().at = group.at;
-    if (!group.description.isEmpty()) actions.front().description = group.description;
+    if (!group.description.empty()) actions.front().description = group.description;
     actions.back().postWait += group.postWait;
     actions.back().next = group.next;
     sequence.steps.erase(sequence.steps.begin() + row);
