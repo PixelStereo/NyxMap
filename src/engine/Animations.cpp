@@ -48,7 +48,7 @@ int Engine::addAnimation(const Animation &a, int at)
         bool taken = !x.id;
         for (const Animation &o : m_animations) taken = taken || o.id == x.id;
         if (taken) x.id = m_nextAnimationId;
-        m_nextAnimationId = std::max(m_nextAnimationId, x.id + 1);
+        m_nextAnimationId = std::max<quint64>(m_nextAnimationId, x.id + 1);
         x.state = pxtime::State::Stopped;
         x.clock = 0;
         x.oscillatorOffset = 0;
@@ -1225,7 +1225,7 @@ void Engine::animationsFromJson(const QJsonArray &arr)
         m_animations.push_back(a);
     }
     m_nextAnimationId = 1;
-    for (const Animation &a : m_animations) m_nextAnimationId = std::max(m_nextAnimationId, a.id + 1);
+    for (const Animation &a : m_animations) m_nextAnimationId = std::max<quint64>(m_nextAnimationId, a.id + 1);
     for (Animation &a : m_animations)
         if (!a.id) a.id = m_nextAnimationId++;
 }

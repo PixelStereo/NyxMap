@@ -528,7 +528,7 @@ QString InteractionPanel::targetLabel(quint64 layer, const QString &param) const
 QString InteractionPanel::describe(const Interaction &it) const
 {
     switch (it.source) {
-    case InteractionSource::Keyboard: return it.key.empty() ? QStringLiteral("Key (none)") : QStringLiteral("Key %1").arg(it.key);
+    case InteractionSource::Keyboard: return it.key.empty() ? QStringLiteral("Key (none)") : QStringLiteral("Key %1").arg(qs(it.key));
     case InteractionSource::Midi: {
         QString s = QStringLiteral("MIDI %1 %2").arg(it.midiChannel ? QStringLiteral("ch %1").arg(it.midiChannel) : QStringLiteral("any ch"),
                                                      midiMessageName(it.midiMessage));
@@ -538,12 +538,12 @@ QString InteractionPanel::describe(const Interaction &it) const
     }
     case InteractionSource::Osc:
         return it.oscAddress.empty() ? QStringLiteral("OSC (no address)")
-                                       : QStringLiteral("OSC %1").arg(it.oscAddress) + (it.oscArgument ? QStringLiteral(" [%1]").arg(it.oscArgument) : QString());
+                                       : QStringLiteral("OSC %1").arg(qs(it.oscAddress)) + (it.oscArgument ? QStringLiteral(" [%1]").arg(it.oscArgument) : QString());
     case InteractionSource::Internal: return showmenu::valueLabel(m_engine, it.sourceHolder, qs(it.sourcePath), QStringLiteral("(no source)"));
     case InteractionSource::Device: {
         if (it.sourcePath.empty()) return QStringLiteral("(no device address)");
         const QString name = m_engine->devices().nameOf(it.sourceHolder);
-        return QStringLiteral("%1 · %2").arg(name.isEmpty() ? QStringLiteral("Device %1").arg(it.sourceHolder) : name, it.sourcePath);
+        return QStringLiteral("%1 · %2").arg(name.isEmpty() ? QStringLiteral("Device %1").arg(it.sourceHolder) : name, qs(it.sourcePath));
     }
     case InteractionSource::Audio: {Interaction named=it;named.name.clear();return interactionLabel(named);}
     }
@@ -783,7 +783,7 @@ quint64 InteractionPanel::addEnvelope(quint64 layer, const QString &path, Intera
 {
     std::vector<Interaction> list = m_engine->interactions();
     quint64 id = 1;
-    for (const Interaction &x : list) id = std::max(id, x.id + 1);
+    for (const Interaction &x : list) id = std::max<quint64>(id, x.id + 1);
     source.id = id;
     source.filters = envelopeChain(m_engine, layer, path);
     source.takeover = Takeover::Jump;
@@ -828,7 +828,7 @@ void InteractionPanel::add(InteractionSource kind)
     Interaction it = Interaction::made(kind);
     // An id now, so that it is selected (the same one when redone)
     quint64 id = 1;
-    for (const Interaction &x : list) id = std::max(id, x.id + 1);
+    for (const Interaction &x : list) id = std::max<quint64>(id, x.id + 1);
     it.id = id;
     // In the group selected, if one is
     for (QTreeWidgetItem *item : m_list->selectedItems()) {
@@ -953,7 +953,7 @@ void InteractionPanel::applyLearned(const InteractionEvent &ev)
     } else {
         std::vector<Interaction> list = m_engine->interactions();
         quint64 id = 1;
-        for (const Interaction &x : list) id = std::max(id, x.id + 1);
+        for (const Interaction &x : list) id = std::max<quint64>(id, x.id + 1);
         it.id = id;
         list.push_back(it);
         commitList(list, QStringLiteral("Learn Interaction"));
@@ -984,7 +984,7 @@ void InteractionPanel::learnFor(quint64 layer, const QString &path, InteractionS
     std::vector<Interaction> list = m_engine->interactions();
     Interaction it = Interaction::made(kind);
     quint64 id = 1;
-    for (const Interaction &x : list) id = std::max(id, x.id + 1);
+    for (const Interaction &x : list) id = std::max<quint64>(id, x.id + 1);
     it.id = id;
     m_engine->configureInteractionTarget(it, layer, path);
     m_xyAxis = 0;
@@ -1407,7 +1407,7 @@ void InteractionPanel::rebuildSettings()
         for (const QString &p : Engine::midiInputPorts()) port->addItem(p, p);
         int at = port->findData(qs(it.midiPort));
         if (at < 0) {
-            port->addItem(QStringLiteral("%1 (not found)").arg(it.midiPort), qs(it.midiPort));
+            port->addItem(QStringLiteral("%1 (not found)").arg(qs(it.midiPort)), qs(it.midiPort));
             at = port->count() - 1;
         }
         port->setCurrentIndex(at);
@@ -1653,10 +1653,10 @@ void InteractionPanel::rebuildSettings()
             from->setObjectName(QStringLiteral("filterAdsrControl%1").arg(index));
             from->addItem(QStringLiteral("This filter"), QString());
             for (const ShowControl &c : m_engine->controls())
-                if (c.kind == ShowControl::Kind::Adsr) from->addItem(QStringLiteral("ADSR · %1").arg(c.name), qs(c.key));
+                if (c.kind == ShowControl::Kind::Adsr) from->addItem(QStringLiteral("ADSR · %1").arg(qs(c.name)), qs(c.key));
             if (const int at = from->findData(qs(stage.adsrControl)); at >= 0) from->setCurrentIndex(at);
             else if (!stage.adsrControl.empty()) {
-                from->addItem(QStringLiteral("ADSR · %1 (gone)").arg(stage.adsrControl), qs(stage.adsrControl));
+                from->addItem(QStringLiteral("ADSR · %1 (gone)").arg(qs(stage.adsrControl)), qs(stage.adsrControl));
                 from->setCurrentIndex(from->count() - 1);
             }
             from->setToolTip(QStringLiteral("Where Attack, Decay, Sustain and Release come from: this filter's own fields, or an ADSR control"));
@@ -1816,7 +1816,7 @@ void InteractionPanel::rebuildSettings()
                 auto routes = m_engine->interactionGraph();
                 quint64 next = 1, source = 0;
                 for (const auto &node : routes.nodes) {
-                    next = std::max(next, node.id + 1);
+                    next = std::max<quint64>(next, node.id + 1);
                     if (node.mapping == id && node.kind == InteractionGraph::Kind::Source &&
                         node.settings.sourcePath == QStringLiteral("shared")) source = node.id;
                 }

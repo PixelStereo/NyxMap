@@ -337,20 +337,20 @@ void ControlsPanel::editControl(quint64 id)
     const auto current = m_engine->control(id);
     if (!current) return;
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("%1 — %2").arg(ShowControl::kindName(current->kind), current->name));
+    dialog.setWindowTitle(QStringLiteral("%1 — %2").arg(ShowControl::kindName(current->kind), qs(current->name)));
     auto *form = new QFormLayout(&dialog);
     auto *name = new QLineEdit(qs(current->name));
     form->addRow(QStringLiteral("Name"), name);
     if (current->kind == ShowControl::Kind::Points)
-        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (x1, y1, x2, y2…) · …/p1/x · …/p1/y · …/p2/x …").arg(current->key)));
+        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (x1, y1, x2, y2…) · …/p1/x · …/p1/y · …/p2/x …").arg(qs(current->key))));
     else if (current->kind == ShowControl::Kind::Multi)
-        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (one float per slider) · …/1 · …/2 …").arg(current->key)));
+        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (one float per slider) · …/1 · …/2 …").arg(qs(current->key))));
     else if (current->kind == ShowControl::Kind::Adsr)
-        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (attack, decay, sustain, release) · …/attack · …/decay · …/sustain · …/release").arg(current->key)));
+        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (attack, decay, sustain, release) · …/attack · …/decay · …/sustain · …/release").arg(qs(current->key))));
     else if (current->kind == ShowControl::Kind::Pad)
-        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1/x · /control/%1/y").arg(current->key)));
+        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1/x · /control/%1/y").arg(qs(current->key))));
     else if (current->kind != ShowControl::Kind::Group)
-        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1").arg(current->key)));
+        form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1").arg(qs(current->key))));
     QDoubleSpinBox *min = nullptr, *max = nullptr, *step = nullptr, *def = nullptr;
     QLineEdit *unit = nullptr;
     QPlainTextEdit *choices = nullptr;
@@ -577,7 +577,7 @@ QWidget *ControlsPanel::nameField(const ShowControl &c)
     label->setTextFormat(Qt::PlainText);
     label->setObjectName(QStringLiteral("controlName"));
     if (group) label->setStyleSheet(QStringLiteral("font-weight:bold;"));
-    label->setToolTip(group ? QStringLiteral("Double-click to rename") : QStringLiteral("Double-click to rename · /control/%1").arg(c.key));
+    label->setToolTip(group ? QStringLiteral("Double-click to rename") : QStringLiteral("Double-click to rename · /control/%1").arg(qs(c.key)));
     auto *editor = new QLineEdit(qs(c.name));
     editor->setObjectName(QStringLiteral("controlNameEditor"));
     name->addWidget(label);
@@ -719,7 +719,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     case ShowControl::Kind::Group: break; // a frame: makeGroup
     case ShowControl::Kind::Points: {
         auto *pad = new PointsPad;
-        pad->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        pad->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         pad->setRange(c.min, c.max);
         pad->setPoints(c.points);
         pad->edited = [this, id](const std::vector<double> &v) { m_engine->setControlPoints(id, v); };
@@ -729,7 +729,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Multi: {
         auto *bars = new MultiBars;
-        bars->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        bars->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         bars->setRange(c.min, c.max);
         bars->setValues(c.multi);
         bars->edited = [this, id](const std::vector<double> &v) { m_engine->setControlMulti(id, v); };
@@ -740,7 +740,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     case ShowControl::Kind::Adsr: {
         // An envelope to take in the hand (the instruments' and the interactions' own widget): its four numbers are parameters
         auto *curve = new AdsrCurve;
-        curve->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        curve->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         curve->shape = AdsrCurve::Shape::Straight;
         curve->longest = c.max;
         curve->setMinimumHeight(90);
@@ -752,7 +752,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Pad: {
         auto *pad = new XyPad;
-        pad->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        pad->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         pad->setRange(c.min, c.max);
         pad->setDefault(c.def);
         pad->setDecimals(decimalsFor(c.step));
@@ -764,7 +764,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Slider: {
         auto *s = new SliderField;
-        s->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        s->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         s->setRange(c.min, c.max);
         s->setDecimals(decimalsFor(c.step));
         s->setSingleStep(c.step);
@@ -777,7 +777,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Toggle: {
         auto *f = new FlagBox(QString());
-        f->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        f->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         f->setChecked(c.value >= 0.5);
         connect(f, &QCheckBox::toggled, this, [this, id](bool on) {
             if (!m_filling) m_engine->setControlValue(id, on ? 1.0 : 0.0);
@@ -789,7 +789,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Choice: {
         auto *b = new QComboBox;
-        b->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        b->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         b->addItems(qsList(c.choices));
         b->setCurrentIndex(int(c.value));
         connect(b, qOverload<int>(&QComboBox::activated), this, [this, id](int k) { m_engine->setControlValue(id, k); });
@@ -799,7 +799,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Button: {
         auto *b = new QPushButton(QStringLiteral("Hold"));
-        b->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        b->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         b->setToolTip(QStringLiteral("1 while it is held down, 0 when let go: a gate for an Envelope, a flash, a strobe"));
         connect(b, &QPushButton::pressed, this, [this, id] { m_engine->setControlValue(id, 1.0); });
         connect(b, &QPushButton::released, this, [this, id] { m_engine->setControlValue(id, 0.0); });
@@ -815,7 +815,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     }
     case ShowControl::Kind::Color: {
         auto *b = new QPushButton;
-        b->setObjectName(QStringLiteral("control_%1").arg(c.key));
+        b->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
         b->setMinimumHeight(24);
         const QColor color = QColor::fromRgbF(float(c.rgb[0]), float(c.rgb[1]), float(c.rgb[2]));
         b->setStyleSheet(QStringLiteral("background:%1; border:1px solid #555;").arg(color.name()));

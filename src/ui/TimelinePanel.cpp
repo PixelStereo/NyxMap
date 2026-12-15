@@ -80,7 +80,7 @@ void TimelineWindow::fillValueMenu(QMenu *menu, Engine *engine, QUndoStack *undo
                        std::any_of(paths.begin(), paths.end(), [&](const auto &p) { return t.drives(ss(p)); });
             }))
             continue;
-        menu->addAction(QStringLiteral("Go to timeline driver · %1").arg(a.name), menu, [widget, id = a.id] {
+        menu->addAction(QStringLiteral("Go to timeline driver · %1").arg(qs(a.name)), menu, [widget, id = a.id] {
             QWidget *root = widget;
             while (root && root->parentWidget())
                 root = root->parentWidget();

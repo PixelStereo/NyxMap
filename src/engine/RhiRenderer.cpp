@@ -1639,6 +1639,7 @@ RhiRenderer::~RhiRenderer()
     d->previewTargets.clear();
     d->dstCopies.clear();
     d->layers.clear();
+    d->audioPictures.clear();
     d->outgoing.clear();
     d->compositionOut.release();
     d->fixtureResult.release();

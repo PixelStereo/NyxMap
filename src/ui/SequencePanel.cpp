@@ -96,7 +96,7 @@ static QString stepTarget(Engine *e, const Sequencer::Step &st, bool numbered = 
     }
     if (st.sequence) {
         const int index = e->sequencer().indexOfSequence(st.sequence);
-        return index < 0 ? QStringLiteral("(sequence gone)") : QStringLiteral("▶ Sequence · %1").arg(e->sequencer().sequence(index).name);
+        return index < 0 ? QStringLiteral("(sequence gone)") : QStringLiteral("▶ Sequence · %1").arg(qs(e->sequencer().sequence(index).name));
     }
     if (st.preset) {
         const int index = e->indexOfPreset(st.preset);
@@ -279,7 +279,7 @@ static void folderRange(const Sequencer::Sequence &s, int step, int *first, int 
 static quint64 newFolderId(const Sequencer::Sequence &s)
 {
     quint64 id = 0;
-    for (const Sequencer::Step &st : s.steps) id = std::max(id, st.folder);
+    for (const Sequencer::Step &st : s.steps) id = std::max<quint64>(id, st.folder);
     for (quint64 closed : s.closedFolders) id = std::max(id, closed);
     return id + 1;
 }
@@ -296,7 +296,7 @@ static void normalizeFolders(Sequencer::Sequence &s)
         previous = was;
         if (was) seen.insert(was);
     }
-    std::vector<quint64> closed;
+    std::vector<std::uint64_t> closed;
     for (quint64 id : s.closedFolders)
         if (seen.count(id)) closed.push_back(id);
     s.closedFolders = closed;
@@ -1916,7 +1916,7 @@ void SequenceWindow::refresh()
         }
         clock = m_engine->parameterInfo(s.clockLayer, qs(s.clockParam), &info)
                     ? QStringLiteral("%1 › %2").arg(owner, qs(info.label).section(QStringLiteral(" › "), -1))
-                    : QStringLiteral("%1 (gone)").arg(s.clockParam);
+                    : QStringLiteral("%1 (gone)").arg(qs(s.clockParam));
     }
     m_clock->setText(QStringLiteral("Timecode: %1%2").arg(clock, s.editMode ? QStringLiteral(" · MUTED") : QString()));
     m_steps->setColumnHidden(ColAt, s.clockParam.empty());

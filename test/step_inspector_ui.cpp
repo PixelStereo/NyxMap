@@ -254,7 +254,9 @@ int main(int argc, char **argv)
         undo.redo();
         // Saved with the project
         const QJsonObject project = engine.projectToJson(QString(), {});
-        check(project.value("timing_profiles").toArray().size() == 1, "the profiles are saved with the project");
+        const auto profiles = project.value("sequences").toObject().value("profiles").toArray();
+        check(profiles.size() == 1 && profiles.at(0).toObject().value("id").toString() == QString::number(hitId),
+              "the sequence document contains the edited profile");
         if (auto *rename = button("stepInspectorProfileDelete")) {
             rename->click();
             QCoreApplication::processEvents();

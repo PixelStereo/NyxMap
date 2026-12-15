@@ -1391,7 +1391,7 @@ private:
     void recallPresetCopy(Preset p);                                      // recallPreset, its copy taken
     BeatClock m_beatClock;
     std::vector<ShowControl> m_controls;
-    quint64 m_nextControlId = 1;
+    std::uint64_t m_nextControlId = 1;
     std::atomic<quint64> m_controlsRevision{0}; // read by the remote's thread
     ShowControl *controlLocked(quint64 id);
     void remapControlKeys(const QHash<QString, QString> &keys); // lock held

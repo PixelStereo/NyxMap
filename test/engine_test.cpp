@@ -953,11 +953,18 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         malformed("bad-source.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"source":{"type":"unrecognized"}}]})");
         malformed("bad-size.nyxmap", R"({"app":"NyxMap","format_version":1,"composition":{"width":-5},"layers":[]})");
         malformed("bad-sequence.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":[false]})");
+        malformed("bad-document.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":{"sequences":[false]}})");
+        malformed("bad-profiles.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":{"sequences":[],"profiles":[0]}})");
         malformed("bad-params.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"params":[1,2]}]})");
         malformed("bad-anims.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[{"anims":[null]}]})");
         malformed("bad-snapshot-tree.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":[false]})");
         malformed("bad-snapshot-id.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":["oops"]})");
         malformed("bad-snapshot-children.nyxmap", R"({"app":"NyxMap","format_version":1,"layers":[],"snapshot_tree":[{"group":"Act","id":"3","children":[null]}]})");
+
+        const auto legacy = write("legacy-list.nyxmap",
+            R"({"app":"NyxMap","format_version":1,"layers":[],"sequences":[{"name":"Legacy","steps":[]}]})");
+        CHECK(e.loadProject(legacy, nullptr, &why));
+        CHECK(e.sequencer().count() == 1 && e.sequencer().sequence(0).name == "Legacy");
 
         // saveProject() serializes snapshot leaves as strings, while groups
         // are objects; both (also when nested) must load successfully.
@@ -1626,6 +1633,8 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // advancing while this test asserts exact synthetic cue positions.
         const bool wasManual = e.fadesManual();
         e.setFadesManual(true);
+        const double scale = e.sequencer().timeScale();
+        e.sequencer().setTimeScale(0);
         QUdpSocket rx;
         CHECK(rx.bind(QHostAddress::LocalHost, 0));
         const int seq = e.sequencer().add([] {
@@ -1679,6 +1688,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(got["/sequence/cue/previous/number"].toInt() == 0 && got["/sequence/running"].toInt() == 1);
         // Halfway through its pre-wait: only what changed is sent again
         e.sequencer().advance(1);
+        // Feedback uses the engine's periodically published view.
+        QElapsedTimer publication;
+        publication.start();
+        while (e.sequences()->elapsed < 1 && publication.elapsed() < 1000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        CHECK(e.sequences()->elapsed == 1);
         fb.sendNow(false);
         receive();
         // Only the explicit one-second step advances this cue.
@@ -1689,6 +1706,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         e.sequencer().stopAll();
         fb.setEnabled(false);
         e.sequencer().remove(seq);
+        e.sequencer().setTimeScale(scale);
         e.setFadesManual(wasManual);
     }
     // 4c. The Logs panel's events (audit P1): bounded in lines and in cost, whatever the traffic
@@ -1848,9 +1866,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
               timing.contains("cue_to_frame") && timing.contains("outputs_dropped"));
         CHECK(timing.value("outputs").isArray() && timing.value("pace_hz").toDouble() > 0 &&
               timing.value("cue_late").toObject().contains("p99_ms"));
-        CHECK(timing.value("cue_capture").toObject().contains("p99_ms") &&
+        CHECK(timing.value("cue_late").toObject().contains("max_ms") &&
               timing.value("cue_recall").toObject().contains("p95_ms") &&
-              timing.value("cue_execution").toObject().contains("max_ms"));
+              timing.value("cue_recall").toObject().contains("max_ms"));
         CHECK(srv.handleMessage(oscMessage("/composition/timing/reset", "N", {QVariant()})) && e.frameTiming().frames == 0);
         CHECK(e.sequencer().timing().late.count == 0 && e.sequencer().timing().recall.count == 0);
     }
@@ -1933,8 +1951,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             // The other argument types travel both ways (character, color, MIDI, time tag)
             osc::Message more = oscMessage("/m", "crmt", {QStringLiteral("Z"), 0x11223344LL, 0x00904064LL, 42LL});
             std::vector<osc::Message> back2;
-            CHECK(oscDecode(oscPacket(more), back2) && back2.size() == 1 && pxs::convert::toVariant(pxs::core::tree::fromOsc(back2[0].args[0])).toString() == "Z" &&
-                  pxs::convert::toVariant(pxs::core::tree::fromOsc(back2[0].args[1])).toLongLong() == 0x11223344LL && pxs::convert::toVariant(pxs::core::tree::fromOsc(back2[0].args[3])).toLongLong() == 42);
+            const std::vector<osc::Value> expected{std::uint32_t('Z'), std::uint32_t(0x11223344),
+                                                   std::uint32_t(0x00904064), std::int64_t(42)};
+            CHECK(oscDecode(oscPacket(more), back2) && back2.size() == 1 &&
+                  back2.front().types == "crmt" && back2.front().args == expected);
         }
 
         e.newProject();
@@ -2691,8 +2711,10 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             clockAt(0.95);
             CHECK(e.sequencer().positionOf(ti) == 4); // 0.3, 0.6, 0.9: the step without a timecode is not played
             CHECK(e.saveProject(tmp + "/tape.nyxmap", {}, &err));
-            const QJsonObject saved = readJson(tmp + "/tape.nyxmap").value("sequences").toArray().at(ti).toObject();
-            CHECK(saved.value("timecode").toObject().value("param").toString() == "opacity" &&
+            const QJsonObject document = readJson(tmp + "/tape.nyxmap").value("sequences").toObject();
+            CHECK(document.value("profiles").isArray());
+            const QJsonObject saved = document.value("sequences").toArray().at(ti).toObject();
+            CHECK(saved.value("clock").toObject().value("param").toString() == "opacity" &&
                   saved.value("steps").toArray().at(2).toObject().value("at").toDouble() == 0.6 &&
                   !saved.value("steps").toArray().at(3).toObject().contains("at"));
             CHECK(e.loadProject(tmp + "/tape.nyxmap", nullptr, &err));
@@ -3112,6 +3134,15 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             st.preWait = 0.1;
             seq.steps = {st};
             e.sequencer().setCurrent(e.sequencer().add(seq));
+            // The previous manual advances can leave the Qt timer awaiting
+            // its last tick. Start this real-time measurement on a fresh tick.
+            QElapsedTimer idle;
+            idle.start();
+            while (e.sequencer().clockRunning() && idle.elapsed() < 1000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(1);
+            }
+            CHECK(!e.sequencer().clockRunning());
             e.sequencer().resetTiming();
             since.start();
             CHECK(e.sequencer().go() && fired.empty()); // in its pre-wait
@@ -3123,6 +3154,14 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(fired == std::vector<int>{mi} && firedAt >= 95 && firedAt <= 300);
             CHECK(e.sequencer().timing().late.count == 1 && e.sequencer().timing().late.max < 200);
             CHECK(e.sequencer().timing().recall.count == 1);
+            // The callback updates the core histogram immediately. The engine
+            // publishes it to OSC clients on the next view refresh.
+            QElapsedTimer published;
+            published.start();
+            while (e.sequences()->recall.count != 1 && published.elapsed() < 1000) {
+                QCoreApplication::processEvents();
+                QThread::msleep(1);
+            }
             const QJsonObject measured = e.frameTimingJson();
             CHECK(measured.value("cue_late").toObject().value("count").toInt() == 1 &&
                   measured.value("cue_recall").toObject().value("count").toInt() == 1);
@@ -7315,6 +7354,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             OscServer server(&e);
             osc::Message m;
             m.address = "/interaction/Fader_1/master";
+            m.types = "d";
             setArgs(m, {QVariant(0.6)});
             CHECK(server.handleMessage(m) && std::abs(value(f).master - 0.6) < 1e-9);
         }

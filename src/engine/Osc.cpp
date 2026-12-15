@@ -174,7 +174,7 @@ QString OscNamespace::signature() const
         return k.join(QLatin1Char(','));
     };
     for (const Interaction &it : m_e->interactions()) // their names, and which filter settings they have
-        s += QStringLiteral("interaction:%1:%2:%3:%4\n").arg(it.id).arg(it.name).arg(kinds(it))
+        s += QStringLiteral("interaction:%1:%2:%3:%4\n").arg(it.id).arg(qs(it.name)).arg(kinds(it))
             .arg(it.xyInputs.empty() ? QStringLiteral("-") : kinds(it.xyInputs.front()));
     std::vector<Engine::AnimationPlayback> timelines;
     m_e->sampleAnimations(&timelines);
@@ -1573,6 +1573,7 @@ QByteArray OscServer::httpGet(const QString &target, int *status)
     pxs::core::oscquery::ServerSettings settings;
     settings.info.name = "NyxMap";
     settings.info.oscPort = oscPort();
+    settings.info.extensionsJson = pxs::core::oscquery::serviceExtensionsJson();
     const auto answer = pxs::core::oscquery::answer(space.tree(), settings, "GET", ss(target));
     *status = answer.status;
     return QByteArray::fromStdString(answer.body);

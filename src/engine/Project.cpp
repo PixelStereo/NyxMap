@@ -846,6 +846,54 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
     return root;
 }
 
+// The previous Qt sequencer saved the target in the key itself. Keep old
+// format-1 cues playable when passing them to pxs-core's document reader.
+static QJsonArray legacySteps(const QJsonArray &steps, bool inGroup = false)
+{
+    QJsonArray result;
+    for (const auto &value : steps) {
+        auto step = value.toObject();
+        if (!inGroup && step.value("actions").isArray()) {
+            step["kind"] = "group";
+            step["steps"] = legacySteps(step.take("actions").toArray(), true);
+        } else {
+            for (const char *key : {"sequence", "preset", "timeline", "snapshot"}) {
+                if (!step.contains(key)) continue;
+                step["kind"] = QString::fromLatin1(key);
+                step["id"] = step.take(key);
+                break;
+            }
+        }
+        if (step.value("continue") == "auto_follow") step["follow"] = true;
+        QJsonObject fade;
+        if (step.contains("fade_override")) fade["seconds"] = step.take("fade_override");
+        for (const char *field : {"mode", "curve", "rules"}) {
+            const QString key = QStringLiteral("fade_") + QString::fromLatin1(field);
+            if (step.contains(key)) fade[QString::fromLatin1(field)] = step.take(key);
+        }
+        if (step.contains("profile")) fade["profile"] = step.take("profile");
+        if (!fade.isEmpty()) step["fade"] = fade;
+        if (step.contains("preset_overrides"))
+            step["overrides"] = QJsonDocument::fromJson(step.take("preset_overrides").toString().toUtf8()).object();
+        result.append(step);
+    }
+    return result;
+}
+
+static QJsonObject sequenceDocument(const QJsonObject &root)
+{
+    const auto value = root.value("sequences");
+    if (!value.isArray()) return value.toObject();
+    QJsonArray sequences;
+    for (const auto &entry : value.toArray()) {
+        auto sequence = entry.toObject();
+        if (sequence.contains("timecode")) sequence["clock"] = sequence.take("timecode");
+        sequence["steps"] = legacySteps(sequence.value("steps").toArray());
+        sequences.append(sequence);
+    }
+    return {{"sequences", sequences}, {"profiles", root.value("timing_profiles").toArray()}};
+}
+
 // Preflight is deliberately limited to structural errors: missing media and
 // unplugged hardware must remain recoverable, reported per layer as warnings.
 // Never clear the live show for a malformed but otherwise valid .nyxmap JSON.
@@ -882,14 +930,27 @@ static QString projectPreflightError(const QJsonObject &root)
     for (const QString &key : {QStringLiteral("layers"), QStringLiteral("media"),
                                QStringLiteral("snapshots"),
                                QStringLiteral("presets"), QStringLiteral("timelines"),
-                               QStringLiteral("interactions"),
-                               QStringLiteral("sequences")}) {
+                               QStringLiteral("interactions")}) {
         const QString error = optionalArray(root, key, rootPath);
         if (!error.isEmpty()) return error;
         const QJsonArray arr = root.value(key).toArray();
         for (int i = 0; i < arr.size(); ++i) {
             if (!arr[i].isObject())
                 return invalid(QStringLiteral("$/%1/%2").arg(key).arg(i), QStringLiteral("object"));
+        }
+    }
+    const auto sequences = root.value("sequences");
+    if (!sequences.isUndefined()) {
+        const auto document = sequences.isArray() ? QJsonObject{{"sequences", sequences}} : sequences.toObject();
+        if (!document.value("sequences").isArray())
+            return invalid(QStringLiteral("$/sequences"), QStringLiteral("sequence array or document"));
+        for (const QString &key : {QStringLiteral("sequences"), QStringLiteral("profiles")}) {
+            if (!document.contains(key)) continue;
+            const QString path = sequences.isArray() ? QStringLiteral("$/sequences") : QStringLiteral("$/sequences/") + key;
+            if (!document.value(key).isArray()) return invalid(path, QStringLiteral("array"));
+            const auto entries = document.value(key).toArray();
+            for (int i = 0; i < entries.size(); ++i)
+                if (!entries[i].isObject()) return invalid(path + "/" + QString::number(i), QStringLiteral("object"));
         }
     }
     const QJsonValue mapping = root.value("pixel_mapping");
@@ -1158,7 +1219,7 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
             if (!p.id) p.id = m_nextPresetId++;
         normalizeLibraryTree(); // the snapshots and the presets are in: each once, in the tree's order
         animationsFromJson(root.value("timelines").toArray());
-        if (!m_sequencer->fromJson(QJsonDocument(root.value("sequences").toObject()).toJson(QJsonDocument::Compact).toStdString(),
+        if (!m_sequencer->fromJson(QJsonDocument(sequenceDocument(root)).toJson(QJsonDocument::Compact).toStdString(),
                                    root.value("current_sequence").toInt(0)))
             m_sequencer->clear();
         m_beatClock.fromJson(root.value("clock").toObject());

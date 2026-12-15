@@ -400,7 +400,6 @@ void Engine::releaseAll()
     // render thread in threaded mode, so destroy it here, before that thread exits (not later in
     // Engine's member destruction on the UI/owner thread).
     m_publishing.release(); // native publishers share QRhi's device
-    m_rhi.reset();
     // Output windows (the windows themselves belong to the interface)
     m_outWindows.clear();
     // Source transitions in progress, and those over (render thread: released here at once, their decoders closed)
@@ -416,6 +415,8 @@ void Engine::releaseAll()
         for (auto &l : m_layers) releaseLayer(*l);
         m_layers.clear();
     }
+    // Models and shaders owned by layers must release their GPU resources first.
+    m_rhi.reset();
     m_released = true;
 }
 

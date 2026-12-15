@@ -172,7 +172,7 @@ bool Engine::setControlsJson(const QJsonArray &a, QString *error, bool remapKeys
         return false;
     }
     std::vector<ShowControl> next;
-    quint64 highest = 0;
+    std::uint64_t highest = 0;
     QStringList seen;
     for (const QJsonValue &v : a) {
         if (!v.isObject()) {
@@ -191,7 +191,7 @@ bool Engine::setControlsJson(const QJsonArray &a, QString *error, bool remapKeys
         if (!c.id || ids.contains(c.id)) c.id = 0;
         else ids.insert(c.id);
     }
-    quint64 id = std::max(highest, m_nextControlId - 1);
+    std::uint64_t id = std::max(highest, m_nextControlId - 1);
     for (ShowControl &c : next)
         if (!c.id) c.id = ++id;
     controls::keyAll(next, controlKey);

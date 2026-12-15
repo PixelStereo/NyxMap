@@ -125,14 +125,24 @@ int runXyControlTests(Engine &engine, const QString &root)
     mapping.xyInputs[0].oscAddress = "/xy/new-address";
     mapping.xyInputs[0].master = .1;
     check(engine.setInteraction(mapping), "change the Y input after the capture");
+    // A partial recall changes only the captured parameter. A full snapshot
+    // also includes the source binding, just like a scalar interaction.
+    const QJsonObject processing{{"id", QString::number(mid)}, {"params", QJsonObject{{"xy/y/master", 1.0}}}};
+    engine.applyInteractions({processing}, 0);
+    const auto partial = engine.interactions();
+    check(partial.size() == 1 && partial.front().xyInputs.size() == 1 &&
+          partial.front().xyInputs.front().oscAddress == "/xy/new-address" &&
+          near(partial.front().xyInputs.front().master, 1),
+          "partial recall restores Y processing without replacing its input binding");
     engine.applyInteractions(state, 0);
     for (const Interaction &now : engine.interactions())
         if (now.id == mapping.id) mapping = now;
-    check(mapping.xyInputs[0].oscAddress == "/xy/new-address" && near(mapping.xyInputs[0].master, 1),
-          "snapshot state restores Y processing without replacing its input binding");
+    if (mapping.xyInputs.size() != 1) { check(false, "restore the Y input"); return failures; }
+    check(mapping.xyInputs[0].oscAddress == "/xy/vertical" && near(mapping.xyInputs[0].master, 1),
+          "full snapshot restores the captured Y address and master");
     check(engine.setInteraction(mapping), "store independent Y settings");
     const auto decodedMapping = interactionFromJson(interactionToJson(mapping));
-    check(decodedMapping.xyInputs.size() == 1 && decodedMapping.xyInputs[0].oscAddress == "/xy/new-address" &&
+    check(decodedMapping.xyInputs.size() == 1 && decodedMapping.xyInputs[0].oscAddress == "/xy/vertical" &&
           decodedMapping.xyInputs[0].filters.size() == 1 && near(decodedMapping.xyInputs[0].filters[0].d, .6),
           "full mapping round-trip preserves both sources and their Remaps");
     InteractionStage damper = InteractionStage::made(InteractionFilter::Damper);
@@ -155,7 +165,7 @@ int runXyControlTests(Engine &engine, const QString &root)
     engine.recallSnapshot(cueIndex);
     const auto recalled = engine.interactions();
     check(recalled.size() == 1 && recalled[0].xyInputs.size() == 1 &&
-          recalled[0].xyInputs[0].oscAddress == "/xy/new-address" && near(recalled[0].xyInputs[0].master, .5) &&
+          recalled[0].xyInputs[0].oscAddress == "/xy/vertical" && near(recalled[0].xyInputs[0].master, .5) &&
           recalled[0].xyInputs[0].filters.size() == 1 && recalled[0].xyInputs[0].filters[0].kind == InteractionFilter::Damper &&
               near(recalled[0].xyInputs[0].filters[0].b, .77),
           "snapshot recreates both input definitions and their independent processing settings");

@@ -49,7 +49,7 @@ int runControlsUiTests(Engine &engine)
           "one of each kind, in order");
     check(panel.findChildren<QWidget *>("controlRow").size() == 5, "five rows");
     for (const ShowControl &c : list) { // every kind of control can go in a preset: its field and its name are tracked
-        auto *field = panel.findChild<QWidget *>(QStringLiteral("control_%1").arg(c.key));
+        auto *field = panel.findChild<QWidget *>(QStringLiteral("control_%1").arg(qs(c.key)));
         check(field && presets.mark(field) >= 0, "a control's field can go in a preset");
     }
     for (QWidget *row : panel.findChildren<QWidget *>("controlRow"))
@@ -92,13 +92,13 @@ int runControlsUiTests(Engine &engine)
     }
 
     // Played from the panel
-    auto *slider = panel.findChild<SliderField *>(QStringLiteral("control_%1").arg(list[0].key));
+    auto *slider = panel.findChild<SliderField *>(QStringLiteral("control_%1").arg(qs(list[0].key)));
     check(slider != nullptr, "the slider has its field");
     if (slider) {
         emit slider->valueEdited(0.75);
         check(std::abs(engine.control(list[0].id)->value - 0.75) < 1e-9, "moving it sets the control");
     }
-    auto *button = panel.findChild<QPushButton *>(QStringLiteral("control_%1").arg(list[3].key));
+    auto *button = panel.findChild<QPushButton *>(QStringLiteral("control_%1").arg(qs(list[3].key)));
     if (button) {
         emit button->pressed();
         check(engine.control(list[3].id)->value == 1.0, "a button is 1 while held");
@@ -107,7 +107,7 @@ int runControlsUiTests(Engine &engine)
     } else {
         check(false, "the button has its field");
     }
-    auto *selector = panel.findChild<QComboBox *>(QStringLiteral("control_%1").arg(list[2].key));
+    auto *selector = panel.findChild<QComboBox *>(QStringLiteral("control_%1").arg(qs(list[2].key)));
     if (selector) {
         selector->setCurrentIndex(2);
         emit selector->activated(2);

@@ -1248,7 +1248,7 @@ void StepInspector::fillHeader()
     const QColor kind = theme::cueColor(m_preset ? theme::CueKind::Preset : theme::CueKind::Snapshot);
     const size_t uses = usagesOf(m_preset, m_id).size();
     if (step) {
-        paintBand(QColor(0x7b, 0xa2, 0xd8), QStringLiteral("STEP %1").arg(m_number), m_name, QStringLiteral("%1 — editing this step").arg(current.name));
+        paintBand(QColor(0x7b, 0xa2, 0xd8), QStringLiteral("STEP %1").arg(m_number), m_name, QStringLiteral("%1 — editing this step").arg(qs(current.name)));
         m_recalls->show();
         const QString tint = QStringLiteral("%1,%2,%3").arg(kind.red()).arg(kind.green()).arg(kind.blue());
         m_usedIn->setStyleSheet(QStringLiteral("QPushButton { color:%1; background:rgba(%2,40); border:1px solid rgba(%2,130); border-radius:6px; padding:3px 9px; }"
@@ -1276,7 +1276,7 @@ std::vector<StepInspector::Usage> StepInspector::usagesOf(bool preset, quint64 i
             const double length = sequencer.stepDuration(st);
             const int rules = int(st.fade.rules.size());
             return QStringLiteral("%1 · step %2 — %3%4 · %5 s%6")
-                .arg(sequence.name, number, mode, st.fade.seconds >= 0 ? QStringLiteral(" %1 s").arg(secondsText(st.fade.seconds)) : QString(),
+                .arg(qs(sequence.name), number, mode, st.fade.seconds >= 0 ? QStringLiteral(" %1 s").arg(secondsText(st.fade.seconds)) : QString(),
                      secondsText(length), rules ? QStringLiteral(" · %1 rule%2").arg(rules).arg(rules > 1 ? "s" : "") : QString());
         };
         for (int i = 0; i < int(sequence.steps.size()); ++i) {
@@ -1299,7 +1299,7 @@ std::vector<StepInspector::Usage> StepInspector::profileUsages(quint64 id) const
         auto text = [&](const Sequencer::Step &st, const QString &number) {
             const QString what = st.preset ? QStringLiteral("preset") : QStringLiteral("snapshot");
             const int own = int(st.fade.rules.size()) + (st.fade.seconds >= 0) + (st.fade.curve >= 0) + st.fade.modeSet;
-            return QStringLiteral("%1 · step %2 — %3 · %4 s%5").arg(sequence.name, number, what, secondsText(sequencer.stepDuration(st)),
+            return QStringLiteral("%1 · step %2 — %3 · %4 s%5").arg(qs(sequence.name), number, what, secondsText(sequencer.stepDuration(st)),
                                                               own ? QStringLiteral(" · %1 exception%2").arg(own).arg(own > 1 ? "s" : "") : QString());
         };
         for (int i = 0; i < int(sequence.steps.size()); ++i) {
@@ -2042,7 +2042,7 @@ void StepInspector::newProfileFromStep()
     for (auto it = made.rules.begin(); it != made.rules.end();) it = qs(it->first).startsWith(QLatin1String("*/cat:")) ? std::next(it) : made.rules.erase(it);
     auto list = m_engine->sequencer().profiles();
     quint64 id = 1;
-    for (const auto &p : list) id = std::max(id, p.id + 1);
+    for (const auto &p : list) id = std::max<quint64>(id, p.id + 1);
     Sequencer::TimingProfile profile;
     profile.id = id;
     profile.name = ss(name);

@@ -1240,7 +1240,6 @@ int runScene3dTests(Engine &engine)
         lamps[0].light.shadow = false;
         lamps[0].light.intensity = 400; // far more than a screen can show
         // Its glow: around what shines, over nothing else
-        const std::vector<Scene3D::Item> ball{model("Sphere", 0.3f, {})};
         const auto around = [&](const QImage &sharp, const QImage &shot) {
             int sum = 0;
             for (int y = 0; y < size; ++y)
@@ -1250,6 +1249,7 @@ int runScene3dTests(Engine &engine)
         };
         {
             SceneProbe scene;
+            const std::vector<Scene3D::Item> ball{model("Sphere", 0.3f, {})};
             const QImage sharp = draw(scene, dark, ball, lamps);
             check(around(sharp, sharp) == 0, "no glow: nothing around it");
             SceneSettings glowing = dark;

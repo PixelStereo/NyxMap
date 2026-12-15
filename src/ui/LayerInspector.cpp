@@ -5165,7 +5165,7 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
         for (const pxanim::Track &t : a.tracks)
             if (t.holder == m_layerId && qs(t.path).startsWith(prefix)) {
                 if (!timeline) timeline = a.id;
-                driven << QStringLiteral("%1 (%2)").arg(paramanim::label(m_engine, m_layerId, qs(t.path)), a.name);
+                driven << QStringLiteral("%1 (%2)").arg(paramanim::label(m_engine, m_layerId, qs(t.path)), qs(a.name));
             }
     }
     auto *animated = new QToolButton;

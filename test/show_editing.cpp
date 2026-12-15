@@ -2,6 +2,7 @@
 #include <pxs/Convert.h>
 #include "StoredContent.h"
 #include <QGuiApplication>
+#include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <cmath>
@@ -189,9 +190,14 @@ int main(int argc, char **argv)
             check(engine.sequencer().positionOf(wi) == 0, "not before its post-wait is over");
             engine.sequencer().advance(.1);
             check(engine.sequencer().positionOf(wi) == 1 && fired == 3, "then the next step");
-            const auto saved = sequencesJson(engine)[wi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray()[1].toObject();
+            const auto savedGroup = sequencesJson(engine).at(wi).toObject().value("steps").toArray().at(0).toObject();
+            const auto children = savedGroup.value("steps").toArray();
+            check(children.size() == 2, "group contains both nested steps");
+            const auto saved = children.at(1).toObject();
             check(saved.value("pre_wait").toDouble() == .3 && saved.value("post_wait").toDouble() == .2, "a step's waits in a group are saved");
-            check(pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(sequencesJson(engine)[wi].toObject().value("steps").toArray()[0].toObject()))->actions[1].preWait == .3, "and read back");
+            const auto restored = pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(savedGroup));
+            check(restored && restored->actions.size() == 2 && near(restored->actions[1].preWait, .3) &&
+                  near(restored->actions[1].postWait, .2), "group waits read back");
             // STOP drops a step of a group still in its pre-wait
             engine.sequencer().setPosition(-1);
             fired = 0;
@@ -207,9 +213,9 @@ int main(int argc, char **argv)
         }
         const std::string document = engine.sequencer().toJson();
         const QJsonArray json = sequencesJson(engine);
-        check(json[qi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray().size() == 2,
+        check(json[qi].toObject().value("steps").toArray()[0].toObject().value("steps").toArray().size() == 2,
               "groups serialized");
-        engine.sequencer().fromJson(document, qi);
+        check(engine.sequencer().fromJson(document, qi), "read the sequence document");
         check(engine.sequencer().sequence(qi).steps[0].actions.size() == 2, "groups load");
         auto edit = engine.sequencer().sequence(qi);
         edit.editMode = true;
@@ -277,6 +283,24 @@ int main(int argc, char **argv)
         engine.sequencer().advance(.02);
         check(engine.sequencer().positionOf(timedIndex) == 1, "group continues once timeline completes");
         QObject::disconnect(connection);
+
+        QFile legacy(directory.filePath("legacy-cues.nyxmap"));
+        check(legacy.open(QIODevice::WriteOnly), "create legacy project");
+        legacy.write(R"({"app":"NyxMap","format_version":1,"layers":[],
+            "timing_profiles":[{"id":"7","name":"Hit","seconds":0.5}],
+            "sequences":[{"name":"Old show","timecode":{"layer":"3","param":"opacity"},
+            "steps":[{"continue":"auto_follow","actions":[{"snapshot":"42","profile":"7"},{"preset":"12"}]},
+                     {"timeline":"8","action":"seek","time":1.5}]}]})");
+        legacy.close();
+        check(engine.loadProject(legacy.fileName(), nullptr, &error), "load legacy cues");
+        const auto &old = engine.sequencer().sequence(0);
+        check(old.clockLayer == 3 && old.clockParam == "opacity" && old.steps.size() == 2 &&
+              old.steps[0].next == Sequencer::Continue::AutoFollow && old.steps[0].actions.size() == 2 &&
+              old.steps[0].actions[0].snapshot == 42 && old.steps[0].actions[0].fade.profile == 7 &&
+              old.steps[0].actions[1].preset == 12 && old.steps[1].timeline == 8 && near(old.steps[1].seekTime, 1.5),
+              "legacy groups, clock, targets and timing survive conversion");
+        check(engine.sequencer().profiles().size() == 1 && engine.sequencer().profiles()[0].id == 7,
+              "legacy timing profiles join the sequence document");
         engine.shutdown();
         std::cout << "Stored-content transfer, deletion, partial recall, project persistence, action groups and edit "
                      "mode passed\n";

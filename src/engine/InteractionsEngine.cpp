@@ -89,7 +89,7 @@ void Engine::setInteractions(const std::vector<Interaction> &list, const std::ve
     {
         Lock lk(&m_mutex);
         m_interactionGroups = groups;
-        for (const InteractionGroup &g : m_interactionGroups) m_nextInteractionGroupId = std::max(m_nextInteractionGroupId, g.id + 1);
+        for (const InteractionGroup &g : m_interactionGroups) m_nextInteractionGroupId = std::max<quint64>(m_nextInteractionGroupId, g.id + 1);
         for (InteractionGroup &g : m_interactionGroups)
             if (!g.id) g.id = m_nextInteractionGroupId++;
     }
@@ -110,7 +110,7 @@ void Engine::setInteractions(const std::vector<Interaction> &list)
         for (Interaction &it : m_interactions)
             if (it.group && std::none_of(m_interactionGroups.begin(), m_interactionGroups.end(), [&](const auto &g) { return g.id == it.group; }))
                 it.group = 0;
-        for (const Interaction &it : m_interactions) m_nextInteractionId = std::max(m_nextInteractionId, it.id + 1);
+        for (const Interaction &it : m_interactions) m_nextInteractionId = std::max<quint64>(m_nextInteractionId, it.id + 1);
         for (Interaction &it : m_interactions)
             if (!it.id) it.id = m_nextInteractionId++;
         m_interactionParamsDirty = true;

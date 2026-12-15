@@ -3,7 +3,6 @@
 #include <pxs/Convert.h>
 #include <QApplication>
 #include <QJsonArray>
-#include <QThread>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -39,7 +38,10 @@ int main(int argc, char **argv)
     engine.sequencer().setSequence(0, editedSequence);
     check(engine.sequencer().stepElapsed(0) >= elapsedBeforeEdit, "editing a cue preserves its elapsed clock");
     for (double dt : {1.0, 1.0, 2.0, 2.0}) engine.sequencer().advance(dt);
-    QThread::msleep(20); check(engine.sequencer().stepElapsed(0) > 0, "elapsed clock survives cue completion");
+    check(engine.sequencer().position() == 1 && engine.sequencer().stepElapsed(0) == 0,
+          "AutoFollow starts the next step with a fresh clock");
+    engine.sequencer().advance(.25);
+    check(engine.sequencer().stepElapsed(0) == .25, "elapsed clock survives cue completion");
     engine.sequencer().stopAll();
     Sequencer::Sequence overview;
     overview.steps.resize(3);
