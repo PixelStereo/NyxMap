@@ -168,8 +168,17 @@ public:
     }
 
 protected:
-    void initialize(QRhiCommandBuffer *) override { m_draw.initialize(rhi(), renderTarget()); }
-    void releaseResources() override { m_draw.release(); }
+    // The GPU's resources go when the window is hidden or covered; the picture on them goes too: send it again at the next frame
+    void initialize(QRhiCommandBuffer *) override
+    {
+        m_pictureKey = 0;
+        m_draw.initialize(rhi(), renderTarget());
+    }
+    void releaseResources() override
+    {
+        m_pictureKey = 0;
+        m_draw.release();
+    }
     void resizeEvent(QResizeEvent *e) override
     {
         QRhiWidget::resizeEvent(e);
