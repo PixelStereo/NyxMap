@@ -180,6 +180,24 @@ QString OscNamespace::signature() const
     return s;
 }
 
+// Every writer of the namespace goes through here. A NaN or an infinity (a number written as text too) would stay in the show for good;
+// an address an enabled OSC interaction listens on belongs to that interaction: its own chain (ranges, Map alpha, pick-up…) decides what
+// reaches the show, the native value is not also written directly (the direct write would land first, and an alpha of 0 would stay)
+void OscNamespace::guardSetters()
+{
+    for (const auto &entry : m_index) {
+        OscNode &node = *entry.second;
+        if (!node.set) continue;
+        node.set = [engine = m_e, path = entry.first, type = fromUtf8(node.type), write = std::move(node.set)](const pxs::core::ValueList &args) {
+            if (engine->oscAddressClaimed(path)) {
+                engine->noteInput(FrameTiming::Osc); // its interaction writes it at the next frame
+                return false;
+            }
+            return finiteArgs(toVariants(args), type) && write(args);
+        };
+    }
+}
+
 void OscNamespace::refresh()
 {
     const QString sig = signature();
@@ -187,6 +205,7 @@ void OscNamespace::refresh()
     m_signature = sig;
     ++m_generation;
     build();
+    guardSetters();
 }
 
 const OscNode *OscNamespace::node(const QString &path) const
@@ -1364,102 +1383,87 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
 // Server
 // ---------------------------------------------------------------------------
 
-OscServer::OscServer(Engine *engine, QObject *parent)
-    : QObject(parent), m_e(engine), m_ns(engine), m_query(std::make_unique<pxs::QueryServer>(&m_ns.tree(), this)), m_listenTimer(this)
+OscServer::OscServer(Engine *engine, QObject *parent) : QObject(parent), m_e(engine), m_listenTimer(this)
 {
-    m_query->setBeforeAnswer([this] { m_ns.refresh(); });
-    connect(m_query.get(), &pxs::QueryServer::packetReceived, this, &OscServer::handlePacket);
-    QJsonObject extensions = pxs::convert::jsonObjectFromText(pxs::core::tree::defaultExtensionsJson());
-    extensions.insert("LISTEN", true);
-    extensions.insert("PATH_CHANGED", true);
-    m_query->setExtensions(extensions);
     m_listenTimer.setInterval(40);
     connect(&m_listenTimer, &QTimer::timeout, this, &OscServer::pushListened);
 }
 
 OscServer::~OscServer() { stop(); }
 
+// Made where the server runs: a pxs-core Tree is used on the thread that made it
+OscNamespace &OscServer::ns()
+{
+    if (!m_ns) m_ns = std::make_unique<OscNamespace>(m_e);
+    return *m_ns;
+}
+
 bool OscServer::start(quint16 oscPort, quint16 queryPort, const QString &name, bool announce, const QString &listen)
 {
     stop();
-    QHostAddress udpAddress(QHostAddress::AnyIPv4), tcpAddress(QHostAddress::Any);
+    pxs::core::net::ServiceOptions options;
+    options.oscPort = oscPort;
+    options.httpPort = queryPort;
     if (!listen.isEmpty()) {
         const QHostAddress a(listen);
         if (a.isNull()) {
             m_status = QStringLiteral("OSC: \"%1\" is not an address to listen on").arg(listen);
             return false;
         }
-        udpAddress = tcpAddress = a;
+        options.bindAddress = ss(listen);
         if (a.isLoopback()) announce = false; // nobody else could reach it
     }
-    m_udp = new QUdpSocket(this);
-    if (!m_udp->bind(udpAddress, oscPort)) {
-        const QString error = m_udp->errorString();
+    options.announce = announce;
+    OscNamespace &space = ns();
+    space.refresh();
+    const QString instance = announce ? QStringLiteral("%1 (%2)").arg(name, QHostInfo::localHostName().section('.', 0, 0)) : name;
+    m_loop = std::make_unique<pxs::core::net::Loop>();
+    m_service = std::make_unique<pxs::core::net::OscService>(*m_loop, space.tree(), ss(instance));
+    m_service->setBeforeAnswer([this] { ns().refresh(); });
+    m_service->received = [this](const osc::Message &m, int accepted) {
+        observe(m);
+        if (accepted > 0) {
+            m_e->noteInput(FrameTiming::Osc); // a value changed: how long until a frame has it
+            emit edited();
+        }
+    };
+    const bool opened = m_service->start(options);
+    // A taken port is replaced by a free one by the service: the operator asked for these ones
+    const bool taken = opened && ((oscPort && m_service->oscPort() != oscPort) || (queryPort && m_service->httpPort() != queryPort));
+    if (!opened || taken) {
+        const bool udp = !opened || (oscPort && m_service->oscPort() != oscPort);
         stop();
-        m_status = QStringLiteral("OSC: UDP port %1 unavailable (%2)").arg(oscPort).arg(error);
+        m_status = udp ? QStringLiteral("OSC: UDP port %1 unavailable").arg(oscPort)
+                       : QStringLiteral("OSCQuery: TCP port %1 unavailable").arg(queryPort);
         return false;
     }
-    connect(m_udp, &QUdpSocket::readyRead, this, &OscServer::onUdp);
-    m_query->setBindAddress(tcpAddress);
-    m_query->setName(name);
-    m_query->setOscPort(this->oscPort());
-    if (!m_query->start(queryPort)) {
-        const QString error = m_query->listenErrorString();
-        stop();
-        m_status = QStringLiteral("OSCQuery: TCP port %1 unavailable (%2)").arg(queryPort).arg(error);
-        return false;
-    }
-    m_query->setHostInfoMore(QJsonObject{{"WS_PORT", int(this->queryPort())}});
-    m_publishedGeneration = m_ns.generation();
+    m_pump = std::make_unique<pxs::LoopPump>(*m_loop);
+    m_pump->resync();
     m_listenTimer.start();
     m_status = QStringLiteral("OSC on UDP %1 · OSCQuery on http://%3:%2")
                    .arg(this->oscPort())
                    .arg(this->queryPort())
                    .arg(listen.isEmpty() ? QStringLiteral("<this machine>") : listen);
-    if (announce) {
-        m_mdns = new pxs::MdnsResponder(this);
-        const QString instance = QStringLiteral("%1 (%2)").arg(name, QHostInfo::localHostName().section('.', 0, 0));
-        connect(m_mdns, &pxs::MdnsResponder::logMessage, this, [this](const QString &message) {
-            m_status += QStringLiteral(" · ") + message;
-        });
-        m_mdns->start(instance, {{"_oscjson._tcp", this->queryPort()}, {"_osc._udp", this->oscPort()}});
-    }
     return true;
 }
 
 void OscServer::stop()
 {
-    delete m_mdns; // goodbye sent
-    m_mdns = nullptr;
     m_listenTimer.stop();
-    m_query->stop();
-    m_query->setOscPort(0);
-    m_query->setHostInfoMore(QJsonObject{{"WS_PORT", 0}});
-    delete m_udp;
-    m_udp = nullptr;
+    m_pump.reset();
+    m_service.reset(); // goodbye sent
+    m_loop.reset();
     m_status = QStringLiteral("OSC off");
 }
 
-bool OscServer::isRunning() const { return m_udp && m_query->isListening(); }
-quint16 OscServer::oscPort() const { return m_udp ? m_udp->localPort() : 0; }
-quint16 OscServer::queryPort() const { return m_query->port(); }
-
-void OscServer::onUdp()
-{
-    bool any = false;
-    while (m_udp && m_udp->hasPendingDatagrams()) {
-        const QNetworkDatagram d = m_udp->receiveDatagram();
-        std::vector<osc::Message> msgs;
-        if (!osc::decode(d.data(), msgs)) continue;
-        for (const osc::Message &m : msgs) any |= handleMessage(m);
-    }
-    if (any) emit edited();
-}
+bool OscServer::isRunning() const { return m_service && m_service->running(); }
+quint16 OscServer::oscPort() const { return isRunning() ? m_service->oscPort() : 0; }
+quint16 OscServer::queryPort() const { return isRunning() ? m_service->httpPort() : 0; }
 
 int OscServer::handlePacket(const QByteArray &packet)
 {
     std::vector<osc::Message> msgs;
-    if (!osc::decode(packet, msgs)) return 0;
+    if (!oscDecode(packet, msgs)) return 0;
     int n = 0;
     for (const osc::Message &m : msgs) n += handleMessage(m);
     if (n) emit edited();
@@ -1468,16 +1472,29 @@ int OscServer::handlePacket(const QByteArray &packet)
 
 bool OscServer::handleMessage(const osc::Message &m)
 {
+    observe(m);
+    OscNamespace &space = ns();
+    space.refresh();
+    const bool any = space.tree().apply(m) > 0;
+    if (any) m_e->noteInput(FrameTiming::Osc); // a value changed: how long until a frame has it
+    return any;
+}
+
+// What an OSC message is besides a write: a line of the log, an interaction's input
+void OscServer::observe(const osc::Message &message)
+{
+    const QString address = qs(message.address), types = qs(message.types);
+    const QVariantList values = oscArguments(message);
     // The Logs panel: written into its ring here (any thread, bounded), formatted only when it is shown
     if (EventLog::instance().wants(EventLog::OscIn)) {
         QStringList args;
-        for (const QVariant &arg : m.args) args << arg.toString();
-        const QString line = m.address + (args.isEmpty() ? QString() : QStringLiteral("  ") + args.join(QStringLiteral(", ")));
+        for (const QVariant &arg : values) args << arg.toString();
+        const QString line = address + (args.isEmpty() ? QString() : QStringLiteral("  ") + args.join(QStringLiteral(", ")));
         EventLog::instance().append(EventLog::OscIn, line);
         emit eventObserved(QStringLiteral("OSC IN"), line);
     }
     // NaN / infinity: neither an interaction's input nor a value of the show (it would stay there for good)
-    if (!finiteArgs(m.args, m.types)) return false;
+    if (!finiteArgs(values, types)) return;
     // A full OSC RGB(A) value must remain one Interaction event, so it can
     // drive a complete ISF color. Individual scalar arguments remain learnable.
     const auto numeric = [](const QVariant &a) {
@@ -1490,17 +1507,17 @@ bool OscServer::handleMessage(const osc::Message &m)
         default: return false;
         }
     };
-    for (int k = 0; k < m.args.size(); ++k) {
-        const QVariant &a = m.args[k];
+    for (int k = 0; k < values.size(); ++k) {
+        const QVariant &a = values[k];
         if (!numeric(a)) continue;
         // A time tag or a MIDI message is decoded as an integer, but it is not a value (a time tag is ~1e19)
-        if (k < m.types.size() && (m.types.at(k) == QLatin1Char('t') || m.types.at(k) == QLatin1Char('m'))) continue;
+        if (k < types.size() && (types.at(k) == QLatin1Char('t') || types.at(k) == QLatin1Char('m'))) continue;
         InteractionEvent event;
         event.source = InteractionSource::Osc;
-        event.address = m.address;
+        event.address = address;
         event.argument = k;
         event.value = a.metaType().id() == QMetaType::Bool ? (a.toBool() ? 1.0 : 0.0) : a.toDouble();
-        if (k < m.types.size() && m.types.at(k) == QLatin1Char('r')) {
+        if (k < types.size() && types.at(k) == QLatin1Char('r')) {
             // OSC type 'r': 0xRRGGBBAA, in network byte order.
             const quint32 rgba = quint32(a.toULongLong());
             for (int c = 0; c < 4; ++c)
@@ -1514,72 +1531,47 @@ bool OscServer::handleMessage(const osc::Message &m)
     // arguments rather than the OSC 'r' typetag. Publish a composite event
     // for argument zero *after* the scalar events; the other arguments still
     // work independently (and OSC Learn can still select them).
-    if ((m.args.size() == 3 || m.args.size() == 4) &&
-        std::all_of(m.args.cbegin(), m.args.cend(), numeric) &&
-        (m.types.isEmpty() ||
-         std::all_of(m.types.cbegin(), m.types.cend(), [](QChar tag) {
+    if ((values.size() == 3 || values.size() == 4) &&
+        std::all_of(values.cbegin(), values.cend(), numeric) &&
+        (types.isEmpty() ||
+         std::all_of(types.cbegin(), types.cend(), [](QChar tag) {
              return tag == QLatin1Char('f') || tag == QLatin1Char('d') ||
                     tag == QLatin1Char('i') || tag == QLatin1Char('h');
          }))) {
         InteractionEvent event;
         event.source = InteractionSource::Osc;
-        event.address = m.address;
+        event.address = address;
         event.argument = 0;
-        event.colorComponents = int(m.args.size());
+        event.colorComponents = int(values.size());
         // Four integer channels are often sent in 0..255 rather than 0..1.
-        const bool bytes = oscColorTupleIsBytes(m.args, event.colorComponents);
+        const bool bytes = oscColorTupleIsBytes(values, event.colorComponents);
         for (int c = 0; c < event.colorComponents; ++c)
-            event.color[size_t(c)] = std::clamp(m.args[c].toDouble() / (bytes ? 255.0 : 1.0), 0.0, 1.0);
+            event.color[size_t(c)] = std::clamp(values[c].toDouble() / (bytes ? 255.0 : 1.0), 0.0, 1.0);
         event.value = event.color[0];
         m_e->feedInteraction(event);
     }
-    // One writer per value: an address an enabled OSC interaction listens on belongs to that interaction. Its own
-    // chain (ranges, Map alpha, pick-up…) decides what reaches the show, the native value of the same address is not
-    // also written directly (the direct write would land first, and an alpha of 0 would stay).
-    if (m_e->oscAddressClaimed(m.address)) {
-        m_e->noteInput(FrameTiming::Osc); // its interaction writes it at the next frame
-        return false;
-    }
-    m_ns.refresh();
-    static const QString kPattern = QStringLiteral("*?[]{}");
-    bool pattern = false;
-    for (QChar c : m.address) pattern |= kPattern.contains(c);
-    QStringList targets;
-    if (pattern) {
-        for (const QString &p : m_ns.paths())
-            if (osc::match(m.address, p)) targets << p;
-    } else {
-        targets << m.address;
-    }
-    bool any = false;
-    for (const QString &p : targets) {
-        const OscNode *n = m_ns.node(p);
-        if (!n || !(n->access & 2) || !n->set) continue;
-        if (!finiteArgs(m.args, fromUtf8(n->type))) continue; // a number written as text: "nan", "inf"
-        any |= n->set(toValues(m.args));
-    }
-    if (any) m_e->noteInput(FrameTiming::Osc); // a value changed: how long until a frame has it
-    return any;
 }
 
 QByteArray OscServer::httpGet(const QString &target, int *status)
 {
-    const auto answer = m_query->answer(QStringLiteral("GET"), target.toUtf8());
+    OscNamespace &space = ns();
+    space.refresh();
+    pxs::core::oscquery::ServerSettings settings;
+    settings.info.name = "NyxMap";
+    settings.info.oscPort = oscPort();
+    const auto answer = pxs::core::oscquery::answer(space.tree(), settings, "GET", ss(target));
     *status = answer.status;
-    return answer.body;
+    return QByteArray::fromStdString(answer.body);
 }
 
 void OscServer::pushListened()
 {
-    if (!m_query->webSocketCount()) return;
-    m_ns.refresh();
-    if (m_ns.generation() != m_publishedGeneration) {
-        m_publishedGeneration = m_ns.generation();
-        m_query->broadcast(QByteArrayLiteral("{\"COMMAND\":\"PATH_CHANGED\",\"DATA\":\"/\"}"));
-    }
-    const QStringList sent = m_query->pollSubscriptions();
+    if (!isRunning()) return;
+    ns().refresh(); // the tree follows the show: its observers tell the clients what appeared or went
+    const std::vector<std::string> sent = m_service->pollSubscriptions();
     if (EventLog::instance().wants(EventLog::OscOut)) {
-        for (const QString &address : sent) {
+        for (const std::string &each : sent) {
+            const QString address = qs(each);
             EventLog::instance().append(EventLog::OscOut, address);
             emit eventObserved(QStringLiteral("OSC OUT"), address);
         }

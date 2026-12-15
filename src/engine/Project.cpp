@@ -383,7 +383,15 @@ QJsonObject Engine::layerToJson(Layer &l, const QString &projectDir) const
     if (l.sonificationViewport) o["sonification_viewport"] = QString::number(l.sonificationViewport);
     if (!l.anims.empty()) {
         QJsonArray anims;
-        for (const Animation &a : l.anims) anims.append(layerAnimToJson(a));
+        for (const Animation &a : l.anims) {
+            QJsonObject saved = layerAnimToJson(a);
+            if (a.tracks.empty()) continue;
+            if (const auto view = l.animViews.find(qs(a.tracks.front().path)); view != l.animViews.end()) {
+                if (view->second.pinned) saved["pinned"] = true;
+                if (view->second.folded) saved["folded"] = true;
+            }
+            anims.append(saved);
+        }
         o["anims"] = anims;
     }
     return o;
@@ -678,12 +686,17 @@ void Engine::loadLayerAnims(Layer &layer, const QJsonArray &anims)
 {
     Layer *l = &layer;
     l->anims.clear();
+    l->animViews.clear();
     for (const QJsonValue &v : anims) {
         const Animation a = layerAnimFromJson(v.toObject(), l->id);
-        const QString &param = a.tracks.front().param;
-        const bool twice = std::any_of(l->anims.begin(), l->anims.end(), [&](const Animation &x) { return x.tracks.front().param == param; });
-        if (!param.isEmpty() && !twice) l->anims.push_back(a);
+        const std::string &param = a.tracks.front().path;
+        const bool twice = std::any_of(l->anims.begin(), l->anims.end(), [&](const Animation &x) { return x.tracks.front().path == param; });
+        if (param.empty() || twice) continue;
+        l->anims.push_back(a);
+        const LayerAnimView view{v.toObject().value("pinned").toBool(false), v.toObject().value("folded").toBool(false)};
+        if (view.pinned || view.folded) l->animViews[qs(param)] = view;
     }
+
     for (Animation &a : l->anims)
         if (a.tracks.front().enabled) startLayerAnim(a);
 }
@@ -811,8 +824,8 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
             root["interaction_groups"] = groups;
         }
         root["interaction_graph"] = m_interactionGraph.toJson();
-        root["sequences"] = m_sequencer->toJson();
-        if (const QJsonArray profiles = m_sequencer->profilesToJson(); !profiles.isEmpty()) root["timing_profiles"] = profiles;
+        // The sequences and their timing profiles: one document (pxs-core's)
+        root["sequences"] = QJsonDocument::fromJson(QByteArray::fromStdString(m_sequencer->toJson())).object();
         root["clock"] = m_beatClock.toJson();
         if (!m_controls.empty()) root["controls"] = controlsJson();
         root["current_sequence"] = m_sequencer->current();
@@ -1145,8 +1158,9 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
             if (!p.id) p.id = m_nextPresetId++;
         normalizeLibraryTree(); // the snapshots and the presets are in: each once, in the tree's order
         animationsFromJson(root.value("timelines").toArray());
-        m_sequencer->fromJson(root.value("sequences").toArray(), root.value("current_sequence").toInt(0));
-        m_sequencer->profilesFromJson(root.value("timing_profiles").toArray());
+        if (!m_sequencer->fromJson(QJsonDocument(root.value("sequences").toObject()).toJson(QJsonDocument::Compact).toStdString(),
+                                   root.value("current_sequence").toInt(0)))
+            m_sequencer->clear();
         m_beatClock.fromJson(root.value("clock").toObject());
         m_sequencer->setStartupSequence(root.value("startup_sequence").toInt(-1));
         m_sequencer->setStartupStep(root.value("startup_step").toInt(0));

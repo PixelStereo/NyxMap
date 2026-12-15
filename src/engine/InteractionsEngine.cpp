@@ -526,18 +526,18 @@ void Engine::makeInteractionParams()
         // (a Remap's: its In shown in the source's, its Out in the target's)
         double sLo = 0, sHi = 1, tLo = 0, tHi = 1;
         if (it.source == InteractionSource::Internal) {
-            if (const Parameter *p = lookup(it.sourceLayer, it.sourceParam); p && p->isNumber()) {
+            if (const Parameter *p = lookup(it.sourceHolder, it.sourcePath); p && p->isNumber()) {
                 sLo = p->info().min;
                 sHi = p->info().max;
             }
         }
         if (it.source == InteractionSource::Device) {
-            const auto device = m_deviceInputParams.find(it.sourceLayer);
+            const auto device = m_deviceInputParams.find(it.sourceHolder);
             if (device != m_deviceInputParams.end())
                 for (const auto &p : device->second)
-                    if (p.path == it.sourceParam) { sLo = p.min; sHi = p.max; break; }
+                    if (p.path == it.sourcePath) { sLo = p.min; sHi = p.max; break; }
         }
-        if (const Parameter *p = lookup(root.layer, root.xyInputs.empty() ? root.param : root.param + (axis ? "/y" : "/x")); p && p->isNumber()) {
+        if (const Parameter *p = lookup(root.holder, root.xyInputs.empty() ? root.path : root.path + (axis ? "/y" : "/x")); p && p->isNumber()) {
                 tLo = p->info().min;
                 tHi = p->info().max;
             }
@@ -545,7 +545,7 @@ void Engine::makeInteractionParams()
         // Only what is in play for this interaction: the settings of its kind of source, its chain (a Mapping's, not an
         // Action's), the alpha of a whole color target
         const bool mapping = !it.isAction();
-        const bool wholeColor = !lookup(root.layer, root.param) && lookup(root.layer, root.param + QStringLiteral("/r"));
+        const bool wholeColor = !lookup(root.holder, root.path) && lookup(root.holder, root.path + QStringLiteral("/r"));
         flag(QStringLiteral("enable"), QStringLiteral("On"), true, [](Interaction &x) -> bool & { return x.enabled; });
         if (mapping)
             number(QStringLiteral("master"), QStringLiteral("Master Level"), 0, 1, 1, [](Interaction &x) -> double & { return x.master; })
@@ -699,12 +699,12 @@ void Engine::makeInteractionParams()
         if (it.source == InteractionSource::Osc)
         whole(QStringLiteral("source/osc/argument"), QStringLiteral("OSC Argument"), 0, 63, 0, [](Interaction &x) -> int & { return x.oscArgument; });
         text(QStringLiteral("source/internal"), QStringLiteral("Follows"),
-             [valueRef](const Interaction &x) { return valueRef(x.sourceLayer, x.sourceParam); },
-             [parseRef](Interaction &x, const QString &v) { parseRef(v, &x.sourceLayer, &x.sourceParam); });
+             [valueRef](const Interaction &x) { return valueRef(x.sourceHolder, x.sourcePath); },
+             [parseRef](Interaction &x, const QString &v) { parseRef(v, &x.sourceHolder, &x.sourcePath); });
         if (it.source == InteractionSource::Device)
             text(QStringLiteral("source/device"), QStringLiteral("Device address"),
-                 [valueRef](const Interaction &x) { return valueRef(x.sourceLayer, x.sourceParam); },
-                 [parseRef](Interaction &x, const QString &v) { parseRef(v, &x.sourceLayer, &x.sourceParam); });
+                 [valueRef](const Interaction &x) { return valueRef(x.sourceHolder, x.sourcePath); },
+                 [parseRef](Interaction &x, const QString &v) { parseRef(v, &x.sourceHolder, &x.sourcePath); });
         if (it.source == InteractionSource::Audio)
         number(QStringLiteral("source/audio/low"),QStringLiteral("Audio Low Hz"),20,20000,20,[](Interaction &x)->double &{return x.audioLow;}).limits(20,20000);
         if (it.source == InteractionSource::Audio)
@@ -719,7 +719,7 @@ void Engine::makeInteractionParams()
         if (it.source == InteractionSource::Audio)
         choice(QStringLiteral("source/audio/input"),QStringLiteral("Audio Source"),{QStringLiteral("program"),QStringLiteral("input")},
             [](const Interaction &x){return x.audioInput?1:0;},[](Interaction &x,int k){x.audioInput=k==1;});
-        text(QStringLiteral("target"), QStringLiteral("Target"), [valueRef](const Interaction &x) { return valueRef(x.layer, x.param); },
+        text(QStringLiteral("target"), QStringLiteral("Target"), [valueRef](const Interaction &x) { return valueRef(x.holder, x.path); },
              [this, parseRef, axis](Interaction &x, const QString &v) {
                  if (axis) return; // the Y chain shares the root target
                  quint64 layer = 0;
@@ -744,8 +744,8 @@ namespace {
 const QString kFollowName = QStringLiteral("Follow Timecode");
 bool isFollow(const Interaction &it, quint64 media)
 {
-    return it.layer == media && it.param == QLatin1String("time") && it.name == kFollowName && it.source == InteractionSource::Internal &&
-           it.sourceParam == QLatin1String("tc/time");
+    return it.holder == media && it.path == QLatin1String("time") && it.name == kFollowName && it.source == InteractionSource::Internal &&
+           it.sourcePath == QLatin1String("tc/time");
 }
 } // namespace
 
@@ -762,10 +762,10 @@ std::vector<Interaction> Engine::withTimecodeFollow(std::vector<Interaction> lis
     if (duration <= 0) return list;
     Interaction it = Interaction::made(InteractionSource::Internal);
     it.name = kFollowName;
-    it.sourceLayer = timecode;
-    it.sourceParam = QStringLiteral("tc/time");
-    it.layer = media;
-    it.param = QStringLiteral("time");
+    it.sourceHolder = timecode;
+    it.sourcePath = QStringLiteral("tc/time");
+    it.holder = media;
+    it.path = QStringLiteral("time");
     it.takeover = Takeover::Jump;
     // One frame short of the end: at the very end a looping media is back at its start, and the last frame is what is to be held
     const double last = std::max(0.0, duration - 0.04);
@@ -777,7 +777,7 @@ std::vector<Interaction> Engine::withTimecodeFollow(std::vector<Interaction> lis
 std::optional<Engine::TimecodeFollow> Engine::timecodeFollowed(quint64 media) const
 {
     for (const Interaction &it : interactions())
-        if (isFollow(it, media) && !it.filters.empty()) return TimecodeFollow{it.sourceLayer, it.filters.front().a};
+        if (isFollow(it, media) && !it.filters.empty()) return TimecodeFollow{it.sourceHolder, it.filters.front().a};
     return std::nullopt;
 }
 
@@ -803,7 +803,11 @@ bool EngineInteractionHost::writable(std::uint64_t holder) const { return m_e.ho
 void EngineInteractionHost::written(std::uint64_t holder, const std::string &path) { m_e.written(holder, qs(path)); }
 bool EngineInteractionHost::writeOutput(const std::string &path, double value, bool action) { return m_e.writeOutput(qs(path), value, action); }
 bool EngineInteractionHost::rewritesEachFrame(const std::string &path) const { return m_e.rewritesEachFrame(qs(path)); }
-void EngineInteractionHost::runConsequence(const pxs::core::interaction::Consequence &c, double sourceValue) { m_e.runConsequence(c, sourceValue); }
+void EngineInteractionHost::runConsequence(const pxs::core::interaction::Consequence &c, double sourceValue)
+{
+    if (!c.sendsOsc() && m_e.runConsequence(c, sourceValue)) return;
+    Host::runConsequence(c, sourceValue); // sends the OSC
+}
 void EngineInteractionHost::sendOsc(const pxs::core::interaction::Consequence &c, double sourceValue) { m_e.sendOsc(c, sourceValue); }
 double EngineInteractionHost::audioBand(bool input, double low, double high) { return m_e.audioBand(input, low, high); }
 double EngineInteractionHost::audioLevel(bool input) { return m_e.audioLevel(input); }

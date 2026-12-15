@@ -653,7 +653,7 @@ void Engine::recallPresetCopy(Preset p)
                 return std::any_of(p.animations.begin(), p.animations.end(), [&](const Animation &animation) {
                     if (animation.tracks.empty()) return false;
                     const auto &track = animation.tracks.front();
-                    return track.layer == savedLayerId && track.drives(path);
+                    return track.holder == savedLayerId && track.drives(path);
                 });
             };
             bool changed = false;
@@ -661,17 +661,17 @@ void Engine::recallPresetCopy(Preset p)
                 if (animation.tracks.empty() || !animation.tracks.front().enabled) continue;
                 auto &track = animation.tracks.front();
                 const auto missing = [&](const QString &path) {
-                    return (owned.contains(path) || owned.contains(track.param)) && !saved(path);
+                    return (owned.contains(path) || owned.contains(track.path)) && !saved(path);
                 };
                 if (track.isPoint()) {
                     for (auto &axis : track.axes) {
-                        if (!axis.enabled || !missing(axis.param)) continue;
+                        if (!axis.enabled || !missing(axis.path)) continue;
                         axis.enabled = false;
                         changed = true;
                     }
-                    if (track.drivenParams().isEmpty()) track.enabled = false;
+                    if (track.drivenPaths().isEmpty()) track.enabled = false;
                 } else {
-                    const auto paths = track.drivenParams();
+                    const auto paths = track.drivenPaths();
                     if (std::any_of(paths.begin(), paths.end(), missing)) {
                         track.enabled = false;
                         changed = true;
@@ -705,22 +705,22 @@ void Engine::recallPresetCopy(Preset p)
         if (a.tracks.empty()) continue;
         Lock lock(&m_mutex); // preserve unrelated clocks across the read/replace
         const auto &target = a.tracks.front();
-        const quint64 layerId = target.layer;
+        const quint64 layerId = target.holder;
         const int idx = indexOfId(layerId);
         if (idx < 0 || isLocked(idx)) continue;
         auto current = layerAnims(layerId);
-        const auto paths = target.drivenParams();
+        const auto paths = target.drivenPaths();
         if (!target.isPoint()) for (auto &other : current) {
             if (other.tracks.empty() || !other.tracks.front().isPoint()) continue;
             for (auto &axis : other.tracks.front().axes)
-                if (paths.contains(axis.param)) axis.enabled = false;
+                if (paths.contains(axis.path)) axis.enabled = false;
         }
         current.erase(std::remove_if(current.begin(), current.end(), [&](const Animation &other) {
-            return !other.tracks.empty() && other.tracks.front().param != target.param &&
+            return !other.tracks.empty() && other.tracks.front().path != target.path &&
                    std::any_of(paths.begin(), paths.end(), [&](const QString &path) { return other.tracks.front().drives(path); });
         }), current.end());
         const auto same = std::find_if(current.begin(), current.end(), [&](const Animation &other) {
-            return !other.tracks.empty() && other.tracks.front().param == target.param;
+            return !other.tracks.empty() && other.tracks.front().path == target.path;
         });
         if (same == current.end()) current.push_back(a);
         else *same = a;
@@ -845,7 +845,7 @@ QJsonArray Engine::captureLayers(bool withAnimated) const
             QJsonObject params = o.value("params").toObject();
             for (const Animation &an : m_layers[size_t(i)]->anims)
                 for (const pxanim::Track &t : an.tracks)
-                    for (const QString &path : t.drivenParams()) params.remove(path);
+                    for (const QString &path : t.drivenPaths()) params.remove(path);
             o["params"] = params;
         }
         o["included"] = true;
@@ -951,7 +951,7 @@ void Engine::restoreRecallLayers(const QJsonArray &states)
         for (const QJsonValue &entry : state.value("anims").toArray()) {
             const QJsonObject saved = entry.toObject();
             Animation a = layerAnimFromJson(saved, id);
-            if (a.tracks.empty() || a.tracks.front().param.isEmpty()) continue;
+            if (a.tracks.empty() || a.tracks.front().path.isEmpty()) continue;
             a.state = animStateFromJson(saved);
             a.clock = saved.value("_undo_clock").toDouble(saved.value("clock").toDouble());
             a.oscillatorOffset = saved.value("_undo_oscillator_offset").toDouble();
@@ -1166,15 +1166,15 @@ void Engine::recallLayerAnims(Layer &l, const QJsonArray &stored)
     for (const QJsonValue &v : stored) {
         const QJsonObject o = v.toObject();
         Animation a = layerAnimFromJson(o, l.id);
-        if (a.tracks.empty() || a.tracks.front().param.isEmpty() || want.contains(a.tracks.front().param)) continue;
-        want.insert(a.tracks.front().param, o);
+        if (a.tracks.empty() || a.tracks.front().path.isEmpty() || want.contains(a.tracks.front().path)) continue;
+        want.insert(a.tracks.front().path, o);
         next.push_back(a);
     }
     for (const Animation &a : l.anims)
-        if (!a.tracks.empty() && !want.contains(a.tracks.front().param)) next.push_back(a);
+        if (!a.tracks.empty() && !want.contains(a.tracks.front().path)) next.push_back(a);
     assignLayerAnims(l, next);
     for (Animation &a : l.anims) {
-        const QString &param = a.tracks.front().param;
+        const QString &param = a.tracks.front().path;
         const auto it = want.constFind(param);
         const pxtime::State to = it == want.constEnd() ? pxtime::State::Stopped : animStateFromJson(it.value());
         if (to == a.state && to != pxtime::State::Paused) continue;
@@ -1501,7 +1501,7 @@ void Engine::applyLayers(const QJsonArray &layers, double fade, bool hideOthers)
 // affected layer/transition/animation state is protected by the engine mutex.
 void Engine::stopShowPlayback()
 {
-    m_sequencer->stopAll();
+    onSequencer([](auto &sq) { sq.stopAll(); });
     Lock lk(&m_mutex);
     m_emergencyHeld = true;
     updateTimeScale();
@@ -2250,11 +2250,11 @@ bool Engine::snapshotMatches(quint64 id, QString *reason) const
     auto collect = [&](const Animation &animation) {
         if (animation.state == pxtime::State::Stopped) return;
         for (const auto &track : animation.tracks) if (track.enabled)
-            for (const auto &path : track.drivenParams()) driven.insert({track.layer, path});
+            for (const auto &path : track.drivenPaths()) driven.insert({track.holder, path});
     };
     for (const auto &animation : m_animations) collect(animation);
     for (const auto &layer : m_layers) for (const auto &animation : layer->anims) collect(animation);
-    for (const auto &interaction : m_interactions) if (interaction.enabled) driven.insert({interaction.layer, interaction.param});
+    for (const auto &interaction : m_interactions) if (interaction.enabled) driven.insert({interaction.holder, interaction.path});
     auto isDriven = [&](quint64 layer, const QString &path) {
         if (driven.count({layer, path})) return true;
         for (const auto &[owner, group] : driven)

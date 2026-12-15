@@ -134,9 +134,9 @@ bool Engine::timeHasDriver(const Layer &l) const
             if (!a.tracks.empty() && a.tracks.front().drives(QStringLiteral("time"))) return true;
     for (const Animation &a : m_animations)
         for (const pxanim::Track &t : a.tracks)
-            if (t.layer == l.id && t.drives(QStringLiteral("time"))) return true;
+            if (t.holder == l.id && t.drives(QStringLiteral("time"))) return true;
     for (const Interaction &it : m_interactions)
-        if (it.enabled && it.layer == l.id && it.drives(QStringLiteral("time"))) return true;
+        if (it.enabled && it.holder == l.id && it.drives(QStringLiteral("time"))) return true;
     return false;
 }
 
@@ -294,25 +294,24 @@ std::vector<Engine::LayerUse> Engine::layerUses(quint64 id) const
         if (l->sceneEnvironment == id) add(QStringLiteral("environment"));
         if (l->lightLookAt == id) add(QStringLiteral("what is looked at by the light"));
         for (const Animation &a : l->anims)
-            if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.layer == id; })) add(QStringLiteral("animated by “%1”").arg(a.name));
+            if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.holder == id; })) add(QStringLiteral("animated by “%1”").arg(a.name));
     }
     const auto other = [&](const QString &what) { uses.push_back({0, what, false}); };
     const std::function<bool(const Interaction &)> involves = [&](const Interaction &it) {
-        if (it.layer == id || it.sourceLayer == id) return true;
+        if (it.holder == id || it.sourceHolder == id) return true;
         for (const auto *list : {&it.onTrue, &it.onFalse})
             for (const InteractionConsequence &c : *list)
-                if (c.layer == id) return true;
+                if (c.holder == id) return true;
         return std::any_of(it.xyInputs.begin(), it.xyInputs.end(), involves);
     };
     for (const Interaction &it : m_interactions)
         if (involves(it)) other(QStringLiteral("interaction “%1”").arg(it.label()));
     for (const Animation &a : m_animations)
-        if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.layer == id; })) other(QStringLiteral("timeline “%1”").arg(a.name));
+        if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.holder == id; })) other(QStringLiteral("timeline “%1”").arg(a.name));
     for (const Preset &p : m_presets)
         if (std::any_of(p.values.begin(), p.values.end(), [&](const PresetValue &v) { return v.layer == id; })) other(QStringLiteral("preset “%1”").arg(p.name));
-    for (int i = 0; i < m_sequencer->count(); ++i) {
-        const Sequencer::Sequence sequence = m_sequencer->sequence(i);
-        if (sequence.clockLayer == id) other(QStringLiteral("clock of the sequence “%1”").arg(sequence.name));
+    for (const SequencesView::Item &item : sequences()->items) {
+        if (item.sequence.clockLayer == id) other(QStringLiteral("clock of the sequence “%1”").arg(qs(item.sequence.name)));
     }
     return uses;
 }
@@ -1176,19 +1175,10 @@ QJsonObject Engine::frameTimingJson() const
     // The pace the render keeps: the frame rate asked, else the output window's screen, else the main screen's
     const double rate = effectiveRender().frameRate;
     o["main_screen_hz"] = screenRefreshRate();
-    // How late the cue clock fired the steps (after their pre-wait, or the GO of the step before)
-    const Sequencer::CueTiming ct = m_sequencer->cueTiming();
-    auto r2 = [](double ms) { return std::round(ms * 100.0) / 100.0; };
-    o["cue_late"] = QJsonObject{{"count", double(ct.fired)}, {"last_ms", r2(ct.last * 1e3)}, {"max_ms", r2(ct.max * 1e3)},
-                                {"mean_ms", r2(ct.fired ? ct.total / double(ct.fired) * 1e3 : 0)},
-                                {"p99_ms", r2(ct.percentile(0.99) * 1e3)}};
-    // Cue clock execution time (not timer scheduling lateness). These values
-    // let operators distinguish a slow Undo capture from a slow source/fade
-    // application, even when the clock itself fires exactly on time.
-    const Sequencer::CueWorkTiming work = m_sequencer->cueWorkTiming();
-    o["cue_capture"] = work.capture.json();
-    o["cue_recall"] = work.recall.json();
-    o["cue_execution"] = work.total.json();
+    // How late the steps fired (after their pre-wait, or the GO of the step before), and how long their recalls took
+    const auto cues = sequences();
+    o["cue_late"] = histogramJson(cues->late);
+    o["cue_recall"] = histogramJson(cues->recall);
     // Each output window: its screen's rate, the pictures shown, and those not shown by cause
     QJsonArray outs;
     double paceHz = rate > 0 ? rate : 0;
@@ -1213,7 +1203,7 @@ QJsonObject Engine::frameTimingJson() const
 void Engine::resetFrameTiming()
 {
     m_frameTiming.reset();
-    m_sequencer->resetCueTiming(); // the OSC timing reset must reset every reported cue histogram too
+    onSequencer([this](auto &sq) { sq.resetTiming(); refreshSequences(false); }); // the OSC timing reset clears the cue histograms too
     m_outputsDropped = 0;
 }
 

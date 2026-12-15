@@ -34,6 +34,8 @@
 
 #include <pxs/Convert.h>
 #include <pxs/core/osc/codec.h>
+#include <pxs/LoopPump.h>
+#include <pxs/core/net/server.h>
 #include <pxs/core/oscquery/description.h>
 #include <pxs/core/tree/model.h>
 #include <pxs/core/tree/parameter.h>
@@ -41,7 +43,6 @@
 #include "OscQt.h"
 
 class Engine;
-class QUdpSocket;
 
 // One node of the namespace (container or method): a pxs-core node, which says what OSCQuery says (type, access, range,
 // description) and how to read and write the value (get, set)
@@ -93,6 +94,7 @@ public:
 
 private:
     void build();
+    void guardSetters(); // every write of the namespace is checked
     void complete(); // the range and default of the numbers that were not declared where they are made
     void addShowControl();
     OscNode &add(const QString &path, const QString &type, int access, const QString &description);
@@ -136,15 +138,15 @@ signals:
     void eventObserved(const QString &channel, const QString &message);
 
 private:
-    void onUdp();
+    void observe(const osc::Message &m);
+    OscNamespace &ns();
     void pushListened();
 
     Engine *m_e;
-    OscNamespace m_ns;
-    QUdpSocket *m_udp = nullptr;
-    std::unique_ptr<pxs::QueryServer> m_query;
+    std::unique_ptr<OscNamespace> m_ns;
+    std::unique_ptr<pxs::core::net::Loop> m_loop; // outlives the service and the pump, which use it
+    std::unique_ptr<pxs::core::net::OscService> m_service;
+    std::unique_ptr<pxs::LoopPump> m_pump;
     QTimer m_listenTimer;
     QString m_status;
-    int m_publishedGeneration = 0;
-    pxs::MdnsResponder *m_mdns = nullptr;
 };

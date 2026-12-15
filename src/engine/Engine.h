@@ -64,6 +64,8 @@ class RhiRenderer;
 class QOffscreenSurface;
 class QSurface;
 class QThread;
+class QTimer;
+class EngineSequencerHost;
 class QWindow;
 
 namespace pxs::midi {
@@ -704,6 +706,8 @@ public:
     int layerAnimIndex(quint64 layer, const QString &param) const;      // its place in the list (-1: none)
     // How its card is shown (pinned at the top of the Anim tab, folded): saved, not an edit (setLayerAnims keeps them)
     void setLayerAnimView(quint64 layer, const QString &param, bool pinned, bool folded);
+    LayerAnimView layerAnimView(quint64 layer, const QString &param) const;
+
     // Its transport (as controlAnimation; LoopMode takes `loop` and `repeat`)
     void controlLayerAnim(quint64 layer, const QString &param, pxtime::Action action, double time = 0,
                           pxtime::Loop loop = pxtime::Loop::Loop, int repeat = 0);
@@ -748,7 +752,15 @@ public:
     // The show's musical clock (tempo, bar, position in beats): steps counted in beats and quantized (Sequencer), OSC /clock
     BeatClock &beatClock() { return m_beatClock; }
     const BeatClock &beatClock() const { return m_beatClock; }
-    static std::unique_ptr<SequencerHost> makeSequencerHost(Engine &e);
+    // The sequences as of their last change, for the threads that are not the engine's (Sequencer.h)
+    std::shared_ptr<const SequencesView> sequences() const;
+    void onSequencer(std::function<void(pxs::core::sequence::Sequencer &)> command); // on the engine's thread (any thread)
+    // Who recalls what a cue fires, when not the engine itself (the interface: undoable)
+    void setCueRecallers(std::function<void(int snapshot, const StepFade &)> snapshot, std::function<void(int preset, const StepFade &)> preset)
+    {
+        m_cueSnapshotRecaller = std::move(snapshot);
+        m_cuePresetRecaller = std::move(preset);
+    }
     Sequencer &sequencer() { return *m_sequencer; }
     const Sequencer &sequencer() const { return *m_sequencer; }
     // A snapshot's action: its longest time (the fade, and the times of its own values)
@@ -1102,6 +1114,8 @@ private:
     friend class RhiRenderer;
     friend class Sequencer;
     friend class EngineSequencerHost;
+    void makeSequencer();
+    void refreshSequences(bool definitions);
 
     struct Garbage; // detached resources, released in the render thread
     void makeCurrent();
@@ -1380,7 +1394,12 @@ private:
     std::atomic<quint64> m_controlsRevision{0}; // read by the remote's thread
     ShowControl *controlLocked(quint64 id);
     void remapControlKeys(const QHash<QString, QString> &keys); // lock held
-    std::unique_ptr<SequencerHost> m_sequencerHost; // what the sequencer asks of the engine (Engine.cpp)
+    std::unique_ptr<EngineSequencerHost> m_sequencerHost; // what the sequencer asks of the engine (Engine.cpp)
+    std::function<void(int, const StepFade &)> m_cueSnapshotRecaller, m_cuePresetRecaller;
+    mutable std::mutex m_sequencesMutex;
+    std::shared_ptr<const SequencesView> m_sequences;
+    QTimer *m_sequencesTimer = nullptr;
+    quint64 m_sequencesRevision = 0;
     Sequencer *m_sequencer = nullptr; // a child QObject
     std::atomic<bool> m_fadesManual{false};
     void attachAudio(Layer &l, std::shared_ptr<AudioStream> s);

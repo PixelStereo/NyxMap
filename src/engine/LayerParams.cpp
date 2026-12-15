@@ -62,7 +62,7 @@ quint64 keyOf(const Layer &l)
     for (const auto &a : l.anims)
         if (!a.tracks.empty()) {
             const auto &t = a.tracks.front();
-            mix(qHash(t.param));
+            mix(qHash(t.path));
             mix(t.axes.size());
             auto filters = [&](const pxanim::Track &track) {
                 mix(track.filters.size());
@@ -1145,10 +1145,10 @@ const std::vector<Parameter *> &Layer::parameters()
     for (const auto &animation : anims)
         if (!animation.tracks.empty()) {
             const auto &root = animation.tracks.front();
-            const QString target = root.param;
+            const QString target = root.path;
             auto findAnimation = [self, target]() -> Animation * {
                 for (auto &a : self->anims)
-                    if (!a.tracks.empty() && a.tracks.front().param == target) return &a;
+                    if (!a.tracks.empty() && a.tracks.front().path == target) return &a;
                 return nullptr;
             };
             const QString transport = animationDriverPrefix(target);
@@ -1170,7 +1170,7 @@ const std::vector<Parameter *> &Layer::parameters()
             for (int axis = -1; axis < int(root.axes.size()); ++axis) {
                 if (root.isPoint() && axis < 0) continue;
                 const auto &track = axis < 0 ? root : root.axes[size_t(axis)];
-                if (track.flags()) continue;
+                if (track.isEvents()) continue;
                 const QString prefix = animationDriverPrefix(target, axis);
                 const QString title =
                     QStringLiteral("Animation › %1%2 › ").arg(target, axis < 0 ? QString() : (axis ? " Y" : " X"));
@@ -1191,8 +1191,8 @@ const std::vector<Parameter *> &Layer::parameters()
                     double lo, hi, def;
                 };
                 const Field fields[] = {{"period", "Period (s)", &pxanim::Track::period, .01, 10, 1},
-                                        {"center", "Center", &pxanim::Track::center, lo, hi, (lo + hi) / 2},
-                                        {"amplitude", "Amplitude", &pxanim::Track::amplitude, 0, span, span / 2},
+                                        {"center", "Center", &pxanim::Track::oscillator.center, lo, hi, (lo + hi) / 2},
+                                        {"amplitude", "Amplitude", &pxanim::Track::oscillator.amplitude, 0, span, span / 2},
                                         {"phase", "Phase", &pxanim::Track::phase, 0, 1, 0}};
                 for (const auto &field : fields)
                     num(

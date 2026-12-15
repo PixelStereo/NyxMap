@@ -23,7 +23,8 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
 {
     // What they are made from: the ids and names of what they act on (a hash: asked for at each frame an Internal
     // interaction follows one of them, without building anything)
-    quint64 key = m_sequencer->revision();
+    const auto sequences = this->sequences();
+    quint64 key = sequences->revision;
     auto mix = [&key](quint64 tag, quint64 id, const QString &name) {
         key = (key ^ (tag + id * 0x9e3779b97f4a7c15ULL)) * 0x100000001b3ULL;
         key ^= qHash(name, size_t(id));
@@ -32,7 +33,7 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
     for (const Preset &p : m_presets) mix(2, p.id, p.name);
     for (const Animation &a : m_animations) {
         mix(3, a.id, a.name);
-        for (size_t k = 0; k < a.tracks.size(); ++k) mix(7, a.id * 64 + k, a.tracks[k].param + (a.tracks[k].oscillator ? QStringLiteral("~") : QString()));
+        for (size_t k = 0; k < a.tracks.size(); ++k) mix(7, a.id * 64 + k, a.tracks[k].path + (a.tracks[k].oscillator ? QStringLiteral("~") : QString()));
     }
     key = (key ^ (m_controlsRevision + 0x51ed270b)) * 0x100000001b3ULL; // the controls' definitions
     if (key == m_showParamsKey && !m_showParams.empty()) return m_showParams;
@@ -79,21 +80,21 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
               }));
 
     // Stop All: the waits of every sequence, every timeline and play. GO, GO Back and Stop belong to each sequence (below)
-    action("show/stop_all", "Composition › Stop All", QStringLiteral("stop all"), [this] { m_sequencer->stopAll(); });
+    action("show/stop_all", "Composition › Stop All", QStringLiteral("stop all"), [this] { onSequencer([](auto &sq) { sq.stopAll(); }); });
 
     // Each sequence, whatever is selected
-    for (int i = 0; i < m_sequencer->count(); ++i) {
-        const quint64 id = m_sequencer->sequenceId(i);
+    for (int i = 0; i < sequences->count(); ++i) {
+        const quint64 id = sequences->items[std::size_t(i)].id;
         const QString base = QStringLiteral("sequence/%1/").arg(id);
-        const QString cat = QStringLiteral("Sequence · %1 › ").arg(named(m_sequencer->sequence(i).name, i + 1));
-        action(base + "go", cat + "GO", QStringLiteral("sequence %1 go").arg(id), [this, id] { m_sequencer->goById(id); });
+        const QString cat = QStringLiteral("Sequence · %1 › ").arg(named(qs(sequences->items[std::size_t(i)].sequence.name), i + 1));
+        action(base + "go", cat + "GO", QStringLiteral("sequence %1 go").arg(id), [this, id] { onSequencer([id](auto &sq) { sq.goById(id); }); });
         action(base + "back", cat + "GO Back", QStringLiteral("sequence %1 back").arg(id),
-               [this, id] { m_sequencer->backById(id); });
+               [this, id] { onSequencer([id](auto &sq) { sq.backById(id); }); });
         action(base + "stop", cat + "Stop", QStringLiteral("sequence %1 stop").arg(id),
-               [this, id] { m_sequencer->stopById(id); });
+               [this, id] { onSequencer([id](auto &sq) { sq.stopById(id); }); });
         // Load as Next: the step (1 = first) GO plays next, the show left as it is — a key, a MIDI note, a control, a
         // timeline sets it as any value. Written only: read, it would ask the sequencer under the engine's lock
-        const int steps = std::max(1, int(m_sequencer->sequence(i).steps.size()));
+        const int steps = std::max(1, int(sequences->items[std::size_t(i)].sequence.steps.size()));
         // Launch Step: the step (1 = first) played now, as a GO to it
         add(base + "launch", cat + "Launch Step", T::Int)
             .range(1, steps)
@@ -178,13 +179,13 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
         // point of the wave
         for (size_t k = 0; k < a.tracks.size(); ++k) {
             const pxanim::Track &track = a.tracks[k];
-            if (track.flags() || track.color || track.isPoint()) continue;
+            if (track.isEvents() || track.color || track.isPoint()) continue;
             // The driven number's range and name (not asked of a value of the show itself: its list is being made). A track with no
             // destination is there too: its value is its own, for an interaction to follow
             double lo = 0, hi = 1;
-            QString what = track.param.isEmpty() ? (track.name.isEmpty() ? QStringLiteral("(no destination)") : track.name) : track.param;
-            if (!track.param.isEmpty() && !isShowParam(track.param))
-                if (const Parameter *target = findParameter(track.layer, track.param); target && target->isNumber()) {
+            QString what = track.path.isEmpty() ? (track.name.isEmpty() ? QStringLiteral("(no destination)") : track.name) : track.path;
+            if (!track.path.isEmpty() && !isShowParam(track.path))
+                if (const Parameter *target = findParameter(track.holder, track.path); target && target->isNumber()) {
                     lo = target->info().min;
                     hi = target->info().max;
                     what = target->info().name();
@@ -219,9 +220,9 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
                     }));
             };
             numberOf("period", "Period (s)", 0.05, 60, 1, &pxanim::Track::period);
-            numberOf("amplitude", "Amplitude", 0, hi - lo, 0.5 * (hi - lo), &pxanim::Track::amplitude);
-            numberOf("center", "Center", lo, hi, 0.5 * (lo + hi), &pxanim::Track::center);
-            numberOf("phase", "Phase", 0, 1, 0, &pxanim::Track::phase);
+            numberOf("amplitude", "Amplitude", 0, hi - lo, 0.5 * (hi - lo), &pxanim::Track::oscillator.amplitude);
+            numberOf("center", "Center", lo, hi, 0.5 * (lo + hi), &pxanim::Track::oscillator.center);
+            numberOf("phase", "Phase", 0, 1, 0, &pxanim::Track::oscillator.phase);
         }
         add(base + "playing", cat + "Playing", T::Bool).readOnly().bind(
             qget(read([](const Animation &x) { return QVariant(x.state == pxtime::State::Playing); }, false)), qset(nullptr));
@@ -366,14 +367,14 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
 // before where the clock landed. A clock that stands still does nothing.
 void Engine::followSequenceClocks()
 {
-    Sequencer &seq = *m_sequencer;
-    if (seq.revision() != m_sequenceClocksRevision) {
-        m_sequenceClocksRevision = seq.revision();
+    const auto view = sequences();
+    if (view->revision != m_sequenceClocksRevision) {
+        m_sequenceClocksRevision = view->revision;
         std::vector<SequenceClock> clocks;
-        for (int i = 0; i < seq.count(); ++i) {
-            const Sequencer::Sequence s = seq.sequence(i);
-            if (s.clockParam.isEmpty()) continue;
-            SequenceClock c{seq.sequenceId(i), s.clockLayer, s.clockParam, {}};
+        for (const SequencesView::Item &item : view->items) {
+            const Sequencer::Sequence &s = item.sequence;
+            if (s.clockParam.empty()) continue;
+            SequenceClock c{item.id, s.clockLayer, qs(s.clockParam), {}};
             c.muted = s.editMode;
             for (const Sequencer::Step &st : s.steps)
                 if (st.at >= 0) c.cues.emplace_back(st.at, st.runtimeId);
@@ -399,11 +400,12 @@ void Engine::followSequenceClocks()
         if (m_emergencyHeld) continue;
         if (t > last && t - last <= 1.0) {
             for (const auto &[at, step] : c.cues)
-                if (at > last && at <= t) seq.cueById(c.sequence, step);
+                if (at > last && at <= t) onSequencer([id = c.sequence, step = step](auto &seq) { seq.cueById(id, step); });
             continue;
         }
         const auto landed = std::upper_bound(c.cues.begin(), c.cues.end(), t, [](double v, const auto &q) { return v < q.first; });
-        if (landed != c.cues.begin()) seq.cueById(c.sequence, std::prev(landed)->second);
+        if (landed != c.cues.begin())
+            onSequencer([id = c.sequence, step = std::prev(landed)->second](auto &seq) { seq.cueById(id, step); });
     }
 }
 

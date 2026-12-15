@@ -9,6 +9,12 @@
 #include "TextWriting.h"
 #include "ImageUtil.h"
 #include "Isf.h"
+#include <map>
+// How a layer animation's card is shown in the Anim tab (saved with the project, not part of the animation)
+struct LayerAnimView {
+    bool pinned = false, folded = false;
+};
+
 #include "LineGenerator.h"
 #include "LiveInput.h"
 #include "Mapping.h"
@@ -557,6 +563,8 @@ struct Layer {
     quint64 mappingZone = 0; // stable layer id of a geometry-only Zone in the same canvas
     // Animations of its own numbers (one track each, on this layer): the Anim tab (see Engine::setLayerAnims)
     std::vector<Animation> anims;
+    std::map<QString, LayerAnimView> animViews; // by the number driven: how its card is shown in the Anim tab
+
     bool meshUsesGrid = false;
     Mapping meshShape;   // the mapping they were built from
 

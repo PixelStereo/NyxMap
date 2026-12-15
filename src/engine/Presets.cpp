@@ -321,7 +321,7 @@ QJsonObject presetToJson(const Engine::Preset &p)
     for (const Animation &a : p.animations) {
         if (a.tracks.empty()) continue;
         QJsonObject o = layerAnimToJson(a);
-        o["layer"] = QString::number(a.tracks.front().layer);
+        o["layer"] = QString::number(a.tracks.front().holder);
         animations.append(o);
     }
     for (const Interaction &it : p.interactions) interactions.append(it.toJson());
@@ -358,7 +358,7 @@ Engine::Preset presetFromJson(const QJsonObject &o)
     }
     for (const QJsonValue &v : o.value("interactions").toArray()) {
         const Interaction it = Interaction::fromJson(v.toObject());
-        if (!it.param.isEmpty()) p.interactions.push_back(it);
+        if (!it.path.isEmpty()) p.interactions.push_back(it);
     }
     return p;
 }
