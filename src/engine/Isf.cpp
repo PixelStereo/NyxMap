@@ -433,7 +433,7 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
             number(path, label, -1, in.fMin, in.fMax, in.fDefault)->step(std::abs(in.fMax - in.fMin) / 1000.0);
             break;
         case IsfInput::Long: // one among its values (any whole number when it lists none): at once in a fade
-            out.emplace_back(path, label, T::Int);
+            out.emplace_back(parameter(path, label, T::Int));
             if (in.lValues.isEmpty()) out.back().range(0, 100).limits(-1e6, 1e6);
             else out.back().values(std::vector<int>(in.lValues.begin(), in.lValues.end()));
             out.back().ramp(Parameter::Ramp::Cut).byDefault(in.lDefault).bind(
@@ -457,7 +457,7 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
                 number(path + "/" + QChar("rgba"[c]), label + " " + QChar("RGBA"[c]), c, 0, 1, in.cDefault[c])->colorComponent(c);
             break;
         case IsfInput::Bool:
-            out.emplace_back(path, label, T::Bool);
+            out.emplace_back(parameter(path, label, T::Bool));
             out.back().byDefault(in.bDefault).bind(
                 qget([input]() -> QVariant { const IsfInput *x = input(); return x ? QVariant(x->bValue) : QVariant(); }),
                 qset([input](const QVariant &v) {
@@ -465,7 +465,7 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
                 }));
             break;
         case IsfInput::Event:
-            out.emplace_back(path, label, T::Trigger);
+            out.emplace_back(parameter(path, label, T::Trigger));
             out.back().bind(qget(nullptr), qset([input](const QVariant &) {
                 if (IsfInput *x = input()) x->eventFired = true;
             }));

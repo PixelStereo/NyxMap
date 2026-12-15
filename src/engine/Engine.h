@@ -20,6 +20,7 @@
 #include "BeatClock.h"
 #include "ShowControl.h"
 #include "Sequencer.h"
+#include <pxs/LoopPump.h>
 #include "FrameTiming.h"
 #include "AudioInput.h"
 #include "AudioOutput.h"
@@ -1521,6 +1522,9 @@ private:
     void loadDevices(const QJsonObject &json);
     void updateDeviceConfiguration();
     void updateDeviceReferences();
+    // The network's loop (pxs-core's), run by Qt's: it outlives what listens on it
+    std::unique_ptr<pxs::core::net::Loop> m_netLoop;
+    std::unique_ptr<pxs::LoopPump> m_netPump;
     std::unique_ptr<pxs::devices::Devices> m_devices;
     QJsonObject m_deviceJson;
     std::map<quint64, pxs::devices::Device> m_dmxDevices;

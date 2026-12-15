@@ -82,6 +82,13 @@ static ArgRange minMax(double lo, double hi)
     return r;
 }
 
+static ArgRange vals(const std::vector<std::string> &v)
+{
+    ArgRange r;
+    for (const std::string &s : v) r.vals.push_back(pxs::core::Value(s));
+    return r;
+}
+
 static ArgRange vals(const QStringList &v)
 {
     ArgRange r;
@@ -148,7 +155,7 @@ QString OscNamespace::signature() const
         isf(l->generator.get());
         for (const auto &fx : l->effects) isf(fx.get());
         for (const Animation &a : l->anims)
-            if (!a.tracks.empty()) s += QStringLiteral("anim:") + a.tracks.front().path + ',';
+            if (!a.tracks.empty()) s += QStringLiteral("anim:") + qs(a.tracks.front().path) + ',';
         s += '\n';
     }
     for (int i = 0; i < m_e->snapshotCount(); ++i) {
@@ -159,7 +166,7 @@ QString OscNamespace::signature() const
         const auto preset = m_e->preset(i);
         s += QStringLiteral("preset:%1:%2\n").arg(preset.id).arg(preset.name);
     }
-    s += QStringLiteral("cues:%1\n").arg(m_e->sequencer().revision());
+    s += QStringLiteral("cues:%1\n").arg(m_e->sequences()->revision);
     s += QStringLiteral("controls:%1\n").arg(m_e->controlsRevision());
     auto kinds = [](const Interaction &it) {
         QStringList k;
@@ -457,9 +464,9 @@ void OscNamespace::build()
     {
         const std::vector<ShowControl> list = e->controls();
         for (const ShowControl &c : list) {
-            if (!c.boundParam.isEmpty()) continue; // a view of a parameter: it has the parameter's own address
+            if (!c.boundParam.empty()) continue; // a view of a parameter: it has the parameter's own address
             const quint64 id = c.id;
-            const QString path = QStringLiteral("/control/") + c.key;
+            const QString path = QStringLiteral("/control/") + qs(c.key);
             switch (c.kind) {
             case ShowControl::Kind::Slider: {
                 OscNode &n = add(path, "f", 3, qs(c.name));
@@ -479,8 +486,8 @@ void OscNamespace::build()
                 break;
             }
             case ShowControl::Kind::Choice: {
-                OscNode &n = add(path, "i", 3, c.name + QStringLiteral(" (1 = ") + c.choices.value(0) + QLatin1Char(')'));
-                n.range = {minMax(1, std::max<qsizetype>(1, c.choices.size()))};
+                OscNode &n = add(path, "i", 3, qs(c.name) + QStringLiteral(" (1 = ") + (c.choices.empty() ? QString() : qs(c.choices.front())) + QLatin1Char(')'));
+                n.range = {minMax(1, double(std::max<std::size_t>(1, c.choices.size())))};
                 n.clip = "both";
                 n.get = getter([e, id] { const auto v = e->control(id); return QVariantList{int(v ? v->value : 0) + 1}; });
                 n.set = setter([e, id](const QVariantList &a) { return !a.isEmpty() && e->setControlValue(id, std::lround(num(a[0])) - 1.0); });
@@ -504,7 +511,7 @@ void OscNamespace::build()
             }
             case ShowControl::Kind::Points: {
                 // Every point's X and Y in one message: two floats each, within the range
-                OscNode &n = add(path, QByteArray(c.count * 2, 'f'), 3, c.name + QStringLiteral(" (x1, y1, x2, y2…)"));
+                OscNode &n = add(path, QByteArray(c.count * 2, 'f'), 3, qs(c.name) + QStringLiteral(" (x1, y1, x2, y2…)"));
                 for (int i = 0; i < c.count * 2; ++i) n.range.push_back(minMax(c.min, c.max));
                 n.clip = "both";
                 n.get = getter([e, id] {
@@ -542,7 +549,7 @@ void OscNamespace::build()
             }
             case ShowControl::Kind::Adsr: {
                 // An envelope: attack, decay, sustain, release in one message (the times in seconds up to its range, the sustain 0..1)
-                OscNode &n = add(path, "ffff", 3, c.name + QStringLiteral(" (attack, decay, sustain, release)"));
+                OscNode &n = add(path, "ffff", 3, qs(c.name) + QStringLiteral(" (attack, decay, sustain, release)"));
                 n.range = {minMax(0, c.max), minMax(0, c.max), minMax(0, 1), minMax(0, c.max)};
                 n.clip = "both";
                 n.get = getter([e, id] {
@@ -602,57 +609,67 @@ void OscNamespace::build()
         m_tree.add(toUtf8(QString("/clock"))).description = toUtf8(QString("Clock"));
     }
 
-    // --- Sequence: GO, GO BACK, a step of the current sequence (1 = first), where it is
+    // --- Sequence: GO, GO BACK, a step of the current sequence (1 = first), where it is. The sequencer is the engine thread's:
+    // read in its copy, told through onSequencer()
     {
-        add("/sequence/go", "N", 2, "GO").set = setter([e](const QVariantList &) { return e->sequencer().go(); });
-        add("/sequence/back", "N", 2, "GO Back").set = setter([e](const QVariantList &) { return e->sequencer().back(); });
-        OscNode &st = add("/sequence/step", "i", 3, "Step");
-        st.get = getter([e] { return QVariantList{e->sequencer().position() + 1}; });
-        st.set = setter([e](const QVariantList &a) { return e->sequencer().goTo(int(std::lround(num(a.value(0)))) - 1); });
-        OscNode &cur = add("/sequence/current", "i", 3, "Current Sequence");
-        cur.get = getter([e] { return QVariantList{e->sequencer().current() + 1}; });
-        cur.set = setter([e](const QVariantList &a) {
-            const int i = int(std::lround(num(a.value(0)))) - 1;
-            if (i < 0 || i >= e->sequencer().count()) return false;
-            e->sequencer().setCurrent(i);
+        const auto run = [e](std::function<void(pxs::core::sequence::Sequencer &)> command) {
+            e->onSequencer(std::move(command));
             return true;
+        };
+        add("/sequence/go", "N", 2, "GO").set = setter([run](const QVariantList &) { return run([](auto &sq) { sq.go(); }); });
+        add("/sequence/back", "N", 2, "GO Back").set = setter([run](const QVariantList &) { return run([](auto &sq) { sq.back(); }); });
+        OscNode &st = add("/sequence/step", "i", 3, "Step");
+        st.get = getter([e] { return QVariantList{e->sequences()->position + 1}; });
+        st.set = setter([run](const QVariantList &a) {
+            const int step = int(std::lround(num(a.value(0)))) - 1;
+            return run([step](auto &sq) { sq.goTo(step); });
+        });
+        OscNode &cur = add("/sequence/current", "i", 3, "Current Sequence");
+        cur.get = getter([e] { return QVariantList{e->sequences()->current + 1}; });
+        cur.set = setter([e, run](const QVariantList &a) {
+            const int i = int(std::lround(num(a.value(0)))) - 1;
+            if (i < 0 || i >= e->sequences()->count()) return false;
+            return run([i](auto &sq) { sq.setCurrent(i); });
         });
         // Stop: the selected sequence's waits; stop_all: every sequence's, those playing in the background too
-        add("/sequence/stop", "N", 2, "Stop").set = setter([e](const QVariantList &) {
-            e->sequencer().stop();
-            return true;
-        });
-        add("/sequence/stop_all", "N", 2, "Stop All").set = setter([e](const QVariantList &) {
-            e->sequencer().stopAll();
-            return true;
-        });
+        add("/sequence/stop", "N", 2, "Stop").set = setter([run](const QVariantList &) { return run([](auto &sq) { sq.stop(); }); });
+        add("/sequence/stop_all", "N", 2, "Stop All").set = setter([run](const QVariantList &) { return run([](auto &sq) { sq.stopAll(); }); });
         m_tree.add(toUtf8(QString("/sequence"))).description = toUtf8(QString("Sequence"));
         // Each sequence (1 = first) on its own: several cue lists play side by side, a controller drives one
         // whatever the interface has selected
-        for (int i = 0; i < e->sequencer().count(); ++i) {
+        const auto view = e->sequences();
+        for (int i = 0; i < view->count(); ++i) {
             const QString base = QStringLiteral("/sequence/%1").arg(i + 1);
-            auto valid = [e, i] { return i < e->sequencer().count(); };
-            add(base + "/go", "N", 2, "GO").set = setter([e, i, valid](const QVariantList &) {
-                return valid() && e->sequencer().goSequence(i);
+            auto valid = [e, i] { return i < e->sequences()->count(); };
+            add(base + "/go", "N", 2, "GO").set = setter([i, valid, run](const QVariantList &) {
+                return valid() && run([i](auto &sq) { sq.goSequence(i); });
             });
-            add(base + "/back", "N", 2, "GO Back").set = setter([e, i, valid](const QVariantList &) {
-                return valid() && e->sequencer().backSequence(i);
+            add(base + "/back", "N", 2, "GO Back").set = setter([i, valid, run](const QVariantList &) {
+                return valid() && run([i](auto &sq) { sq.backSequence(i); });
             });
-            add(base + "/stop", "N", 2, "Stop").set = setter([e, i, valid](const QVariantList &) {
-                if (!valid()) return false;
-                e->sequencer().stopSequence(i);
-                return true;
+            add(base + "/stop", "N", 2, "Stop").set = setter([i, valid, run](const QVariantList &) {
+                return valid() && run([i](auto &sq) { sq.stopSequence(i); });
             });
             OscNode &step = add(base + "/step", "i", 3, "Step");
-            step.get = getter([e, i] { return QVariantList{e->sequencer().positionOf(i) + 1}; });
-            step.set = setter([e, i, valid](const QVariantList &a) {
-                return valid() && e->sequencer().goToStepOf(i, int(std::lround(num(a.value(0)))) - 1);
+            step.get = getter([e, i] {
+                const auto now = e->sequences();
+                return QVariantList{(i < now->count() ? now->items[std::size_t(i)].position : -1) + 1};
+            });
+            step.set = setter([i, valid, run](const QVariantList &a) {
+                const int k = int(std::lround(num(a.value(0)))) - 1;
+                return valid() && run([i, k](auto &sq) { sq.goToStepOf(i, k); });
             });
             OscNode &active = add(base + "/active", "T", 1, "Playing");
-            active.get = getter([e, i] { return QVariantList{e->sequencer().active(i)}; });
+            active.get = getter([e, i] {
+                const auto now = e->sequences();
+                return QVariantList{i < now->count() && now->items[std::size_t(i)].active};
+            });
             OscNode &nm = add(base + "/name", "s", 1, "Name");
-            nm.get = getter([e, i] { return QVariantList{e->sequencer().sequence(i).name}; });
-            const QString name = qs(e->sequencer().sequence(i).name);
+            nm.get = getter([e, i] {
+                const auto now = e->sequences();
+                return QVariantList{i < now->count() ? qs(now->items[std::size_t(i)].sequence.name) : QString()};
+            });
+            const QString name = qs(view->items[std::size_t(i)].sequence.name);
             m_tree.add(toUtf8(QString(base))).description = toUtf8(QString(name.isEmpty() ? QString::number(i + 1) : name));
         }
     }
@@ -660,7 +677,7 @@ void OscNamespace::build()
     // --- Timelines (1 = first): their transport
     {
         m_tree.add(toUtf8(QString("/timeline"))).description = toUtf8(QString("Timelines"));
-        using A = Engine::AnimAction;
+        using A = pxtime::Action;
         for (int i = 0; i < e->animationCount(); ++i) {
             const Engine::Animation an = e->animation(i);
             const QString base = QStringLiteral("/timeline/%1").arg(i + 1);
@@ -692,8 +709,8 @@ void OscNamespace::build()
                 return true;
             });
             OscNode &pl = add(base + "/playing", "T", 1, "Playing");
-            pl.get = getter([e, id] { return QVariantList{e->animation(e->indexOfAnimation(id)).state == Engine::AnimState::Playing}; });
-            m_tree.add(toUtf8(QString(base))).description = toUtf8(QString(an.name.isEmpty() ? QString::number(i + 1) : an.name));
+            pl.get = getter([e, id] { return QVariantList{e->animation(e->indexOfAnimation(id)).state == pxtime::State::Playing}; });
+            m_tree.add(toUtf8(QString(base))).description = toUtf8(QString(an.name.empty() ? QString::number(i + 1) : qs(an.name)));
         }
     }
 
@@ -722,7 +739,7 @@ void OscNamespace::build()
         const QString base = it.viewport ? QStringLiteral("/viewport")
                              : it.parent && prefixOf.contains(it.parent) ? prefixOf[it.parent] + "/layer"
                                                                          : QStringLiteral("/layer");
-        const QString seg = namer.take(ss(base), it.name);
+        const QString seg = qs(namer.take(ss(base), ss(it.name)));
         prefixOf[it.id] = base + '/' + seg;
         m_prefixOf[it.id] = base + '/' + seg;
         addLayer(base + '/' + seg, it.id);
@@ -738,13 +755,13 @@ void OscNamespace::build()
     add("/interaction", QString(), 0, "Interactions");
     const std::vector<Interaction> interactions = e->interactions();
     QStringList names;
-    for (const Interaction &it : interactions) names << it.name;
+    for (const Interaction &it : interactions) names << qs(it.name);
     const QStringList segs = oscUniqueSegments(names);
     for (size_t k = 0; k < interactions.size(); ++k) {
         const Interaction &it = interactions[k];
         const QString P = QStringLiteral("/interaction/") + segs[int(k)];
         m_interactionPrefix[it.id] = P;
-        m_tree.add(toUtf8(QString(P))).description = toUtf8(qs(QString(it.name)));
+        m_tree.add(toUtf8(QString(P))).description = toUtf8(qs(it.name));
         const QString prefix = QStringLiteral("interaction/%1/").arg(it.id);
         for (const QString &key : Engine::interactionKeys(it)) {
             ParamInfo info;
@@ -851,8 +868,8 @@ struct LayerNodes {
             QVariantList out;
             for (const QString &path : paths) {
                 const Parameter *p = layer ? layer->parameter(path) : nullptr;
-                if (!p || !p->info().defaultValue.isValid()) return QVariantList();
-                out << p->info().defaultValue;
+                if (!p || p->info().defaultValue.isNil()) return QVariantList();
+                out << pxs::convert::toVariant(p->info().defaultValue);
             }
             return out;
         });
@@ -909,7 +926,7 @@ struct LayerNodes {
             return {};
         };
         auto rangeOf = [](const ParamInfo &i) -> ArgRange {
-            if (!i.values.isEmpty()) {
+            if (!i.values.empty()) {
                 ArgRange r;
                 for (int x : i.values) r.vals.push_back(pxs::core::Value(x));
                 return r;
@@ -921,7 +938,7 @@ struct LayerNodes {
         auto read = [](const QString &path) {
             return [path](Layer &l) -> QVariantList {
                 const Parameter *p = l.parameter(path);
-                const QVariant v = p ? p->value() : QVariant();
+                const QVariant v = p ? pxs::convert::toVariant(p->value()) : QVariant();
                 return v.isValid() ? QVariantList{v} : QVariantList();
             };
         };
@@ -929,7 +946,7 @@ struct LayerNodes {
         QHash<QString, ParamInfo> byPath;
         for (const Parameter *p : layer.parameters()) {
             const ParamInfo i = p->info();
-            byPath[i.path] = i;
+            byPath[qs(i.path)] = i;
             const QString path = qs(i.path);
             const bool number = i.isNumber();
             OscNode &node = method(P + '/' + oscPath(path), typeOf(i), i.access, qs(i.name()),
@@ -938,15 +955,15 @@ struct LayerNodes {
                                        Parameter *p = l.parameter(path);
                                        if (!p) return false;
                                        if (number) return !a.isEmpty() && p->setNumber(num(a[0]));
-                                       if (p->info().type == ParamInfo::Type::Bool) return p->setValue(truth(a.value(0)));
-                                       return p->setValue(a.value(0));
+                                       if (p->info().type == ParamInfo::Type::Bool) return p->setValue(pxs::core::Value(truth(a.value(0))));
+                                       return p->setValue(toValue(a.value(0)));
                                    }),
                                    false, false);
             if (i.type != ParamInfo::Type::Bool && i.type != ParamInfo::Type::Text && i.type != ParamInfo::Type::Trigger)
                 node.range = {rangeOf(i)};
             if (number && i.min == i.lo && i.max == i.hi) node.clip = "both";
             if (number && i.colorComponent >= 0 && i.colorComponent < 4) node.extendedType = {colorType(i.colorComponent)};
-            if (i.type != ParamInfo::Type::Trigger && i.defaultValue.isValid()) defaultOf(node, {path});
+            if (i.type != ParamInfo::Type::Trigger && !i.defaultValue.isNil()) defaultOf(node, {path});
             const int cut = path.lastIndexOf('/');
             if (number && cut > 0) parts[path.left(cut)] << path.mid(cut + 1);
         }
@@ -1010,7 +1027,7 @@ struct LayerNodes {
                                    false, false);
             node.range = range;
             if (colors.size() == size_t(p.size())) node.extendedType = colors;
-            if (std::all_of(paths.cbegin(), paths.cend(), [&byPath](const QString &path) { return byPath[path].defaultValue.isValid(); }))
+            if (std::all_of(paths.cbegin(), paths.cend(), [&byPath](const QString &path) { return !byPath[path].defaultValue.isNil(); }))
                 defaultOf(node, paths);
         }
     }
@@ -1040,7 +1057,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
             for (int i = 0; i < e->layerCount(); ++i) {
                 const Layer *v = e->layer(i);
                 if (!v->isViewport) continue;
-                viewports.push_back({v->id, namer.take(ss(QStringLiteral("/viewport")), v->name)});
+                viewports.push_back({v->id, qs(namer.take("/viewport", ss(v->name)))});
             }
         }
         transport = l->hasTransport();
@@ -1050,7 +1067,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
         const QStringList segs = oscUniqueSegments(fxNames);
         for (int k = 0; k < int(l->effects.size()); ++k) effects.emplace_back(k, segs[k]);
         for (const Animation &a : l->anims)
-            if (!a.tracks.empty()) animated << a.tracks.front().path;
+            if (!a.tracks.empty()) animated << qs(a.tracks.front().path);
     }
 
     // What is not a value of the layer but an action of the engine on it: its name, its kind, its visibility and lock
@@ -1098,7 +1115,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
                  return true;
              }));
     L.method(P + "/type", "s", 1, "Type", [](Layer &l) { return QVariantList{sourceTypeKey(l)}; }, nullptr).range =
-        {vals({"none", "video", "image", "isf", "audio", "layer", "group", "viewport"})};
+        {vals(QStringList{"none", "video", "image", "isf", "audio", "layer", "group", "viewport"})};
     L.method(P + "/enable", "T", 3, "Enable", [](Layer &l) { return QVariantList{l.enabled}; },
              L.edit([](Layer &l, const QVariantList &a) {
                  l.enabled = truth(a.value(0));
@@ -1224,7 +1241,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
                      if (k != "source" && k != "prefx" && k != "postfx") return false;
                      return e->setLayerTap(idx, layerTapFromKey(k));
                  })
-            .range = {vals({"source", "prefx", "postfx"})};
+            .range = {vals(QStringList{"source", "prefx", "postfx"})};
     }
     if (transport) {
         L.method(P + "/source/play", "T", 3, "Play", [](Layer &l) { return QVariantList{l.playing}; },
@@ -1319,7 +1336,7 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
                     a.loop = pxs::timeline::loopFromKey(k);
                     return true;
                 })
-            .range = {vals({"once", "loop", "pingpong"})};
+            .range = {vals(QStringList{"once", "loop", "pingpong"})};
         setting("repeat", "i", "Passes (0: endless)", [](const Animation &a) { return QVariant(a.repeat); },
                 [](Animation &a, const QVariant &v) {
                     a.repeat = std::clamp(int(std::lround(num(v))), 0, 100000);
@@ -1327,34 +1344,34 @@ void OscNamespace::addLayer(const QString &P, quint64 id)
                 })
             .range = {minMax(0, 1000)};
         // Its wave (a wave keeps these while it draws keys instead)
-        setting("wave", "s", "Wave", [](const Animation &a) { return QVariant(a.tracks.front().oscillator ? animWaveKey(a.tracks.front().oscillator.wave) : QStringLiteral("keys")); },
+        setting("wave", "s", "Wave", [](const Animation &a) { return QVariant(a.tracks.front().oscillating ? animWaveKey(a.tracks.front().oscillator.wave) : QStringLiteral("keys")); },
                 [](Animation &a, const QVariant &v) {
                     const QString k = v.toString().toLower();
                     if (k == "keys") {
-                        a.tracks.front().oscillator = false;
+                        a.tracks.front().oscillating = false;
                         return true;
                     }
                     const int w = pxs::timeline::waveKeys().indexOf(k);
                     if (w < 0) return false;
-                    a.tracks.front().oscillator = true;
+                    a.tracks.front().oscillating = true;
                     a.tracks.front().oscillator.wave = pxtime::Wave(w);
                     return true;
                 })
             .range = {vals(pxs::timeline::waveKeys() << QStringLiteral("keys"))};
         struct Num {
             const char *key, *label;
-            double pxanim::Track::*field;
+            double pxtime::Oscillator::*field;
             double lo, hi;
         };
-        for (const Num &n : {Num{"period", "Period (s)", &pxanim::Track::period, 0.01, 36000},
-                             Num{"center", "Center", &pxanim::Track::oscillator.center, -1e9, 1e9},
-                             Num{"amplitude", "Amplitude", &pxanim::Track::oscillator.amplitude, -1e9, 1e9},
-                             Num{"phase", "Phase (0..1)", &pxanim::Track::oscillator.phase, 0, 1}}) {
-            double pxanim::Track::*f = n.field;
+        for (const Num &n : {Num{"period", "Period (s)", &pxtime::Oscillator::period, 0.01, 36000},
+                             Num{"center", "Center", &pxtime::Oscillator::center, -1e9, 1e9},
+                             Num{"amplitude", "Amplitude", &pxtime::Oscillator::amplitude, -1e9, 1e9},
+                             Num{"phase", "Phase (0..1)", &pxtime::Oscillator::phase, 0, 1}}) {
+            double pxtime::Oscillator::*f = n.field;
             const double lo = n.lo, hi = n.hi;
-            setting(n.key, "f", n.label, [f](const Animation &a) { return QVariant(a.tracks.front().*f); },
+            setting(n.key, "f", n.label, [f](const Animation &a) { return QVariant(a.tracks.front().oscillator.*f); },
                     [f, lo, hi](Animation &a, const QVariant &v) {
-                        a.tracks.front().*f = std::clamp(num(v), lo, hi);
+                        a.tracks.front().oscillator.*f = std::clamp(num(v), lo, hi);
                         return true;
                     });
         }
@@ -1511,7 +1528,7 @@ void OscServer::observe(const osc::Message &message)
         if (k < types.size() && (types.at(k) == QLatin1Char('t') || types.at(k) == QLatin1Char('m'))) continue;
         InteractionEvent event;
         event.source = InteractionSource::Osc;
-        event.address = address;
+        event.address = ss(address);
         event.argument = k;
         event.value = a.metaType().id() == QMetaType::Bool ? (a.toBool() ? 1.0 : 0.0) : a.toDouble();
         if (k < types.size() && types.at(k) == QLatin1Char('r')) {
@@ -1537,7 +1554,7 @@ void OscServer::observe(const osc::Message &message)
          }))) {
         InteractionEvent event;
         event.source = InteractionSource::Osc;
-        event.address = address;
+        event.address = ss(address);
         event.argument = 0;
         event.colorComponents = int(values.size());
         // Four integer channels are often sent in 0..255 rather than 0..1.

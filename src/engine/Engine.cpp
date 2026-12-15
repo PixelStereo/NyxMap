@@ -158,7 +158,9 @@ Engine::Engine(QObject *parent)
     m_midiInputs->setCallback([this](const InteractionEvent &event) { feedInteraction(event); });
 
     const auto oscName = QStringLiteral("NyxMap (%1)").arg(QHostInfo::localHostName().section('.', 0, 0));
-    m_devices = std::make_unique<pxs::devices::Devices>(oscName, 0, this);
+    m_netLoop = std::make_unique<pxs::core::net::Loop>();
+    m_netPump = std::make_unique<pxs::LoopPump>(*m_netLoop);
+    m_devices = std::make_unique<pxs::devices::Devices>(*m_netLoop, oscName, 0, this);
     m_devices->setDmxSender(&m_dmx);
     m_devices->setApplicationMidi(QStringLiteral("NyxMap"));
     connect(m_devices.get(), &pxs::devices::Devices::received, this, [this](quint64 device, const QString &path, double value) {

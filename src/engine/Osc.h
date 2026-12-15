@@ -60,6 +60,7 @@ public:
 
     void refresh();                         // rebuilds if the structure signature changed
     const pxs::core::tree::Tree &tree() const { return m_tree; }
+    pxs::core::tree::Tree &tree() { return m_tree; }
     int generation() const { return m_generation; } // counts the rebuilds
     QString signature() const;              // layers, sources, effects and parameters (not values)
     const OscNode *node(const QString &path) const;
