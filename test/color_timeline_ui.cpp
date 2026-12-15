@@ -47,7 +47,7 @@ int main(int argc, char **argv)
     check(std::any_of(colors.begin(), colors.end(), [](const auto &p) { return p.path == "add"; }), "color adjustment RGB is a grouped target");
     check(std::none_of(colors.begin(), colors.end(), [](const auto &p) { return p.path == "position"; }), "non-color components are never grouped");
     check(engine.setParameter(id, "text/color/a", .37), "set independent alpha");
-    pxanim::Track track; track.layer = id; track.param = "text/color"; track.color = true;
+    pxanim::Track track; track.holder = id; track.path = "text/color"; track.color = true;
     track.keys = {key(0, {1, 0, 0}), key(4, {0, 0, 1})};
     auto rgb = track.colorAt(1);
     check(near(rgb[0], .75) && near(rgb[1], 0) && near(rgb[2], .25), "RGB interpolation shares one normalized time");
@@ -60,7 +60,7 @@ int main(int argc, char **argv)
     check(track.colorAt(-1) == track.keys.front().rgb && track.colorAt(8) == track.keys.back().rgb, "end colors extend outside the key interval");
     check(std::isnan(pxanim::Track().colorAt(0)[0]), "empty color track has no value");
     Animation animation; animation.name = "Color fade"; animation.duration = 4; animation.loop = pxtime::Loop::Once; animation.tracks = {track};
-    pxanim::Track scalar; scalar.layer = id; scalar.param = "opacity"; scalar.keys = {{0, .2, 0}, {4, 1, 0}};
+    pxanim::Track scalar; scalar.holder = id; scalar.path = "opacity"; scalar.keys = {{0, .2, 0}, {4, 1, 0}};
     animation.tracks.push_back(scalar);
     const int ai = engine.addAnimation(animation);
     const quint64 aid = engine.animation(ai).id;
@@ -252,8 +252,8 @@ int main(int argc, char **argv)
     auto one = cleanup.makeLayerAnim(cid, oldFirst, -1), two = cleanup.makeLayerAnim(cid, oldSecond, -1);
     one.tracks[0].keys = {{0, 1, 0}}; two.tracks[0].keys = {{0, 2, 0}};
     cleanup.setLayerAnim(cid, oldFirst, &one); cleanup.setLayerAnim(cid, oldSecond, &two);
-    pxanim::Track firstTarget; firstTarget.layer = cid; firstTarget.param = oldFirst; firstTarget.keys = {{0, 1, 0}};
-    pxanim::Track secondTarget = firstTarget; secondTarget.param = oldSecond; secondTarget.keys[0].v = 2;
+    pxanim::Track firstTarget; firstTarget.holder = cid; firstTarget.path = ss(oldFirst); firstTarget.keys = {{0, 1, 0}};
+    pxanim::Track secondTarget = firstTarget; secondTarget.path = ss(oldSecond); secondTarget.keys[0].v = 2;
     Animation targets; targets.tracks = {firstTarget, secondTarget};
     targets.tracks[0].keys[0].isCurrentValue = true;
     const int targetIndex = cleanup.addAnimation(targets);

@@ -87,7 +87,7 @@ int main(int argc, char **argv)
             require(e.setLayerIsf(si, QStringLiteral(TEST_DIR) + "/../isf/generators/Basic Shape.fs", &err), qPrintable(err));
             QString rewind;
             for (const ParamInfo &i : e.parameters(shader))
-                if (i.path.endsWith(QLatin1String("rewind")) && i.label.endsWith(QLatin1String("Rewind")) && !i.path.startsWith("fx/")) rewind = i.path;
+                if (qs(i.path).endsWith(QLatin1String("rewind")) && qs(i.label).endsWith(QLatin1String("Rewind")) && !qs(i.path).startsWith("fx/")) rewind = qs(i.path);
             require(!rewind.isEmpty(), "an ISF generator has a Rewind");
             const ParamInfo ri = info(shader, rewind);
             require(ri.action && ri.presettable, "Rewind is an action a preset can hold");

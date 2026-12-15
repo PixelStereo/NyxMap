@@ -19,9 +19,9 @@ int main(int argc, char **argv) {
     const QStringList names={"01 · Poussière", "02 · Impacts", "03 · Résonances", "04 · Filaments", "05 · Respiration", "06 · Faille", "07 · Trajectoires", "08 · Grain", "09 · Mémoire", "10 · Turbulence", "11 · Halo", "12 · Débris", "13 · Dérive", "14 · Torsion", "15 · Friction", "16 · Aimantation", "17 · Rupture", "18 · Retour au noir"};
     quint64 first=0;
     for(int i=0;i<18;++i){
-        Animation a; a.name=names[i]; a.duration=90+i*7; a.clock=2+i*4; a.loop=pxtime::Loop::Loop;
+        Animation a; a.name=ss(names[i]); a.duration=90+i*7; a.clock=2+i*4; a.loop=pxtime::Loop::Loop;
         a.state=i%5==0?pxtime::State::Paused:pxtime::State::Playing;
-        pxanim::Track track; track.param="opacity";
+        pxanim::Track track; track.path="opacity";
         for(int k=0;k<10000;++k) track.keys.push_back({k*.01,.5,0});
         a.tracks.push_back(std::move(track));
         const int row=engine.addAnimation(a); const auto id=engine.animation(row).id; if(i==0) first=id;

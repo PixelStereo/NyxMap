@@ -20,44 +20,43 @@ QApplication app(argc,argv);
     if (!engine.start()) return 1;
     const auto surfaceId=engine.layerId(engine.addLayer("Surface"));Engine::Snapshot snapshot;snapshot.name="Slow cue";snapshot.layers=engine.captureLayers();snapshot.fade=0;
     const int index=engine.addSnapshot(snapshot);const auto id=engine.snapshot(index).id;
-    std::atomic<bool> inSlowRecall{false};int recorded=0,heartbeats=0;bool correctThread=false;
-    QObject::connect(&engine,&Engine::snapshotRecalled,&engine,[&](int){inSlowRecall=true;QThread::msleep(400);inSlowRecall=false;},Qt::DirectConnection);
-    engine.sequencer().setRecallRecorder([&](int cue,const Sequencer::RecallBefore &before){++recorded;correctThread=QThread::currentThread()==app.thread()&&cue==index&&!before.value("layers").toArray().isEmpty();});
-    QTimer heartbeat;
-    heartbeat.setTimerType(Qt::PreciseTimer);
-    heartbeat.setInterval(5); // leave ample time for the GUI event loop during the 400 ms cue-thread stall
-    QObject::connect(&heartbeat, &QTimer::timeout, [&] { if (inSlowRecall) ++heartbeats; });
-    heartbeat.start();
-    const bool accepted=engine.sequencer().requestSnapshot(id);
-    QElapsedTimer wait;wait.start();while(!recorded&&wait.elapsed()<5000){app.processEvents();QThread::msleep(1);}
-    int failures=0;
-    auto check=[&](bool ok,const char *why){if(!ok){++failures;std::printf("FAIL cue_dispatch: %s\n",why);}};
-    std::printf("cue dispatch diagnostics: accepted=%d recorded=%d owner=%d heartbeat=%d slow=%d frames=%llu threaded=%d failed=%d elapsed=%lld ms\n", int(accepted), recorded, int(correctThread), heartbeats, int(inSlowRecall.load()), (unsigned long long)engine.frameCount(), int(engine.isThreaded()), int(engine.renderFailed()), (long long)wait.elapsed());
-    check(accepted,"snapshot dispatched to cue clock");check(recorded==1&&correctThread,"one undo record delivered on GUI thread");check(heartbeats>0,"GUI handles events during a slow recall");
-    // A stale queued undo must not be delivered into a newly opened/cleared show.
-    engine.sequencer().requestSnapshot(id);wait.restart();while(!inSlowRecall&&wait.elapsed()<5000){app.processEvents();QThread::msleep(1);}
-    if(inSlowRecall)engine.sequencer().clear();
-    wait.restart();while(wait.elapsed()<250){app.processEvents();QThread::msleep(1);}
-    check(recorded==1,"project generation invalidates pending undo delivery");
-    // A request queued during an executing recall must not survive STOP.
-    // Both operations happen in the direct callback: no timing-dependent race
-    // between the test and the next cue-clock tick.
-    std::atomic<int> stoppedRecalls{0};
-    auto stopping=QObject::connect(&engine,&Engine::snapshotRecalled,&engine,[&](int){
-        if(++stoppedRecalls==1){
-            engine.sequencer().requestSnapshot(id);
-            engine.sequencer().stopAll();
-        }
-    },Qt::DirectConnection);
-    engine.sequencer().requestSnapshot(id);
-    wait.restart();while(stoppedRecalls==0&&wait.elapsed()<5000){app.processEvents();QThread::msleep(1);}
-    wait.restart();while(wait.elapsed()<350){app.processEvents();QThread::msleep(1);}
-    check(stoppedRecalls==1,"STOP cancels snapshots queued during a recall");
-    QObject::disconnect(stopping);
-    // A delayed preset restores MIDI definitions on the cue clock. Port/timer
-    // reconfiguration must be queued back to the Engine's QObject thread.
+    // A cue is recalled through the interface's recaller, once, on the engine's thread
+    int recorded = 0;
+    bool correctThread = false;
+    engine.setCueRecallers(
+        [&](int cue, const StepFade &) { ++recorded; correctThread = QThread::currentThread() == app.thread() && cue == index; },
+        nullptr);
+    int failures = 0;
+    auto check = [&](bool ok, const char *why) { if (!ok) { ++failures; std::printf("FAIL cue_dispatch: %s\n", why); } };
+    QElapsedTimer wait;
+    const auto run = [&](int ms, const std::function<bool()> &done = {}) {
+        wait.restart();
+        while (wait.elapsed() < ms && !(done && done())) { app.processEvents(); QThread::msleep(1); }
+    };
+    // Asked from another thread (OSC, the remote pages): it runs on the engine's
+    std::thread asking([&] { engine.onSequencer([id](auto &sq) { sq.requestSnapshot(id); }); });
+    asking.join();
+    check(recorded == 0, "a command from another thread waits for the engine's");
+    run(5000, [&] { return recorded > 0; });
+    check(recorded == 1 && correctThread, "one recall delivered on the engine's thread");
+    // STOP drops a step still in its pre-wait
+    {
+        Sequencer::Sequence pending;
+        Sequencer::Step later;
+        later.snapshot = id;
+        later.preWait = .05;
+        pending.steps = {later};
+        engine.sequencer().add(pending);
+        engine.sequencer().go();
+        engine.sequencer().stopAll();
+        run(250);
+        check(recorded == 1, "STOP cancels a recall still waiting");
+    }
+    engine.setCueRecallers(nullptr, nullptr);
+    // A delayed preset restores MIDI definitions: its port and timer
+    // reconfiguration happen on the Engine's QObject thread.
     Interaction midi = Interaction::made(InteractionSource::Midi);
-    midi.layer = surfaceId; midi.param = "opacity";
+    midi.holder = surfaceId; midi.path = "opacity";
     midi.id = engine.addInteraction(midi);
     pxs::midi::Inputs *scan = nullptr;
     for (QObject *child : engine.children()) {
@@ -77,7 +76,7 @@ QApplication app(argc,argv);
     }
     check(scan && scan->thread() == app.thread() && scan->wanted() && !engine.interactions().empty(),
           "a delayed preset safely restarts MIDI scanning on its owner thread");
-    engine.sequencer().shutdownClock();
+    engine.sequencer().stopAll();
     const QString master = QStringLiteral("interaction/%1/master").arg(midi.id);
     check(engine.setParameter(0, master, 0.0), "interaction settings are available after preset recall");
     app.processEvents();
@@ -101,6 +100,6 @@ QApplication app(argc,argv);
           "a burst of cross-thread interaction edits emits once on the owner thread");
     check(engine.parameterValue(0, master).toDouble() == 1.0, "coalesced feedback preserves the final interaction value");
     QObject::disconnect(feedback);
-    engine.sequencer().setRecallRecorder(nullptr);engine.sequencer().shutdownClock();engine.shutdown();
+    engine.shutdown();
     return failures?1:0;
 }

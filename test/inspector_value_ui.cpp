@@ -26,7 +26,7 @@ int main(int argc, char **argv)
     cue.composition = engine.captureComposition();
     const quint64 cueId = engine.snapshot(engine.addSnapshot(cue)).id;
     Sequencer::Sequence sequence;
-    sequence.name = QStringLiteral("Show");
+    sequence.name = ss(QStringLiteral("Show"));
     sequence.steps.resize(1);
     sequence.steps[0].snapshot = cueId;
     engine.sequencer().setCurrent(engine.sequencer().add(sequence));

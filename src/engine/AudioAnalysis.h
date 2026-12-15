@@ -1,5 +1,4 @@
 #pragma once
-#include "PxsNames.h"
 #include <pxs/core/interaction/onset_analysis.h>
 
 using pxs::core::feed::Published;

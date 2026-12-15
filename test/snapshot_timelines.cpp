@@ -23,8 +23,8 @@ int main(int argc, char **argv)
     timeline.name = "Sweep";
     timeline.duration = 4;
     pxanim::Track track;
-    track.layer = layerId;
-    track.param = "opacity";
+    track.holder = layerId;
+    track.path = "opacity";
     track.keys = {pxtime::Key{0, 0, 0}, pxtime::Key{1, 1, 0}};
     timeline.tracks = {track};
     const int index = e.addAnimation(timeline);

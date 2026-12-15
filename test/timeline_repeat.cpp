@@ -45,7 +45,7 @@ int finiteRepeat(Engine &e, const QString &tmp, int hz)
     Engine::AnimTrack opacity;
     opacity.layer = layer;
     opacity.param = QStringLiteral("opacity");
-    opacity.oscillator = true;
+    opacity.oscillating = true;
     opacity.wave = Engine::AnimWave::Sine;
     opacity.period = 1.0;
     opacity.center = 0.5;
@@ -162,7 +162,7 @@ int infiniteRepeatAndSelection(Engine &e)
     Engine::AnimTrack osc;
     osc.layer = layer;
     osc.param = QStringLiteral("opacity");
-    osc.oscillator = true;
+    osc.oscillating = true;
     osc.wave = Engine::AnimWave::Sine;
     osc.period = 1.0;
     osc.center = 0.5;

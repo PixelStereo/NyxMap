@@ -89,11 +89,11 @@ int main(int argc, char **argv)
     const int si = engine.addSnapshot(snapshot);
     int recalls = 0;
     auto &seq = engine.sequencer();
-    seq.setRecaller([&](int, double) { ++recalls; });
+    engine.setCueRecallers([&](int, const StepFade &) { ++recalls; }, nullptr);
     Sequencer::Step play, follow;
     play.timeline = id;
     play.preWait = .1;
-    play.next = Sequencer::StepContinue::AutoFollow;
+    play.next = Sequencer::Continue::AutoFollow;
     play.postWait = .2;
     follow.snapshot = engine.snapshot(si).id;
     Sequencer::Sequence sequence;
@@ -113,15 +113,15 @@ int main(int argc, char **argv)
     seq.advance(.02);
     check(recalls == 1 && seq.position() == 1, "AutoFollow runs once after actual finish and post-wait");
     seq.clear();
-    seq.setRecaller(nullptr);
+    engine.setCueRecallers(nullptr, nullptr);
 
     // Oscillators use continuous played time, independently of the pass clock
     // rebased by loop edits. Test both timeline and per-parameter animation.
     pxanim::Track oscillator;
-    oscillator.param = "opacity";
-    oscillator.oscillator = true;
-    oscillator.period = .7;
-    oscillator.amplitude = .4;
+    oscillator.path = "opacity";
+    oscillator.oscillating = true;
+    oscillator.oscillator.period = .7;
+    oscillator.oscillator.amplitude = .4;
     animation.loop = pxtime::Loop::Loop;
     animation.tracks = {oscillator};
     const int oi = engine.addAnimation(animation);

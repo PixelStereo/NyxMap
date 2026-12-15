@@ -21,7 +21,7 @@ int main(int argc, char **argv)
     a.name = "Pulse";
     a.duration = 4;
     const quint64 aid = e.animation(e.addAnimation(a)).id;
-    e.controlAnimation(aid, Engine::AnimAction::Play);
+    e.controlAnimation(aid, pxtime::Action::Play);
     Engine::Preset preset;
     preset.name = "Show";
     preset.fade = 1;
@@ -29,10 +29,10 @@ int main(int argc, char **argv)
         if (t.toObject().value("id").toString() == QString::number(aid)) preset.timelines.append(t);
     check(preset.timelines.size() == 1 && preset.timelines[0].toObject().value("state").toString() == "playing", "the playing timeline is captured");
     const int pi = e.addPreset(preset);
-    e.controlAnimation(aid, Engine::AnimAction::Stop);
-    check(e.animation(e.indexOfAnimation(aid)).state == Engine::AnimState::Stopped, "stopped before the recall");
+    e.controlAnimation(aid, pxtime::Action::Stop);
+    check(e.animation(e.indexOfAnimation(aid)).state == pxtime::State::Stopped, "stopped before the recall");
     e.recallPreset(pi);
-    check(e.animation(e.indexOfAnimation(aid)).state == Engine::AnimState::Playing, "the recall starts the timeline");
+    check(e.animation(e.indexOfAnimation(aid)).state == pxtime::State::Playing, "the recall starts the timeline");
 
     // The stored-content operations
     const std::vector<StoredContent::PresetSelection> pick{{0, QStringLiteral("@timeline/%1").arg(aid)}};
@@ -86,7 +86,7 @@ int main(int argc, char **argv)
         const bool haveFixture = e.parameterInfo(0, enable, &info);
         auto timelineState = [&] { return e.animation(e.indexOfAnimation(aid)).state; };
         auto start = [&] {
-            e.controlAnimation(aid, Engine::AnimAction::Play);
+            e.controlAnimation(aid, pxtime::Action::Play);
             if (haveFixture) e.setParameter(0, enable, true);
         };
         Engine::Snapshot scene;
@@ -95,20 +95,20 @@ int main(int argc, char **argv)
         const int si = e.addSnapshot(scene);
         start();
         e.recallPreset(e.indexOfPreset(e.preset(1).id)); // "Dim": holds a fixture value and no timeline
-        check(timelineState() == Engine::AnimState::Playing, "a preset's recall leaves a timeline it does not hold");
+        check(timelineState() == pxtime::State::Playing, "a preset's recall leaves a timeline it does not hold");
         e.recallSnapshot(si);
-        check(timelineState() == Engine::AnimState::Stopped, "a snapshot stops the timelines it does not hold");
+        check(timelineState() == pxtime::State::Stopped, "a snapshot stops the timelines it does not hold");
         if (haveFixture) check(!e.parameterValue(0, enable).toBool(), "and switches off the fixtures it does not hold");
         // Undo brings them back, redo takes them away again
         start();
         QUndoStack undo;
         undo.push(new cmd::RecallSnapshot(&e, si, 0.0));
-        check(timelineState() == Engine::AnimState::Stopped, "a recall pushed on the undo stack stops them");
+        check(timelineState() == pxtime::State::Stopped, "a recall pushed on the undo stack stops them");
         undo.undo();
-        check(timelineState() == Engine::AnimState::Playing, "undo restarts the timeline");
+        check(timelineState() == pxtime::State::Playing, "undo restarts the timeline");
         if (haveFixture) check(e.parameterValue(0, enable).toBool(), "and switches the fixture back on");
         undo.redo();
-        check(timelineState() == Engine::AnimState::Stopped, "redo stops it again");
+        check(timelineState() == pxtime::State::Stopped, "redo stops it again");
     }
     if (!failures) std::printf("preset_timelines_fixtures: ok\n");
     return failures ? 1 : 0;

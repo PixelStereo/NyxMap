@@ -2,7 +2,8 @@
 // over time, Curve, Math, Clamp, Steps, Threshold, Toggle, Delay, Speed; none: the value as it comes; each filter's
 // settings reached as values (presets, snapshots, OSC).
 // Standalone CTest area: nyxmap_tests --area interaction_filters.
-#include <pxs/InteractionCore.h>
+#include <pxs/core/interaction/graph.h>
+#include <pxs/core/interaction/runner.h>
 #include "EngineInternal.h"
 #include "ShowControl.h"
 
@@ -32,8 +33,8 @@ int runInteractionFilterTests(Engine &e)
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = filters;
         pxs::core::interaction::Processor p;
-        p.input(pxs::interaction::toCore(it), x);
-        return *p.step(pxs::interaction::toCore(it), 1.0 / 60);
+        p.input(it, x);
+        return *p.step(it, 1.0 / 60);
     };
 
     // Math, each operation on x with a
@@ -73,8 +74,8 @@ int runInteractionFilterTests(Engine &e)
         it.filters = {stage(InteractionFilter::Threshold, 0.5, 0.2)};
         pxs::core::interaction::Processor p;
         auto at = [&](double x) {
-            p.input(pxs::interaction::toCore(it), x);
-            return *p.step(pxs::interaction::toCore(it), 1.0 / 60);
+            p.input(it, x);
+            return *p.step(it, 1.0 / 60);
         };
         check(at(0.3) == 0 && at(0.55) == 0 && at(0.65) == 1 && at(0.45) == 1 && at(0.35) == 0, "threshold with a margin");
     }
@@ -83,13 +84,13 @@ int runInteractionFilterTests(Engine &e)
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = {stage(InteractionFilter::Delay, 0.5)};
         pxs::core::interaction::Processor p;
-        p.input(pxs::interaction::toCore(it), 0.2);
-        p.step(pxs::interaction::toCore(it), 1.0 / 60);
-        p.input(pxs::interaction::toCore(it), 0.9);
+        p.input(it, 0.2);
+        p.step(it, 1.0 / 60);
+        p.input(it, 0.9);
         double y = 0;
-        for (int k = 0; k < 15; ++k) y = *p.step(pxs::interaction::toCore(it), 1.0 / 60); // 0.25 s
+        for (int k = 0; k < 15; ++k) y = *p.step(it, 1.0 / 60); // 0.25 s
         check(near(y, 0.2), "still the value of before");
-        for (int k = 0; k < 30; ++k) y = *p.step(pxs::interaction::toCore(it), 1.0 / 60); // 0.75 s
+        for (int k = 0; k < 30; ++k) y = *p.step(it, 1.0 / 60); // 0.75 s
         check(near(y, 0.9), "then the new one, half a second later");
     }
     // Speed: how fast it moves (1 for the full range in a second)
@@ -99,24 +100,24 @@ int runInteractionFilterTests(Engine &e)
         pxs::core::interaction::Processor p;
         double y = 0;
         for (int k = 0; k <= 30; ++k) { // 0 → 0.25 in half a second: half the full scale
-            p.input(pxs::interaction::toCore(it), 0.25 * k / 30.0);
-            y = *p.step(pxs::interaction::toCore(it), 1.0 / 60);
+            p.input(it, 0.25 * k / 30.0);
+            y = *p.step(it, 1.0 / 60);
         }
         check(near(y, 0.5, 0.02), "half the full range per second");
-        for (int k = 0; k < 30; ++k) y = *p.step(pxs::interaction::toCore(it), 1.0 / 60);
+        for (int k = 0; k < 30; ++k) y = *p.step(it, 1.0 / 60);
         check(y < 0.02, "still: no speed");
     }
 
     // Hit: an Audio source that is a trigger at each hit of a frequency region, set and saved with its sensitivity and gap
     {
         Interaction it = Interaction::made(InteractionSource::Audio);
-        it.audioFeature = Interaction::AudioFeature::Hit;
+        it.audioFeature = pxs::core::interaction::AudioFeature::Hit;
         it.audioLow = 30;
         it.audioHigh = 200;
         it.audioSensitivity = 0.8;
         it.audioGap = 0.12;
         const Interaction again = Interaction::fromJson(it.toJson());
-        check(again.audioFeature == Interaction::AudioFeature::Hit && near(again.audioSensitivity, 0.8) && near(again.audioGap, 0.12) &&
+        check(again.audioFeature == pxs::core::interaction::AudioFeature::Hit && near(again.audioSensitivity, 0.8) && near(again.audioGap, 0.12) &&
                   near(again.audioLow, 30) && near(again.audioHigh, 200),
               "a Hit source is written and read back with its sensitivity and gap");
         check(it.label().contains("hits"), "and named for what it hears");
@@ -126,7 +127,7 @@ int runInteractionFilterTests(Engine &e)
         const Interaction clamped = Interaction::fromJson(junk);
         check(near(clamped.audioSensitivity, 1.0) && near(clamped.audioGap, 0.04), "a hand-edited sensitivity and gap are kept in range");
         pxs::core::interaction::Processor p;
-        check(p.hit(pxs::interaction::toCore(OnsetFlux{}), pxs::interaction::toCore(it), 0.01) == 0, "a processor with no flux hears no hit");
+        check(p.hit(OnsetFlux{}, it, 0.01) == 0, "a processor with no flux hears no hit");
     }
 
     // Envelope: a trigger in, an ADSR out
@@ -143,8 +144,8 @@ int runInteractionFilterTests(Engine &e)
             double y = 0;
             const int steps = std::max(1, int(seconds * 60));
             for (int k = 0; k < steps; ++k) {
-                p.input(pxs::interaction::toCore(it), x);
-                y = *p.step(pxs::interaction::toCore(it), 1.0 / 60);
+                p.input(it, x);
+                y = *p.step(it, 1.0 / 60);
             }
             return y;
         };
@@ -207,8 +208,8 @@ int runInteractionFilterTests(Engine &e)
         off.enabled = false;
         it.filters = {InteractionStage::remap(0, 16, 0, 1), stage(InteractionFilter::Math, 10, 0, MathOp::Multiply), off};
         pxs::core::interaction::Processor p;
-        p.input(pxs::interaction::toCore(it), 4);
-        p.step(pxs::interaction::toCore(it), 1.0 / 60);
+        p.input(it, 4);
+        p.step(it, 1.0 / 60);
         const auto &outs = p.stageOutputs();
         check(outs.size() == 3 && near(outs[0], 0.25) && near(outs[1], 2.5) && near(outs[2], 2.5), "each filter's output");
     }
@@ -218,8 +219,8 @@ int runInteractionFilterTests(Engine &e)
         pxs::core::interaction::Processor p;
         std::vector<double> outs;
         for (double x : {0.0, 1.0, 0.0, 1.0, 0.0}) {
-            p.input(pxs::interaction::toCore(it), x);
-            outs.push_back(*p.step(pxs::interaction::toCore(it), 1.0 / 60));
+            p.input(it, x);
+            outs.push_back(*p.step(it, 1.0 / 60));
         }
         check(outs == std::vector<double>({0, 1, 1, 0, 0}), "toggle: each press the other state");
         it.filters.front().name = QStringLiteral("Latch the strobe");

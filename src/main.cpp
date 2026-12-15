@@ -49,7 +49,7 @@ int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     s_previousMessageHandler = qInstallMessageHandler(consoleMessageHandler);
-    ignoreWheelOnFields(&app); // the trackpad scrolls the panels, it never changes a value
+    pxs::ignoreWheelOnFields(&app); // the trackpad scrolls the panels, it never changes a value
     QApplication::setApplicationName("NyxMap");
     QApplication::setOrganizationName("NyxMap");
     QApplication::setApplicationVersion(NYXMAP_VERSION);

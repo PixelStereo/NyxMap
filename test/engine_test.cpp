@@ -1,5 +1,6 @@
 // Headless engine tests: load/save, video, ISF (multi-pass, .vs, errors).
-#include <pxs/InteractionCore.h>
+#include <pxs/core/interaction/graph.h>
+#include <pxs/core/interaction/runner.h>
 #include "Commands.h"
 #include "EventLog.h"
 #include "FrameTiming.h"
@@ -3185,7 +3186,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             CHECK(std::isnan(Engine::AnimTrack().valueAt(0, 0))); // no key: no value
             // An oscillator: on the time played, center ± amplitude
             Engine::AnimTrack o;
-            o.oscillator = true;
+            o.oscillating = true;
             o.period = 2;
             o.center = 10;
             o.amplitude = 5;
@@ -3213,7 +3214,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             Engine::AnimTrack rot;
             rot.layer = tid;
             rot.param = "rotation";
-            rot.oscillator = true;
+            rot.oscillating = true;
             rot.wave = Engine::AnimWave::Saw;
             rot.period = 4;
             rot.center = 0;
@@ -3478,7 +3479,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         {
             auto near = [](double a, double b) { return std::abs(a - b) < 1e-3; };
             Engine::AnimTrack r;
-            r.oscillator = true;
+            r.oscillating = true;
             r.wave = Engine::AnimWave::Random;
             r.period = 1;
             r.center = 0;
@@ -6695,39 +6696,39 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         Interaction it = Interaction::made(InteractionSource::Midi);
         CHECK(it.takeover == Takeover::PickUp && Interaction::made(InteractionSource::Keyboard).takeover == Takeover::Jump);
         pxs::core::interaction::Processor pr;
-        CHECK(!pr.step(pxs::interaction::toCore(it), 0.016));
-        pr.input(pxs::interaction::toCore(it), 7.5);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
+        CHECK(!pr.step(it, 0.016));
+        pr.input(it, 7.5);
+        CHECK(near(*pr.step(it, 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
         it.filters = {InteractionStage::remap(0.2, 0.8, 0, 1)};
-        pr.input(pxs::interaction::toCore(it), 0.5);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.5));
-        pr.input(pxs::interaction::toCore(it), 0.95);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 1.0)); // beyond the range: held at its end
+        pr.input(it, 0.5);
+        CHECK(near(*pr.step(it, 0.016), 0.5));
+        pr.input(it, 0.95);
+        CHECK(near(*pr.step(it, 0.016), 1.0)); // beyond the range: held at its end
         it.filters = {InteractionStage::remap(0, 1, 100, 300)};
-        pr.input(pxs::interaction::toCore(it), 0.25);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 150)); // into the target's units
+        pr.input(it, 0.25);
+        CHECK(near(*pr.step(it, 0.016), 150)); // into the target's units
         it.filters = {InteractionStage::remap(0, 1, 1, 0)};
-        pr.input(pxs::interaction::toCore(it), 0.25);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.75)); // either way round
+        pr.input(it, 0.25);
+        CHECK(near(*pr.step(it, 0.016), 0.75)); // either way round
         it.filters.clear();
         it.master = 0.5;
-        pr.input(pxs::interaction::toCore(it), 0.8);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.4));
+        pr.input(it, 0.8);
+        CHECK(near(*pr.step(it, 0.016), 0.4));
         it.master = 1;
         InteractionStage inverted = InteractionStage::made(InteractionFilter::Curve); // an inverted curve
         inverted.curve.keys[0].v = 1;
         inverted.curve.keys[1].v = 0;
         it.filters = {inverted};
-        pr.input(pxs::interaction::toCore(it), 0.25);
-        CHECK(near(*pr.step(pxs::interaction::toCore(it), 0.016), 0.75));
+        pr.input(it, 0.25);
+        CHECK(near(*pr.step(it, 0.016), 0.75));
         it.filters.clear();
         // Toggle: up past its threshold flips
         it.filters = {InteractionStage::made(InteractionFilter::Toggle)};
         pxs::core::interaction::Processor tg;
         std::vector<double> outs;
         for (double x : {1.0, 0.0, 1.0, 0.0, 0.3, 1.0}) {
-            tg.input(pxs::interaction::toCore(it), x);
-            outs.push_back(*tg.step(pxs::interaction::toCore(it), 0.016));
+            tg.input(it, x);
+            outs.push_back(*tg.step(it, 0.016));
         }
         CHECK(outs == std::vector<double>({1, 1, 0, 0, 0, 1}));
         it.filters.clear();
@@ -6739,12 +6740,12 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             s.b = b;
             x.filters = {s};
             pxs::core::interaction::Processor q;
-            q.input(pxs::interaction::toCore(x), 0);
-            for (int k = 0; k < 120; ++k) q.step(pxs::interaction::toCore(x), 1.0 / 60); // at rest for two seconds
-            q.input(pxs::interaction::toCore(x), 1);
+            q.input(x, 0);
+            for (int k = 0; k < 120; ++k) q.step(x, 1.0 / 60); // at rest for two seconds
+            q.input(x, 1);
             double y = 0, top = 0;
             for (double t = 0; t < seconds; t += 1.0 / 60) {
-                y = *q.step(pxs::interaction::toCore(x), 1.0 / 60);
+                y = *q.step(x, 1.0 / 60);
                 top = std::max(top, y);
             }
             if (peak) *peak = top;
@@ -6760,13 +6761,13 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         // Pick-up: the target at 0.5 is left alone until the controller meets it
         Interaction pu = Interaction::made(InteractionSource::Midi);
         pxs::core::interaction::TargetState ts;
-        CHECK(!ts.numberToWrite(pxs::interaction::toCore(pu), 0.1, 0.5, 0.01) && !ts.numberToWrite(pxs::interaction::toCore(pu), 0.3, 0.5, 0.01));
-        CHECK(ts.numberToWrite(pxs::interaction::toCore(pu), 0.6, 0.5, 0.01) && near(*ts.written, 0.6)); // crossed it
-        CHECK(ts.numberToWrite(pxs::interaction::toCore(pu), 0.7, 0.6, 0.01) && near(*ts.written, 0.7));
-        CHECK(!ts.numberToWrite(pxs::interaction::toCore(pu), 0.75, 0.2, 0.01)); // moved elsewhere (a snapshot): let go again
+        CHECK(!ts.numberToWrite(pu, 0.1, 0.5, 0.01) && !ts.numberToWrite(pu, 0.3, 0.5, 0.01));
+        CHECK(ts.numberToWrite(pu, 0.6, 0.5, 0.01) && near(*ts.written, 0.6)); // crossed it
+        CHECK(ts.numberToWrite(pu, 0.7, 0.6, 0.01) && near(*ts.written, 0.7));
+        CHECK(!ts.numberToWrite(pu, 0.75, 0.2, 0.01)); // moved elsewhere (a snapshot): let go again
         Interaction jp = Interaction::made(InteractionSource::Keyboard);
         pxs::core::interaction::TargetState tj;
-        CHECK(tj.numberToWrite(pxs::interaction::toCore(jp), 0.1, 0.5, 0.01) && near(*tj.written, 0.1));
+        CHECK(tj.numberToWrite(jp, 0.1, 0.5, 0.01) && near(*tj.written, 0.1));
         // A file and back
         it.name = "Fader";
         it.midiPort = "nanoKONTROL";

@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QThread>
 #include <cstdio>
+#include "PxsNames.h"
 
 int main(int argc, char **argv)
 {
@@ -28,14 +29,14 @@ int main(int argc, char **argv)
     };
     const QString name = QStringLiteral("NyxMap virtual test %1").arg(QCoreApplication::applicationPid());
     pxs::midi::Output out;
-    QString err;
-    check(out.openVirtual(name, &err), qPrintable(QStringLiteral("a virtual port is made (%1)").arg(err)));
-    check(err.isEmpty() && out.name() == name, "no error reported, its name kept");
+    std::string err;
+    check(out.openVirtual(ss(name), &err), qPrintable(QStringLiteral("a virtual port is made (%1)").arg(qs(err))));
+    check(err.empty() && out.name() == ss(name), "no error reported, its name kept");
     // Our own virtual port is never listed as a port of the machine to receive from (pxs-qt 0.64): the interactions' inputs do not hear
     // what NyxMap itself sends
     bool listed = false;
     for (int i = 0; i < 25 && !listed; ++i) {
-        listed = pxs::midi::inputNames().join('\n').contains(name);
+        listed = qsList(pxs::midi::inputNames()).join('\n').contains(name);
         if (!listed) QThread::msleep(20);
     }
     check(!listed, "our own virtual port is not one of the machine's inputs");

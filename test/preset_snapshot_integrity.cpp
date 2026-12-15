@@ -1,4 +1,5 @@
 #include "Commands.h"
+#include "Layer.h"
 #include "Engine.h"
 #include "EngineInternal.h"
 #include "PresetEditor.h"
@@ -57,17 +58,17 @@ int main(int argc, char **argv) {
         edit([&](auto &all) {
             Animation a;
             pxanim::Track t;
-            t.layer = layer;
-            t.param = "opacity";
-            t.oscillator = true;
+            t.holder = layer;
+            t.path = "opacity";
+            t.oscillating = true;
             a.tracks = {t};
             all[pi].animations = {a};
         });
-        edit([&](auto &all) { all[pi].animations[0].tracks[0].period = 3; });
+        edit([&](auto &all) { all[pi].animations[0].tracks[0].oscillator.period = 3; });
         undo.undo();
-        check(engine.preset(pi).animations[0].tracks[0].period == 1, "animation definition edit undo");
+        check(engine.preset(pi).animations[0].tracks[0].oscillator.period == 1, "animation definition edit undo");
         undo.redo();
-        check(engine.preset(pi).animations[0].tracks[0].period == 3, "animation definition edit redo");
+        check(engine.preset(pi).animations[0].tracks[0].oscillator.period == 3, "animation definition edit redo");
     }
     {
         Engine::Preset plain;
@@ -77,7 +78,7 @@ int main(int argc, char **argv) {
 
         Animation added = engine.preset(pi).animations.front();
         Animation unrelated = added;
-        unrelated.tracks.front().param = "rotation";
+        unrelated.tracks.front().path = "rotation";
         engine.setLayerAnims(layer, {added, unrelated});
         QUndoStack undo;
         undo.push(new cmd::RecallPreset(&engine, id));
@@ -97,8 +98,8 @@ int main(int argc, char **argv) {
     animated.fade = 0;
     Animation animation;
     pxanim::Track track;
-    track.param = "opacity";
-    track.oscillator = true;
+    track.path = "opacity";
+    track.oscillating = true;
     animation.tracks = {track};
     engine.setLayerAnims(layer, {animation});
     animated.layers = engine.captureLayers(true);
@@ -152,7 +153,8 @@ int main(int argc, char **argv) {
                   restored.oscillatorOffset == beforeAnimation.oscillatorOffset &&
                   restored.reversed == beforeAnimation.reversed,
               "snapshot Undo restores paused transport and oscillator phase");
-        check(restored.pinned && restored.folded, "Undo preserves animation card UI changes made after the recall");
+        const LayerAnimView view = engine.layerAnimView(layer, "opacity");
+        check(view.pinned && view.folded, "Undo preserves animation card UI changes made after the recall");
         check(std::abs(engine.parameterValue(layer, "opacity").toDouble() - beforeValue) < 1e-6,
               "snapshot Undo restores the displayed animated value");
         check(!engine.layerJson(row).value("anims").toArray()[0].toObject().contains("_undo_clock"),
@@ -160,7 +162,7 @@ int main(int argc, char **argv) {
     }
     {
         Animation unrelated = animation;
-        unrelated.tracks[0].param = "rotation";
+        unrelated.tracks[0].path = "rotation";
         auto running = engine.layerAnims(layer);
         running.push_back(unrelated);
         engine.setLayerAnims(layer, running);
@@ -169,9 +171,9 @@ int main(int argc, char **argv) {
         drivers.name = "Drivers";
         drivers.fade = 0;
         drivers.animations = {animation};
-        drivers.animations[0].tracks[0].layer = layer;
-        drivers.animations[0].tracks[0].center = .1;
-        drivers.animations[0].tracks[0].amplitude = .1;
+        drivers.animations[0].tracks[0].holder = layer;
+        drivers.animations[0].tracks[0].oscillator.center = .1;
+        drivers.animations[0].tracks[0].oscillator.amplitude = .1;
         const int di = engine.addPreset(drivers);
         const auto before = engine.layerAnims(layer)[0];
         const double outputBefore = engine.parameterValue(layer, "opacity").toDouble();

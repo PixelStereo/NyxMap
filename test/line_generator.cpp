@@ -101,9 +101,10 @@ int main(int argc, char **argv)
         QSet<QString> seen;
         bool unique = true;
         for (const Parameter *p : e.layer(layer)->parameters()) {
-            if (seen.contains(p->path())) std::printf("duplicate: %s\n", qPrintable(p->path()));
-            unique &= !seen.contains(p->path());
-            seen.insert(p->path());
+            const QString path = qs(p->path());
+            if (seen.contains(path)) std::printf("duplicate: %s\n", qPrintable(path));
+            unique &= !seen.contains(path);
+            seen.insert(path);
         }
         check(unique && seen.contains("param/thickness") && seen.contains("speed"), "its parameters' addresses are its own");
     }

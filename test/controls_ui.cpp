@@ -74,7 +74,7 @@ int runControlsUiTests(Engine &engine)
             QApplication::sendEvent(label, &click);
             check(editor->isVisible(), "double-click edits the name in place");
             Interaction binding = Interaction::made(InteractionSource::Internal);
-            binding.sourceParam = QStringLiteral("control/") + list[0].key;
+            binding.sourcePath = ss(QStringLiteral("control/") + qs(list[0].key));
             const auto interaction = engine.addInteraction(binding);
             editor->setText("Performance Level");
             emit editor->editingFinished();
@@ -82,11 +82,11 @@ int runControlsUiTests(Engine &engine)
             check(engine.control(list[0].id)->name == "Performance Level" &&
                       engine.control(list[0].id)->key == "performance_level",
                   "rename regenerates the OSC key");
-            check(engine.interactions().back().sourceParam == "control/performance_level", "the interaction follows the renamed control");
+            check(engine.interactions().back().sourcePath == "control/performance_level", "the interaction follows the renamed control");
             undo.undo();
             pump();
             check(engine.control(list[0].id)->name == list[0].name && engine.control(list[0].id)->key == list[0].key &&
-                      engine.interactions().back().sourceParam == binding.sourceParam, "undo restores the name, key and interaction binding");
+                      engine.interactions().back().sourcePath == binding.sourcePath, "undo restores the name, key and interaction binding");
             engine.removeInteraction(interaction);
         }
     }

@@ -1,4 +1,5 @@
-#include <pxs/InteractionCore.h>
+#include <pxs/core/interaction/graph.h>
+#include <pxs/core/interaction/runner.h>
 #include "AnimationDrivers.h"
 #include "Engine.h"
 #include "InteractionPanel.h"
@@ -58,11 +59,11 @@ int main(int argc, char **argv)
         ParamInfo info;
         check(e.parameterInfo(id, prefix + "wave/amplitude", &info) && info.animatable,
               "amplitude can itself be animated");
-        a.tracks.front().oscillator = true;
-        a.tracks.front().wave = pxtime::Wave::Square;
-        a.tracks.front().period = 4;
-        a.tracks.front().center = .5;
-        a.tracks.front().amplitude = .4;
+        a.tracks.front().oscillating = true;
+        a.tracks.front().oscillator.wave = pxtime::Wave::Square;
+        a.tracks.front().oscillator.period = 4;
+        a.tracks.front().oscillator.center = .5;
+        a.tracks.front().oscillator.amplitude = .4;
         a.tracks.front().filters.clear();
         e.setLayerAnim(id, "opacity", &a);
         auto amplitude = e.makeLayerAnim(id, prefix + "wave/amplitude", -1);
@@ -84,13 +85,13 @@ int main(int argc, char **argv)
         Interaction config;
         config.filters = {average};
         pxs::core::interaction::Processor reference;
-        reference.input(pxs::interaction::toCore(config), .1);
-        reference.step(pxs::interaction::toCore(config), 0);
+        reference.input(config, .1);
+        reference.step(config, 0);
         e.setLayerAnim(smoothId, "opacity", &smooth);
         for (int tick = 1; tick <= 4; ++tick) {
             const double raw = smooth.tracks.front().valueAt(tick * .1, tick * .1);
-            reference.input(pxs::interaction::toCore(config), raw);
-            const double expected = reference.step(pxs::interaction::toCore(config), .1).value();
+            reference.input(config, raw);
+            const double expected = reference.step(config, .1).value();
             e.advanceFades(.1);
             check(e.animParamValue(smoothId, "opacity", &value) && near(value, expected),
                   "animation smoothing retains the existing processor history across frames");
@@ -103,8 +104,8 @@ int main(int argc, char **argv)
         Animation timeline;
         timeline.id = 42;
         pxanim::Track track;
-        track.layer = firstTarget;
-        track.param = "opacity";
+        track.holder = firstTarget;
+        track.path = "opacity";
         track.keys = {{0, .2, 0}};
         track.filters = {math}; // its own filters: x 2
         timeline.tracks = {track};
@@ -115,9 +116,9 @@ int main(int argc, char **argv)
         Interaction follow = Interaction::made(InteractionSource::Internal);
         follow.id = 11;
         follow.name = "Track follows";
-        follow.sourceParam = "timeline/42/track/1/value";
-        follow.layer = secondTarget;
-        follow.param = "opacity";
+        follow.sourcePath = "timeline/42/track/1/value";
+        follow.holder = secondTarget;
+        follow.path = "opacity";
         auto branch = math;
         branch.a = 1.5;
         follow.filters = {branch};
@@ -130,8 +131,8 @@ int main(int argc, char **argv)
         driver.id = 12;
         driver.name = "Amplitude input";
         driver.oscAddress = "/amplitude";
-        driver.layer = id;
-        driver.param = prefix + "wave/amplitude";
+        driver.holder = id;
+        driver.path = ss(prefix + "wave/amplitude");
         driver.filters = {math};
         e.setInteractions({driver});
         const auto parameters = e.parameters(0);
@@ -153,8 +154,8 @@ int main(int argc, char **argv)
         meta.id = 13;
         meta.name = "Filter control";
         meta.oscAddress = "/filter";
-        meta.layer = 0;
-        meta.param = "interaction/12/filters/1/a";
+        meta.holder = 0;
+        meta.path = "interaction/12/filters/1/a";
         meta.filters.clear();
         e.setInteractions({e.interactions().front(), meta});
         event.address = "/filter";

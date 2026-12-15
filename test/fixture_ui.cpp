@@ -499,7 +499,7 @@ int main(int argc, char **argv)
     {
         ParamInfo info;
         check(engine.parameterInfo(0, QStringLiteral("sequence/%1/next").arg(engine.sequencer().sequenceId(0)), &info) &&
-                  info.label.endsWith("Load as Next"),
+                  qs(info.label).endsWith("Load as Next"),
               "Load as Next is a value an interaction or a timeline drives");
     }
 

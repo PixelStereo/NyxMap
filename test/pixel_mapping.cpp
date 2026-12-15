@@ -704,8 +704,8 @@ static void networkTests(Engine &e)
         device.addresses = {level};
         const quint64 deviceId = e.devices().add(device);
         Interaction mapping = Interaction::made(InteractionSource::Keyboard);
-        mapping.key = QStringLiteral("D");
-        mapping.param = InteractionOutput{QStringLiteral("device"), QString::number(deviceId), QStringLiteral("/level"), {}}.path();
+        mapping.key = ss(QStringLiteral("D"));
+        mapping.path = ss(InteractionOutput{QStringLiteral("device"), QString::number(deviceId), QStringLiteral("/level"), {}}.path());
         e.addInteraction(mapping);
         InteractionEvent half;
         half.source = InteractionSource::Keyboard;

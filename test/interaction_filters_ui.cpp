@@ -116,7 +116,7 @@ int main(int argc, char **argv)
               "renaming shows both purpose and type");
         undo.undo();
         settle();
-        check(filters()[0].name.isEmpty() && filters()[0].op == MathOp::OneMinus, "renaming undoes without changing settings");
+        check(filters()[0].name.empty() && filters()[0].op == MathOp::OneMinus, "renaming undoes without changing settings");
     }
     // A card moved the way the shared list does after a drag (its drop needs a real drag source, which a test cannot start)
     auto dragCard = [&](int from, bool toEnd) {
@@ -210,7 +210,7 @@ int main(int argc, char **argv)
     check(changeSource(InteractionSource::Keyboard), "OSC can become keyboard");
     check(changeSource(InteractionSource::Osc), "keyboard can become OSC");
     const auto changed = engine.interactions().back();
-    check(changed.id == original.id && changed.layer == original.layer && changed.param == original.param &&
+    check(changed.id == original.id && changed.holder == original.holder && changed.path == original.path &&
               changed.filters.size() == original.filters.size() && changed.filters[0].kind == original.filters[0].kind,
           "source switch preserves identity, destination and filters");
     undo.undo();
@@ -266,16 +266,16 @@ int main(int argc, char **argv)
         mouse(lane, QEvent::MouseButtonPress, mid, Qt::LeftButton);
         mouse(lane, QEvent::MouseButtonRelease, mid, Qt::NoButton);
         settle();
-        check(filters()[2].curve.keys.size() == 3, "a click on the curve adds a key");
+        check(filters()[2].curve.size() == 3, "a click on the curve adds a key");
         lane = panel.findChild<CurveLane *>("filterCurve2");
-        const auto before = filters()[2].curve.keys;
+        const auto before = filters()[2].curve;
         if (lane && before.size() == 3) {
             const QPointF from(lane->width() * 0.5, lane->height() * 0.2), to(lane->width() * 0.5, lane->height() * 0.7);
             mouse(lane, QEvent::MouseButtonPress, from, Qt::LeftButton);
             for (int k = 1; k <= 5; ++k) mouse(lane, QEvent::MouseMove, from + (to - from) * (k / 5.0), Qt::LeftButton);
             mouse(lane, QEvent::MouseButtonRelease, to, Qt::NoButton);
             settle();
-            const auto after = filters()[2].curve.keys;
+            const auto after = filters()[2].curve;
             check(after.size() == 3 && after[1].v < before[1].v - 0.2, "a key dragged down");
         }
     }
@@ -285,7 +285,7 @@ int main(int argc, char **argv)
     {
         Interaction g = engine.interactions().back();
         InteractionStage c = InteractionStage::made(InteractionFilter::Curve);
-        c.curve.keys = {pxtime::Key{0, 0, 0}, pxtime::Key{0.001, 0.995, 3}, pxtime::Key{0.999, 1.005, 3}, pxtime::Key{1, 0, 3}};
+        c.curve = {pxtime::Key{0, 0, 0}, pxtime::Key{0.001, 0.995, 3}, pxtime::Key{0.999, 1.005, 3}, pxtime::Key{1, 0, 3}};
         g.filters = {c};
         engine.setInteraction(g);
         settle();
@@ -307,7 +307,7 @@ int main(int argc, char **argv)
             check(held && held->isVisible(), "the curve dragged is not replaced while it is dragged");
             mouse(lane, QEvent::MouseButtonRelease, at + QPointF(-150, 50), Qt::NoButton);
             settle();
-            const auto keys = filters()[0].curve.keys;
+            const auto keys = filters()[0].curve;
             check(keys.size() == 4 && keys[2].t < 0.9 && keys[2].v < 0.9, "its key moved where it was dragged");
         }
     }
@@ -355,8 +355,8 @@ int main(int argc, char **argv)
               "an absent OSCQuery device without mappings stays hidden");
 
         Interaction interaction;
-        interaction.param = InteractionOutput{QStringLiteral("device"), QStringLiteral("42"),
-                                              QStringLiteral("/level"), {}}.path();
+        interaction.path = ss(InteractionOutput{QStringLiteral("device"), QStringLiteral("42"),
+                                              QStringLiteral("/level"), {}}.path());
         const auto id = routing.addInteraction(interaction);
         settle();
         check(visible() && !routing.devices().online(42),

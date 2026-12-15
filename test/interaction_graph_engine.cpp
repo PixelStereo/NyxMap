@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "OscQt.h"
 #include <pxs/core/osc/codec.h>
 #include "InteractionOutput.h"
 #include "SequenceFeedback.h"
@@ -27,8 +28,8 @@ int main(int argc, char **argv)
     Interaction source = Interaction::made(InteractionSource::Osc);
     source.oscAddress = "/graph";
     Interaction first, second, filter;
-    first.layer = aid; first.param = "opacity";
-    second.layer = bid; second.param = "opacity";
+    first.holder = aid; first.path = "opacity";
+    second.holder = bid; second.path = "opacity";
     auto multiply = InteractionStage::made(InteractionFilter::Math);
     multiply.op = MathOp::Multiply; multiply.a = 2;
     filter.filters = {multiply};
@@ -69,15 +70,15 @@ int main(int argc, char **argv)
     check(engine.setParameter(0, "interaction/0/graph", definition), "graph can be recalled as preset parameter");
     check(engine.interactionGraph().nodes.size() == 4, "preset graph definition restores topology");
     Interaction original = source;
-    original.layer = aid;
-    original.param = "opacity";
+    original.holder = aid;
+    original.path = "opacity";
     original.sharedFilters = {multiply};
     original.filters = {multiply};
     original.takeover = Takeover::Jump;
     const auto mapping = engine.addInteraction(original);
     Interaction tap;
     tap.source = InteractionSource::Internal;
-    tap.sourceParam = "shared";
+    tap.sourcePath = "shared";
     second.filters = {multiply};
     second.filters.front().a = .5;
     second.takeover = Takeover::Jump;
@@ -106,12 +107,12 @@ int main(int argc, char **argv)
     const auto buttonId = engine.addControl(button);
     Interaction action = Interaction::made(InteractionSource::Internal);
     action.mode = InteractionMode::Action;
-    action.sourceParam = QStringLiteral("control/") + engine.control(buttonId)->key;
+    action.sourcePath = ss(QStringLiteral("control/") + qs(engine.control(buttonId)->key));
     action.conditions = {InteractionCondition{}};
     InteractionConsequence message;
-    message.oscDestination = QStringLiteral("127.0.0.1:%1").arg(receiver.localPort());
-    message.oscAddress = QStringLiteral("/performance/go");
-    message.oscArguments = {7, QStringLiteral("cue"), true, QStringLiteral("$value")};
+    message.oscDestination = ss(QStringLiteral("127.0.0.1:%1").arg(receiver.localPort()));
+    message.oscAddress = ss(QStringLiteral("/performance/go"));
+    message.oscArguments = R"([7,"cue",true,"$value"])";
     action.onTrue = {message};
     engine.addInteraction(action);
     check(engine.saveProject(dir.filePath("control-osc.nyxmap"), {}, &error), "save OSC action");
@@ -125,15 +126,15 @@ int main(int argc, char **argv)
     app.processEvents();
     std::vector<osc::Message> messages;
     check((receiver.hasPendingDatagrams() || receiver.waitForReadyRead(2000)) &&
-          osc::decode(receiver.receiveDatagram().data(), messages) && messages.size() == 1 &&
+          oscDecode(receiver.receiveDatagram().data(), messages) && messages.size() == 1 &&
           messages.front().address == "/performance/go" && messages.front().types == "isTf" &&
-          messages.front().args.value(0).toInt() == 7 && messages.front().args.value(1).toString() == "cue" &&
-          messages.front().args.value(3).toFloat() == 1.f, "OSC sender receives the saved custom packet on press");
+          oscArguments(messages.front()).value(0).toInt() == 7 && oscArguments(messages.front()).value(1).toString() == "cue" &&
+          oscArguments(messages.front()).value(3).toFloat() == 1.f, "OSC sender receives the saved custom packet on press");
     check(!receiver.hasPendingDatagrams(), "release does not send a second packet");
     const auto mappingFor = [&](const InteractionOutput &output) {
         auto route = Interaction::made(InteractionSource::Osc);
         route.oscAddress = "/test/output";
-        route.param = output.path();
+        route.path = ss(output.path());
         return route;
     };
     FixturePatch patch = engine.fixturePatch();
@@ -146,7 +147,7 @@ int main(int argc, char **argv)
     engine.timecodeRouter().setTestSink([&](quint64 id, const std::vector<uint8_t> &bytes) {
         if (id == midi && bytes.size() == 3 && bytes[0] == 0xb1 && bytes[1] == 10) cc = bytes[2];
     });
-    engine.addInteraction(mappingFor({"osc", message.oscDestination, "/mapping/out", {QStringLiteral("$value")}}));
+    engine.addInteraction(mappingFor({"osc", qs(message.oscDestination), "/mapping/out", {QStringLiteral("$value")}}));
     engine.addInteraction(mappingFor({"dmx", "42", {}, {}, 9, 2}));
     engine.addInteraction(mappingFor({"midi", QString::number(midi), {}, {}, 2, 10}));
     event.address = "/test/output";
@@ -156,8 +157,8 @@ int main(int argc, char **argv)
     app.processEvents();
     messages.clear();
     check((receiver.hasPendingDatagrams() || receiver.waitForReadyRead(2000)) &&
-          osc::decode(receiver.receiveDatagram().data(), messages) && messages.size() == 1 &&
-          messages.front().address == "/mapping/out" && messages.front().args.value(0).toFloat() == .5f,
+          oscDecode(receiver.receiveDatagram().data(), messages) && messages.size() == 1 &&
+          messages.front().address == "/mapping/out" && oscArguments(messages.front()).value(0).toFloat() == .5f,
           "a mapping writes its filtered value to an OSC target");
     const auto universe = engine.dmxUniverse(dmx.id, 2);
     check(universe.size() == 512 && quint8(universe.at(8)) == 128, "a mapping writes to the selected DMX universe and channel");
@@ -166,7 +167,7 @@ int main(int argc, char **argv)
     engine.timecodeRouter().setTestSink({});
 
     SequenceFeedback feedback(&engine);
-    feedback.setTargets({message.oscDestination});
+    feedback.setTargets({qs(message.oscDestination)});
     feedback.setEnabled(true);
     const auto receivedControlFeedback = [&](bool expected) {
         bool received = false;
@@ -174,9 +175,9 @@ int main(int argc, char **argv)
         if (!receiver.hasPendingDatagrams()) receiver.waitForReadyRead(expected ? 1000 : 40);
         while (receiver.hasPendingDatagrams()) {
             messages.clear();
-            if (osc::decode(receiver.receiveDatagram().data(), messages))
+            if (oscDecode(receiver.receiveDatagram().data(), messages))
                 for (const auto &packet : messages)
-                    received |= packet.address == QLatin1Char('/') + action.sourceParam;
+                    received |= packet.address == '/' + action.sourcePath;
         }
         return received;
     };
@@ -200,8 +201,8 @@ int main(int argc, char **argv)
             }
             while (receiver.hasPendingDatagrams()) {
                 messages.clear();
-                if (osc::decode(receiver.receiveDatagram().data(), messages))
-                    for (const auto &packet : messages) seen |= packet.address.endsWith(QLatin1String("/opacity"));
+                if (oscDecode(receiver.receiveDatagram().data(), messages))
+                    for (const auto &packet : messages) seen |= qs(packet.address).endsWith(QLatin1String("/opacity"));
             }
             return seen;
         };
@@ -229,12 +230,12 @@ int main(int argc, char **argv)
         device.patches = {{port, pxs::devices::Direction::In}};
         const auto id = engine.devices().add(device);
         auto mapping = Interaction::made(InteractionSource::Device);
-        mapping.sourceLayer = id;
-        mapping.sourceParam = "/opacity";
-        mapping.layer = aid;
-        mapping.param = "opacity";
+        mapping.sourceHolder = id;
+        mapping.sourcePath = "/opacity";
+        mapping.holder = aid;
+        mapping.path = "opacity";
         engine.addInteraction(mapping);
-        const auto packet = osc::encode({QStringLiteral("/opacity"), QStringLiteral("f"), {0.375f}});
+        const auto packet = oscPacket(oscMessage(QStringLiteral("/opacity"), QStringLiteral("f"), {0.375f}));
         check(engine.devices().online(id) && probe.writeDatagram(packet, QHostAddress::LocalHost, endpoint.port) == packet.size(),
               "send OSC to the device");
         double value = 0;
@@ -257,7 +258,9 @@ int main(int argc, char **argv)
         const auto *device = engine.devices().find(id);
         check(device && engine.devices().online(id), "NyxMap's virtual MIDI device is online");
         pxs::midi::Output external;
-        const bool opened = external.open(QStringLiteral("NyxMap Midi In"), &error);
+        std::string openError;
+        const bool opened = external.open("NyxMap Midi In", &openError);
+        if (!opened) error = qs(openError);
         check(opened, "an external sender opens NyxMap Midi In");
         if (opened) {
             engine.setInteractionLearn(true, InteractionSource::Midi);

@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include <pxs/Convert.h>
 #include "StoredContent.h"
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -6,6 +7,12 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+
+// The sequences as the sequencer's document writes them
+static QJsonArray sequencesJson(Engine &engine)
+{
+    return pxs::convert::jsonObjectFromText(engine.sequencer().toJson()).value("sequences").toArray();
+}
 static void check(bool ok, const char *why)
 {
     if (!ok)
@@ -140,7 +147,7 @@ int main(int argc, char **argv)
         last.snapshot = cid;
         group.actions = {first, second};
         group.preWait = .1;
-        group.next = Sequencer::StepContinue::AutoFollow;
+        group.next = Sequencer::Continue::AutoFollow;
         group.postWait = .1;
         Sequencer::Sequence sequence;
         sequence.steps = {group, last};
@@ -163,7 +170,7 @@ int main(int argc, char **argv)
             late.postWait = .2;
             delayed.actions = {early, late};
             delayed.preWait = .1;
-            delayed.next = Sequencer::StepContinue::AutoFollow;
+            delayed.next = Sequencer::Continue::AutoFollow;
             Sequencer::Sequence withWaits;
             withWaits.steps = {delayed, last};
             const int wi = engine.sequencer().add(withWaits);
@@ -182,9 +189,9 @@ int main(int argc, char **argv)
             check(engine.sequencer().positionOf(wi) == 0, "not before its post-wait is over");
             engine.sequencer().advance(.1);
             check(engine.sequencer().positionOf(wi) == 1 && fired == 3, "then the next step");
-            const auto saved = engine.sequencer().toJson()[wi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray()[1].toObject();
+            const auto saved = sequencesJson(engine)[wi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray()[1].toObject();
             check(saved.value("pre_wait").toDouble() == .3 && saved.value("post_wait").toDouble() == .2, "a step's waits in a group are saved");
-            check(Sequencer::stepFromJson(engine.sequencer().toJson()[wi].toObject().value("steps").toArray()[0].toObject()).actions[1].preWait == .3, "and read back");
+            check(pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(sequencesJson(engine)[wi].toObject().value("steps").toArray()[0].toObject()))->actions[1].preWait == .3, "and read back");
             // STOP drops a step of a group still in its pre-wait
             engine.sequencer().setPosition(-1);
             fired = 0;
@@ -198,10 +205,11 @@ int main(int argc, char **argv)
             engine.sequencer().setCurrent(qi);
             fired = 0;
         }
-        auto json = engine.sequencer().toJson();
+        const std::string document = engine.sequencer().toJson();
+        const QJsonArray json = sequencesJson(engine);
         check(json[qi].toObject().value("steps").toArray()[0].toObject().value("actions").toArray().size() == 2,
               "groups serialized");
-        engine.sequencer().fromJson(json, qi);
+        engine.sequencer().fromJson(document, qi);
         check(engine.sequencer().sequence(qi).steps[0].actions.size() == 2, "groups load");
         auto edit = engine.sequencer().sequence(qi);
         edit.editMode = true;
@@ -212,7 +220,7 @@ int main(int argc, char **argv)
         check(fired == 2, "edit mode manual GO auditions entire group immediately");
         engine.sequencer().advance(10);
         check(engine.sequencer().position() == 0 && fired == 2, "edit mode suppresses auto-follow");
-        check(engine.sequencer().toJson()[qi].toObject().value("edit_mode").toBool(), "edit mode saved");
+        check(sequencesJson(engine)[qi].toObject().value("edit_mode").toBool(), "edit mode saved");
         const int clockLayer = engine.addLayer("Clock");
         engine.layer(clockLayer)->type = SourceType::Text;
         const auto clockId = engine.layerId(clockLayer);
@@ -248,7 +256,7 @@ int main(int argc, char **argv)
         play.timeline = animationId;
         Sequencer::Step timed;
         timed.actions = {first, play};
-        timed.next = Sequencer::StepContinue::AutoFollow;
+        timed.next = Sequencer::Continue::AutoFollow;
         Sequencer::Sequence timedSequence;
         timedSequence.steps = {timed, last};
         const int timedIndex = engine.sequencer().add(timedSequence);
