@@ -317,7 +317,7 @@ void ControlsPanel::addControl(int kind)
     ShowControl c;
     c.kind = ShowControl::Kind(kind);
     c.name = ShowControl::kindName(c.kind);
-    if (c.kind == ShowControl::Kind::Choice) c.choices = {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C")};
+    if (c.kind == ShowControl::Kind::Choice) c.choices = {"A", "B", "C"};
     if (c.kind == ShowControl::Kind::Pad) c.def = c.value = c.value2 = 0.5; // the middle of its square
     if (c.kind == ShowControl::Kind::Adsr) c.max = 2; // the longest of its times, in seconds
     if (c.kind == ShowControl::Kind::Multi) c.multi.assign(size_t(c.count), c.def);
@@ -339,7 +339,7 @@ void ControlsPanel::editControl(quint64 id)
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("%1 — %2").arg(ShowControl::kindName(current->kind), current->name));
     auto *form = new QFormLayout(&dialog);
-    auto *name = new QLineEdit(current->name);
+    auto *name = new QLineEdit(qs(current->name));
     form->addRow(QStringLiteral("Name"), name);
     if (current->kind == ShowControl::Kind::Points)
         form->addRow(QStringLiteral("Address"), new QLabel(QStringLiteral("/control/%1 (x1, y1, x2, y2…) · …/p1/x · …/p1/y · …/p2/x …").arg(current->key)));
@@ -379,7 +379,7 @@ void ControlsPanel::editControl(quint64 id)
         max->setValue(current->max);
         step->setValue(current->step);
         def->setValue(current->def);
-        unit = new QLineEdit(current->unit);
+        unit = new QLineEdit(qs(current->unit));
         unit->setPlaceholderText(QStringLiteral("e.g. %, Hz, s"));
         unit->setEnabled(current->kind == ShowControl::Kind::Slider);
         form->addRow(QStringLiteral("Minimum"), min);
@@ -388,7 +388,7 @@ void ControlsPanel::editControl(quint64 id)
         form->addRow(QStringLiteral("Default"), def);
         form->addRow(QStringLiteral("Unit"), unit);
     } else if (current->kind == ShowControl::Kind::Choice) {
-        choices = new QPlainTextEdit(current->choices.join(QLatin1Char('\n')));
+        choices = new QPlainTextEdit(qsList(current->choices).join(QLatin1Char('\n')));
         choices->setMinimumHeight(90);
         form->addRow(QStringLiteral("Choices\n(one per line)"), choices);
     } else if (current->kind == ShowControl::Kind::Adsr) {
@@ -406,13 +406,13 @@ void ControlsPanel::editControl(quint64 id)
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) return;
     ShowControl change = *current;
-    change.name = name->text().trimmed().isEmpty() ? current->name : name->text().trimmed();
+    change.name = ss(name->text().trimmed().isEmpty() ? qs(current->name) : name->text().trimmed());
     if (min) {
         change.min = min->value();
         change.max = max->value();
         change.step = step->value();
         change.def = def->value();
-        change.unit = unit->text();
+        change.unit = ss(unit->text());
     }
     if (longest) change.max = longest->value();
     if (count) change.count = count->value();
@@ -420,7 +420,7 @@ void ControlsPanel::editControl(quint64 id)
         QStringList list;
         for (const QString &line : choices->toPlainText().split(QLatin1Char('\n')))
             if (!line.trimmed().isEmpty() && !list.contains(line.trimmed())) list << line.trimmed();
-        if (!list.isEmpty()) change.choices = list;
+        if (!list.isEmpty()) change.choices = utf8List(list);
     }
     const QJsonArray before = m_engine->controlsJson();
     if (!m_engine->updateControl(id, change)) return;
@@ -573,12 +573,12 @@ QWidget *ControlsPanel::nameField(const ShowControl &c)
     auto *name = new QStackedWidget;
     name->setMinimumWidth(84);
     if (!group) name->setMaximumWidth(140);
-    auto *label = new ControlNameLabel(c.name);
+    auto *label = new ControlNameLabel(qs(c.name));
     label->setTextFormat(Qt::PlainText);
     label->setObjectName(QStringLiteral("controlName"));
     if (group) label->setStyleSheet(QStringLiteral("font-weight:bold;"));
     label->setToolTip(group ? QStringLiteral("Double-click to rename") : QStringLiteral("Double-click to rename · /control/%1").arg(c.key));
-    auto *editor = new QLineEdit(c.name);
+    auto *editor = new QLineEdit(qs(c.name));
     editor->setObjectName(QStringLiteral("controlNameEditor"));
     name->addWidget(label);
     name->addWidget(editor);
@@ -597,7 +597,7 @@ QWidget *ControlsPanel::nameField(const ShowControl &c)
         name->setCurrentWidget(label);
         auto control = m_engine->control(id);
         if (!control || text.isEmpty() || control->name == text) return;
-        control->name = text;
+        control->name = ss(text);
         applyControl(id, *control, QStringLiteral("Rename Control"));
     });
     return name;
@@ -629,8 +629,8 @@ QToolButton *ControlsPanel::gearButton(const ShowControl &c, const std::vector<c
         if (!c) return;
         ShowControl copy = *c;
         QStringList taken;
-        for (const ShowControl &other : m_engine->controls()) taken << other.name;
-        copy.name = numberedName(copy.name, taken);
+        for (const ShowControl &other : m_engine->controls()) taken << qs(other.name);
+        copy.name = ss(numberedName(qs(copy.name), taken));
         const QJsonArray before = m_engine->controlsJson();
         if (!m_engine->addControl(copy)) return;
         m_undo->push(new SetControlsCommand(m_engine, before, m_engine->controlsJson(), QStringLiteral("Duplicate Control")));
@@ -691,7 +691,7 @@ QToolButton *ControlsPanel::gearButton(const ShowControl &c, const std::vector<c
         }
         if (inside) continue;
         any = true;
-        into->addAction(g.name, this, [moveTo, gid = g.id] { moveTo(gid); })->setEnabled(c.group != g.id);
+        into->addAction(qs(g.name), this, [moveTo, gid = g.id] { moveTo(gid); })->setEnabled(c.group != g.id);
     }
     if (!any) into->addAction(QStringLiteral("(no group yet: + New › Group)"))->setEnabled(false);
     menu->addSeparator();
@@ -768,7 +768,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
         s->setRange(c.min, c.max);
         s->setDecimals(decimalsFor(c.step));
         s->setSingleStep(c.step);
-        if (!c.unit.isEmpty()) s->setSuffix(c.unit);
+        if (!c.unit.empty()) s->setSuffix(qs(c.unit));
         s->setValue(c.value);
         connect(s, &SliderField::valueEdited, this, [this, id](double v) { m_engine->setControlValue(id, v); });
         field = s;
@@ -790,7 +790,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     case ShowControl::Kind::Choice: {
         auto *b = new QComboBox;
         b->setObjectName(QStringLiteral("control_%1").arg(c.key));
-        b->addItems(c.choices);
+        b->addItems(qsList(c.choices));
         b->setCurrentIndex(int(c.value));
         connect(b, qOverload<int>(&QComboBox::activated), this, [this, id](int k) { m_engine->setControlValue(id, k); });
         field = b;
@@ -808,7 +808,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
         break;
     }
     case ShowControl::Kind::Text: {
-        auto *label = new QLabel(c.text);
+        auto *label = new QLabel(qs(c.text));
         label->setWordWrap(true);
         h->addWidget(label, 1);
         break;
@@ -833,7 +833,7 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
         break;
     }
     }
-    const QString path = QStringLiteral("control/") + c.key;
+    const QString path = QStringLiteral("control/") + qs(c.key);
     if (field) {
         // Its value as any value: in a preset (Edit mode, a click on its name, right-click), on a timeline, learned by an interaction
         QStringList multiPaths;
@@ -841,10 +841,10 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
         QStringList pointPaths;
         for (int i = 0; i < c.count && c.kind == ShowControl::Kind::Points; ++i)
             pointPaths << path + QStringLiteral("/p%1/x").arg(i + 1) << path + QStringLiteral("/p%1/y").arg(i + 1);
-        const quint64 layer = c.boundParam.isEmpty() ? 0 : c.boundScope; // a view of a parameter is that parameter, wherever it is
-        const QStringList paths = !c.boundParam.isEmpty() ? (c.kind == ShowControl::Kind::Color
-                                                                 ? QStringList{c.boundParam + QStringLiteral("/r"), c.boundParam + QStringLiteral("/g"), c.boundParam + QStringLiteral("/b")}
-                                                                 : QStringList{c.boundParam})
+        const quint64 layer = c.boundParam.empty() ? 0 : c.boundScope; // a view of a parameter is that parameter, wherever it is
+        const QStringList paths = !c.boundParam.empty() ? (c.kind == ShowControl::Kind::Color
+                                                                 ? QStringList{qs(c.boundParam) + QStringLiteral("/r"), qs(c.boundParam) + QStringLiteral("/g"), qs(c.boundParam) + QStringLiteral("/b")}
+                                                                 : QStringList{qs(c.boundParam)})
                                   : c.kind == ShowControl::Kind::Points ? pointPaths
                                   : c.kind == ShowControl::Kind::Multi ? multiPaths
                                   : c.kind == ShowControl::Kind::Adsr

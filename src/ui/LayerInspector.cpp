@@ -554,7 +554,7 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
         if (layer != m_layerId) return;
         QStringList now;
         for (const Animation &a : m_engine->layerAnims(layer))
-            if (!a.tracks.empty()) now << a.tracks.front().param;
+            if (!a.tracks.empty()) now << qs(a.tracks.front().path);
         if (now != m_animated) QMetaObject::invokeMethod(this, &LayerInspector::rebuild, Qt::QueuedConnection);
     });
     rebuild();
@@ -674,7 +674,7 @@ void LayerInspector::showAnimation(const QString &param)
 {
     QStringList now;
     for (const Animation &a : m_engine->layerAnims(m_layerId))
-        if (!a.tracks.empty()) now << a.tracks.front().param;
+        if (!a.tracks.empty()) now << qs(a.tracks.front().path);
     if (now != m_animated) { // just made: shown once the tabs are built again
         m_revealAnim = param;
         return;
@@ -915,7 +915,7 @@ void LayerInspector::rebuild()
     m_locked = s.locked || s.lockedByGroup;
     m_animated.clear();
     for (const Animation &a : m_engine->layerAnims(s.id))
-        if (!a.tracks.empty()) m_animated << a.tracks.front().param;
+        if (!a.tracks.empty()) m_animated << qs(a.tracks.front().path);
     m_animate = new AnimateMenu(m_engine, m_undo, s.id, [this](const QString &p) { showAnimation(p); }, m_content);
     const QString kind = s.isViewport ? QStringLiteral("Viewport") : s.isGroup ? QStringLiteral("Group") : QStringLiteral("Layer");
     emit kindChanged(kind);
@@ -1251,15 +1251,15 @@ void LayerInspector::categoryMenu(int tab, const QPoint &global)
     QStringList paths;
     for (const ParamInfo &param : m_engine->parameters(m_layerId)) {
         const auto &path = param.path;
-        if ((title == QLatin1String("3D") && (path.startsWith("merge/") || path.startsWith("light/"))) ||
-            (title == QLatin1String("Scene") && (path.startsWith("camera/") || path.startsWith("scene/"))) ||
+        if ((title == QLatin1String("3D") && (qs(path).startsWith("merge/") || qs(path).startsWith("light/"))) ||
+            (title == QLatin1String("Scene") && (qs(path).startsWith("camera/") || qs(path).startsWith("scene/"))) ||
             (title == QLatin1String("Source") && (path == QLatin1String("model/detail") || path == QLatin1String("model/shading"))) ||
-            (title == QLatin1String("Material") && (path.startsWith("model/material/") || path == QLatin1String("model/unlit"))) ||
-            (title == QLatin1String("Spatial") && (path.startsWith("model/position/") || path.startsWith("model/rotation/") ||
-                                                    path.startsWith("model/scale/") || path == QLatin1String("model/fit"))) ||
-            (title == QLatin1String("FX") && (path.startsWith("model/displace/") || path.startsWith("model/transform_fx/") ||
+            (title == QLatin1String("Material") && (qs(path).startsWith("model/material/") || path == QLatin1String("model/unlit"))) ||
+            (title == QLatin1String("Spatial") && (qs(path).startsWith("model/position/") || qs(path).startsWith("model/rotation/") ||
+                                                    qs(path).startsWith("model/scale/") || path == QLatin1String("model/fit"))) ||
+            (title == QLatin1String("FX") && (qs(path).startsWith("model/displace/") || qs(path).startsWith("model/transform_fx/") ||
                                                path == QLatin1String("model/bend"))))
-            paths << path;
+            paths << qs(path);
     }
     const bool source = title == QLatin1String("Source");
     if (!paths.isEmpty()) {
@@ -1771,7 +1771,7 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
                 const Layer *l = i >= 0 ? m_engine->layer(i) : nullptr;
                 return l && l->timecode ? l->timecode->rate : TcRate::Fps25;
             };
-            start->setText(Timecode::fromSeconds(followed ? followed->start : 0.0, followed ? rateOf(followed->timecode) : TcRate::Fps25).toString());
+            start->setText(qs(Timecode::fromSeconds(followed ? followed->start : 0.0, followed ? rateOf(followed->timecode) : TcRate::Fps25).toString()));
             const QString tip = QStringLiteral("The media plays what the Timecode says: at its first frame when the clock reads Start (HH:MM:SS:FF), "
                                                "holding its first and last frame outside. Under it, an interaction from the clock's Time to this layer's "
                                                "Source › Time, which can be edited there");
@@ -1784,16 +1784,16 @@ QWidget *LayerInspector::buildSource(const LayerValues &s)
             v->addLayout(frow);
             auto apply = [this, media, pick, start, rateOf](const QString &text) {
                 const quint64 clock = pick->currentData().value<quint64>();
-                const auto tc = Timecode::parse(start->text(), rateOf(clock));
+                const auto tc = Timecode::parse(ss(start->text()), rateOf(clock));
                 if (clock && !tc) { // not a timecode: put back
                     const auto now = m_engine->timecodeFollowed(media);
-                    start->setText(Timecode::fromSeconds(now ? now->start : 0.0, rateOf(clock)).toString());
+                    start->setText(qs(Timecode::fromSeconds(now ? now->start : 0.0, rateOf(clock)).toString()));
                     return;
                 }
                 const std::vector<Interaction> before = m_engine->interactions();
                 const std::vector<Interaction> after = m_engine->withTimecodeFollow(before, media, clock, tc ? tc->toSeconds() : 0.0);
                 if (after.size() == before.size() && std::equal(after.begin(), after.end(), before.begin(), [](const Interaction &a, const Interaction &b) {
-                        return a.toJson() == b.toJson(); }))
+                        return interactionToJson(a) == interactionToJson(b); }))
                     return;
                 m_undo->push(new SetFollowList(m_engine, before, after, text));
                 start->setEnabled(!m_locked && clock);
@@ -2702,7 +2702,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             clockLabel->setVisible(internal);
             clock->setVisible(internal);
             auto *rate = new QComboBox;
-            for (int k = 0; k < 4; ++k) rate->addItem(Timecode::rateName(TcRate(k)));
+            for (int k = 0; k < 4; ++k) rate->addItem(qs(Timecode::rateName(TcRate(k))));
             rate->setCurrentIndex(int(ts.rate));
             rate->setToolTip(QStringLiteral("Its rate (a timecode received keeps its own)"));
             tf->addRow(QStringLiteral("Rate"), rate);
@@ -2710,7 +2710,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
             auto *offset = new QLineEdit;
             {
                 const Timecode o = Timecode::fromFrames(std::llabs(ts.offset), ts.rate);
-                offset->setText((ts.offset < 0 ? QStringLiteral("-") : QString()) + o.toString());
+                offset->setText((ts.offset < 0 ? QStringLiteral("-") : QString()) + qs(o.toString()));
             }
             offset->setToolTip(QStringLiteral("Added to what is shown and sent: HH:MM:SS:FF, a minus before it to take away"));
             tf->addRow(QStringLiteral("Offset"), offset);
@@ -2745,7 +2745,7 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                     items = names(AudioOutput::captureDeviceNames());
                     first = QStringLiteral("Default input");
                 } else if (ts.source == Src::Mtc) {
-                    items = names(pxs::midi::inputNames());
+                    items = names(qsList(pxs::midi::inputNames()));
                 } else if (ts.source == Src::AtcNdi) {
                     for (const LiveInputInfo &li : listLiveInputs())
                         if (li.kind == QLatin1String("NDI")) items.append({li.name, li.uri.section(':', 2, -1)});
@@ -2876,12 +2876,12 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                     const std::optional<TimecodeSettings> cur = m_engine->layerTimecode(m_layer);
                     if (!cur) return QString();
                     const int64_t f = int64_t(std::floor(secs * Timecode::realFps(cur->rate) + 1e-6)) + cur->offset;
-                    return Timecode::fromFrames(f, cur->rate).toString();
+                    return qs(Timecode::fromFrames(f, cur->rate).toString());
                 };
                 auto typed = [this](const QString &text) -> std::optional<double> {
                     const std::optional<TimecodeSettings> cur = m_engine->layerTimecode(m_layer);
                     if (!cur) return std::nullopt;
-                    const std::optional<Timecode> t = Timecode::parse(text.trimmed(), cur->rate);
+                    const std::optional<Timecode> t = Timecode::parse(ss(text.trimmed()), cur->rate);
                     if (!t) return std::nullopt;
                     const int64_t day = Timecode::framesPerDay(cur->rate);
                     const int64_t f = ((t->toFrames() - cur->offset) % day + day) % day;
@@ -2960,10 +2960,10 @@ QWidget *LayerInspector::buildSourceTab(const LayerValues &s)
                 if (minus) text.remove(0, 1);
                 const std::optional<TimecodeSettings> cur = m_engine->layerTimecode(m_layer);
                 if (!cur) return;
-                const std::optional<Timecode> t = Timecode::parse(text, cur->rate);
+                const std::optional<Timecode> t = Timecode::parse(ss(text), cur->rate);
                 if (!t) { // shown again as it is
                     const Timecode o = Timecode::fromFrames(std::llabs(cur->offset), cur->rate);
-                    offset->setText((cur->offset < 0 ? QStringLiteral("-") : QString()) + o.toString());
+                    offset->setText((cur->offset < 0 ? QStringLiteral("-") : QString()) + qs(o.toString()));
                     return;
                 }
                 const int64_t frames = minus ? -t->toFrames() : t->toFrames();
@@ -5156,16 +5156,16 @@ QWidget *LayerInspector::effectRowControls(int k, FxChainPanel *panel)
     QStringList driven;
     for (const Animation &a : m_engine->layerAnims(m_layerId))
         for (const pxanim::Track &t : a.tracks)
-            if (t.param.startsWith(prefix)) {
-                if (localPath.isEmpty()) localPath = t.param;
-                driven << paramanim::label(m_engine, m_layerId, t.param);
+            if (qs(t.path).startsWith(prefix)) {
+                if (localPath.isEmpty()) localPath = qs(t.path);
+                driven << paramanim::label(m_engine, m_layerId, qs(t.path));
             }
     for (int i = 0; i < m_engine->animationCount(); ++i) {
         const Animation a = m_engine->animation(i);
         for (const pxanim::Track &t : a.tracks)
-            if (t.layer == m_layerId && t.param.startsWith(prefix)) {
+            if (t.holder == m_layerId && qs(t.path).startsWith(prefix)) {
                 if (!timeline) timeline = a.id;
-                driven << QStringLiteral("%1 (%2)").arg(paramanim::label(m_engine, m_layerId, t.param), a.name);
+                driven << QStringLiteral("%1 (%2)").arg(paramanim::label(m_engine, m_layerId, qs(t.path)), a.name);
             }
     }
     auto *animated = new QToolButton;
@@ -6080,9 +6080,9 @@ void LayerInspector::show3dCategoryMenu(quint64 layer, const QStringList &paths,
     QStringList presetPaths;
     for (const ParamInfo &param : m_engine->parameters(layer)) {
         if (!paths.contains(param.path)) continue;
-        if (param.presettable) presetPaths << param.path;
-        if ((param.access & ParamInfo::Write) && param.defaultValue.isValid() && param.type != ParamInfo::Type::Trigger)
-            defaults[param.path] = QJsonValue::fromVariant(param.defaultValue);
+        if (param.presettable) presetPaths << qs(param.path);
+        if ((param.access & ParamInfo::Write) && !param.defaultValue.isNil() && param.type != ParamInfo::Type::Trigger)
+            defaults[qs(param.path)] = pxs::convert::toJson(param.defaultValue);
     }
     if (auto *editor = PresetEditor::instance()) editor->fillMenu(&menu, layer, presetPaths);
     if (!defaults.isEmpty()) {
@@ -6102,20 +6102,20 @@ QWidget *LayerInspector::build3d(const QStringList &prefixes, const QStringList 
     v->setContentsMargins(0, 6, 0, 0);
     std::vector<ParamInfo> params;
     for (const ParamInfo &p : m_engine->parameters(m_layerId))
-        if (std::any_of(prefixes.begin(), prefixes.end(), [&](const QString &x) { return p.path.startsWith(x); }) &&
-            std::none_of(except.begin(), except.end(), [&](const QString &x) { return p.path.startsWith(x); })) params.push_back(p);
+        if (std::any_of(prefixes.begin(), prefixes.end(), [&](const QString &x) { return qs(p.path).startsWith(x); }) &&
+            std::none_of(except.begin(), except.end(), [&](const QString &x) { return qs(p.path).startsWith(x); })) params.push_back(p);
     QString section;
     QFormLayout *form = nullptr;
     QSet<QString> colorsDone;
     for (const ParamInfo &p : params) {
-        const QString category = p.label.section(QStringLiteral(" › "), 0, 0), name = p.label.section(QStringLiteral(" › "), 1);
+        const QString category = qs(p.label).section(QStringLiteral(" › "), 0, 0), name = qs(p.label).section(QStringLiteral(" › "), 1);
         if (!form || category != section) {
             section = category;
             auto *box = new QGroupBox;
     theme::setRole(box, "flat"); // no title: no rule, no room for one
             QStringList paths;
             for (const auto &param : params)
-                if (param.label.section(QStringLiteral(" › "), 0, 0) == category) paths << param.path;
+                if (qs(param.label).section(QStringLiteral(" › "), 0, 0) == category) paths << qs(param.path);
             auto *heading = new QToolButton(box);
             heading->setText(category);
             heading->setAutoRaise(true);
@@ -6132,15 +6132,15 @@ QWidget *LayerInspector::build3d(const QStringList &prefixes, const QStringList 
             if (first) first(form);
         }
         if (p.colorComponent >= 0) { // its members together: one picker
-            const QString base = p.path.section('/', 0, -2);
+            const QString base = qs(p.path).section('/', 0, -2);
             if (colorsDone.contains(base)) continue;
             colorsDone.insert(base);
             QStringList paths;
             QJsonObject defaults; // a click on its name puts them back
             for (const ParamInfo &q : params)
-                if (q.colorComponent >= 0 && q.path.section('/', 0, -2) == base) {
-                    paths << q.path;
-                    defaults[q.path] = QJsonValue::fromVariant(q.defaultValue);
+                if (q.colorComponent >= 0 && qs(q.path).section('/', 0, -2) == base) {
+                    paths << qs(q.path);
+                    defaults[qs(q.path)] = pxs::convert::toJson(q.defaultValue);
                 }
             auto *picker = new ColorPicker(paths.size() == 4);
             picker->setSettingsKey(QStringLiteral("ui/colorPickerMode/layer/%1/%2").arg(m_layerId).arg(base));
@@ -6159,15 +6159,15 @@ QWidget *LayerInspector::build3d(const QStringList &prefixes, const QStringList 
             m_3dColors.push_back({picker, paths});
             continue;
         }
-        const QString path = p.path, text = QStringLiteral("Change ") + name;
+        const QString path = qs(p.path), text = QStringLiteral("Change ") + name;
         // A click on its name: its default back (one undo step)
-        auto *label = new ResetLabel(name, [this, path, name, def = QJsonValue::fromVariant(p.defaultValue)] {
+        auto *label = new ResetLabel(name, [this, path, name, def = pxs::convert::toJson(p.defaultValue)] {
             setValue(path, def, QStringLiteral("Reset ") + name);
             refreshDynamic();
             emit layerChanged(); // a light's kind in the list
         });
         QWidget *field = nullptr;
-        const QJsonValue value = m_engine->parameterValue(m_layerId, p.path);
+        const QJsonValue value = m_engine->parameterValue(m_layerId, qs(p.path));
         if (p.type == ParamInfo::Type::Bool) {
             auto *flag = new FlagBox;
             flag->setChecked(value.toBool());
@@ -6175,7 +6175,7 @@ QWidget *LayerInspector::build3d(const QStringList &prefixes, const QStringList 
             field = flag;
         } else if (p.type == ParamInfo::Type::Choice) {
             auto *pick = new QComboBox;
-            for (const QString &c : p.choices) pick->addItem(c, c);
+            for (const QString &c : qsList(p.choices)) pick->addItem(c, c);
             pick->setCurrentIndex(std::max(0, pick->findData(value.toString())));
             connect(pick, &QComboBox::activated, this, [this, pick, path, text](int i) {
                 setValue(path, pick->itemData(i).toString(), text);

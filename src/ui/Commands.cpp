@@ -377,22 +377,13 @@ RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, const StepFade &fade)
     setText(QStringLiteral("Recall \"%1\"").arg(e->snapshot(snapshot).name));
 }
 
-RecallSnapshot::RecallSnapshot(Engine *e, int snapshot, const QJsonArray &before, const QJsonObject &beforeComposition,
-                               const QJsonArray &beforeInteractions, const QJsonArray &beforeFixtures,
-                               const QJsonValue &beforeTimelines)
-    : m_e(e), m_snapshot(e->snapshot(snapshot).id), m_before(before), m_beforeComposition(beforeComposition),
-      m_beforeInteractions(beforeInteractions), m_beforeFixtures(beforeFixtures), m_beforeTimelines(beforeTimelines), m_done(true)
-{
-    setText(QStringLiteral("Recall \"%1\"").arg(e->snapshot(snapshot).name));
-}
-
 void RecallSnapshot::redo()
 {
     const int index = m_e->indexOfSnapshot(m_snapshot);
     if (index < 0) return;
     if (m_first) {
         m_first = false;
-        if (!m_done) m_e->recallSnapshot(index, m_fade);
+        m_e->recallSnapshot(index, m_fade);
     } else {
         const Engine::Snapshot m = m_e->snapshot(index);
         m_e->applyLayers(m.layers, 0, true); // the whole scene: what it does not hold is off, even when it holds no layer
@@ -542,20 +533,20 @@ RecallPreset::RecallPreset(Engine *e, quint64 preset, const StepFade &fade)
         if (found == m_animations.end()) found = m_animations.emplace(v.layer, e->layerAnims(v.layer)).first;
         auto &paths = m_animationParams[v.layer];
         for (const auto &animation : found->second)
-            if (!animation.tracks.empty() && animation.tracks.front().drives(v.path))
-                paths.push_back(animation.tracks.front().param);
+            if (!animation.tracks.empty() && animation.tracks.front().drives(ss(v.path)))
+                paths.push_back(qs(animation.tracks.front().path));
     }
     for (auto it = p.geometry.begin(); it != p.geometry.end(); ++it) m_parts[it.key().toULongLong()] |= Engine::PartSpatial;
     for (auto it = p.categories.begin(); it != p.categories.end(); ++it) m_parts[it.key().section(':', 0, 0).toULongLong()] |= it.key().section(':', 1).toInt();
     for (const auto &animation : p.animations) if (!animation.tracks.empty()) {
         const auto &target = animation.tracks.front();
-        const quint64 layer = target.layer;
+        const quint64 layer = target.holder;
         m_animations[layer] = e->layerAnims(layer);
-        m_animationParams[layer].push_back(target.param);
-        QStringList paths = target.drivenParams();
+        m_animationParams[layer].push_back(qs(target.path));
+        QStringList paths = qsList(target.drivenPaths());
         for (const auto &old : m_animations[layer]) if (!old.tracks.empty())
-            if (std::any_of(paths.begin(), paths.end(), [&](const QString &path) { return old.tracks.front().drives(path); }))
-                paths += old.tracks.front().drivenParams();
+            if (std::any_of(paths.begin(), paths.end(), [&](const QString &path) { return old.tracks.front().drives(ss(path)); }))
+                paths += qsList(old.tracks.front().drivenPaths());
         paths.removeDuplicates();
         for (const QString &path : paths) {
             if (std::none_of(m_before.begin(), m_before.end(), [&](const auto &value) { return value.layer == layer && value.path == path; }))
@@ -596,7 +587,7 @@ void RecallPreset::undo()
             auto current = m_e->layerAnims(id);
             const auto matches = [&](const Animation &a) {
                 return !a.tracks.empty() && std::any_of(paths->second.begin(), paths->second.end(),
-                    [&](const QString &path) { return a.tracks.front().drives(path); });
+                    [&](const QString &path) { return a.tracks.front().drives(ss(path)); });
             };
             current.erase(std::remove_if(current.begin(), current.end(), matches), current.end());
             for (size_t i = 0; i < animations.size(); ++i)

@@ -536,7 +536,7 @@ void StepInspector::build()
     bn->addWidget(clean);
     connect(clean, &QPushButton::clicked, this, [this] {
         const QStringList lost = m_report.orphans;
-        edit([&](StepFade &f) { for (const QString &key : lost) f.rules.erase(key); });
+        edit([&](StepFade &f) { for (const QString &key : lost) f.rules.erase(ss(key)); });
     });
     top->addWidget(m_banner);
 
@@ -950,7 +950,7 @@ void StepInspector::build()
         const QString name = QInputDialog::getText(this, QStringLiteral("Timing profile"), QStringLiteral("Name"), QLineEdit::Normal, m_name, &ok).trimmed();
         if (!ok || name.isEmpty() || name == m_name) return;
         auto list = m_engine->sequencer().profiles();
-        for (auto &p : list) if (p.id == m_profileId) p.name = name;
+        for (auto &p : list) if (p.id == m_profileId) p.name = ss(name);
         m_sequences->setProfiles(list, QStringLiteral("Rename Timing Profile"));
     });
     connect(m_profileDelete, &QPushButton::clicked, this, [this] {
@@ -1019,10 +1019,10 @@ void StepInspector::build()
                     for (QTreeWidgetItem *it : items) {
                         if (it->data(0, RKind).toInt() != 1) continue;
                         const QString layerKey = it->data(0, ROwner).toString() + "/cat:" + it->data(0, RCat).toString();
-                        const auto found = f.rules.find(layerKey);
+                        const auto found = f.rules.find(ss(layerKey));
                         if (found == f.rules.end()) continue;
-                        f.rules["*/cat:" + it->data(0, RCat).toString()] = found->second; // the category's, for every layer
-                        f.rules.erase(layerKey);
+                        f.rules[ss("*/cat:" + it->data(0, RCat).toString())] = found->second; // the category's, for every layer
+                        f.rules.erase(ss(layerKey));
                     }
                 });
             });
@@ -1033,7 +1033,7 @@ void StepInspector::build()
         const QStringList keys = selectedKeys();
         edit([&](StepFade &f) {
             for (int i = 0; i < keys.size(); ++i)
-                f.rules[keys[i]].delay = keys.size() > 1 ? std::round(i * 1.5 / (keys.size() - 1) * 100) / 100 : 0;
+                f.rules[ss(keys[i])].delay = keys.size() > 1 ? std::round(i * 1.5 / (keys.size() - 1) * 100) / 100 : 0;
         });
     });
     connect(reset, &QPushButton::clicked, this, [this] { resetKeys(m_lanes->selectedItems()); });
@@ -1126,7 +1126,7 @@ void StepInspector::load()
         const auto list = m_engine->sequencer().profiles();
         const auto found = std::find_if(list.begin(), list.end(), [&](const auto &p) { return p.id == m_profileId; });
         if (found == list.end()) return;
-        m_name = found->name;
+        m_name = qs(found->name);
         m_chip = QStringLiteral("PR");
         m_fade = found->fade;
         m_resolved = found->fade;
@@ -1240,7 +1240,7 @@ void StepInspector::fillHeader()
     }
     m_tabs->setEnabled(!m_multi);
     if (m_multi) {
-        paintBand(QColor(0x7b, 0xa2, 0xd8), QStringLiteral("%1 STEPS").arg(m_selected.size()), current.name, QStringLiteral("Editing their timing together"));
+        paintBand(QColor(0x7b, 0xa2, 0xd8), QStringLiteral("%1 STEPS").arg(m_selected.size()), qs(current.name), QStringLiteral("Editing their timing together"));
         m_usedIn->hide();
         m_copyHere->hide();
         return;
@@ -1272,11 +1272,11 @@ std::vector<StepInspector::Usage> StepInspector::usagesOf(bool preset, quint64 i
     for (int s = 0; s < sequencer.count(); ++s) {
         const Sequencer::Sequence sequence = sequencer.sequence(s);
         auto text = [&](const Sequencer::Step &st, const QString &number) {
-            const QString mode = st.fadeMode == StepFade::Mode::Scale ? QStringLiteral("Scale") : st.fadeMode == StepFade::Mode::Uniform ? QStringLiteral("Uniform") : QStringLiteral("Follow");
+            const QString mode = st.fade.mode == StepFade::Mode::Scale ? QStringLiteral("Scale") : st.fade.mode == StepFade::Mode::Uniform ? QStringLiteral("Uniform") : QStringLiteral("Follow");
             const double length = sequencer.stepDuration(st);
-            const int rules = int(st.fadeRules.size());
+            const int rules = int(st.fade.rules.size());
             return QStringLiteral("%1 · step %2 — %3%4 · %5 s%6")
-                .arg(sequence.name, number, mode, st.fadeOverride >= 0 ? QStringLiteral(" %1 s").arg(secondsText(st.fadeOverride)) : QString(),
+                .arg(sequence.name, number, mode, st.fade.seconds >= 0 ? QStringLiteral(" %1 s").arg(secondsText(st.fade.seconds)) : QString(),
                      secondsText(length), rules ? QStringLiteral(" · %1 rule%2").arg(rules).arg(rules > 1 ? "s" : "") : QString());
         };
         for (int i = 0; i < int(sequence.steps.size()); ++i) {
@@ -1298,15 +1298,15 @@ std::vector<StepInspector::Usage> StepInspector::profileUsages(quint64 id) const
         const Sequencer::Sequence sequence = sequencer.sequence(s);
         auto text = [&](const Sequencer::Step &st, const QString &number) {
             const QString what = st.preset ? QStringLiteral("preset") : QStringLiteral("snapshot");
-            const int own = int(st.fadeRules.size()) + (st.fadeOverride >= 0) + (st.fadeCurve >= 0) + st.fadeModeSet;
+            const int own = int(st.fade.rules.size()) + (st.fade.seconds >= 0) + (st.fade.curve >= 0) + st.fade.modeSet;
             return QStringLiteral("%1 · step %2 — %3 · %4 s%5").arg(sequence.name, number, what, secondsText(sequencer.stepDuration(st)),
                                                               own ? QStringLiteral(" · %1 exception%2").arg(own).arg(own > 1 ? "s" : "") : QString());
         };
         for (int i = 0; i < int(sequence.steps.size()); ++i) {
             const Sequencer::Step &st = sequence.steps[size_t(i)];
-            if (st.fadeProfile == id) out.push_back({s, i, -1, text(st, QString::number(i + 1))});
+            if (st.fade.profile == id) out.push_back({s, i, -1, text(st, QString::number(i + 1))});
             for (int a = 0; a < int(st.actions.size()); ++a)
-                if (st.actions[size_t(a)].fadeProfile == id) out.push_back({s, i, a, text(st.actions[size_t(a)], QStringLiteral("%1.%2").arg(i + 1).arg(a + 1))});
+                if (st.actions[size_t(a)].fade.profile == id) out.push_back({s, i, a, text(st.actions[size_t(a)], QStringLiteral("%1.%2").arg(i + 1).arg(a + 1))});
         }
     }
     return out;
@@ -1649,7 +1649,7 @@ void StepInspector::fillProfileLines()
     owner->setForeground(0, QColor(0xa4, 0xa4, 0xae));
     for (const QString &category : kCategoryOrder) {
         if (category == QLatin1String("values")) continue;
-        const StepFade::Rule rule = fade.rules.count("*/cat:" + category) ? fade.rules.at("*/cat:" + category) : StepFade::Rule();
+        const StepFade::Rule rule = fade.rules.count(ss("*/cat:" + category)) ? fade.rules.at(ss("*/cat:" + category)) : StepFade::Rule();
         const QColor color = categoryColor(category);
         auto *cat = new QTreeWidgetItem(owner, QStringList{Engine::categoryNameOf(category)});
         cat->setData(0, RKind, 1);
@@ -1978,7 +1978,7 @@ QStringList StepInspector::selectedKeys() const
 void StepInspector::setRule(const QStringList &keys, const std::function<void(StepFade::Rule &)> &change)
 {
     if (keys.isEmpty()) return;
-    edit([&](StepFade &f) { for (const QString &key : keys) change(f.rules[key]); });
+    edit([&](StepFade &f) { for (const QString &key : keys) change(f.rules[ss(key)]); });
 }
 
 void StepInspector::resetKeys(const QList<QTreeWidgetItem *> &items)
@@ -1992,7 +1992,7 @@ void StepInspector::resetKeys(const QList<QTreeWidgetItem *> &items)
             for (int v = 0; v < it->childCount(); ++v) keys << it->child(v)->data(0, RKey).toString();
         }
     }
-    edit([&](StepFade &f) { for (const QString &key : keys) f.rules.erase(key); });
+    edit([&](StepFade &f) { for (const QString &key : keys) f.rules.erase(ss(key)); });
 }
 
 void StepInspector::fillProfileRow()
@@ -2002,7 +2002,7 @@ void StepInspector::fillProfileRow()
     m_profileBox->addItem(QStringLiteral("Custom"), 0);
     int current = 0;
     for (const auto &p : m_engine->sequencer().profiles()) {
-        m_profileBox->addItem(p.name, qulonglong(p.id));
+        m_profileBox->addItem(qs(p.name), qulonglong(p.id));
         if (!m_multi && p.id == m_fade.profile) current = m_profileBox->count() - 1;
     }
     m_profileBox->insertSeparator(m_profileBox->count());
@@ -2039,13 +2039,13 @@ void StepInspector::newProfileFromStep()
     StepFade made = m_resolved;
     made.profile = 0;
     made.modeSet = false;
-    for (auto it = made.rules.begin(); it != made.rules.end();) it = it->first.startsWith(QLatin1String("*/cat:")) ? std::next(it) : made.rules.erase(it);
+    for (auto it = made.rules.begin(); it != made.rules.end();) it = qs(it->first).startsWith(QLatin1String("*/cat:")) ? std::next(it) : made.rules.erase(it);
     auto list = m_engine->sequencer().profiles();
     quint64 id = 1;
     for (const auto &p : list) id = std::max(id, p.id + 1);
     Sequencer::TimingProfile profile;
     profile.id = id;
-    profile.name = name;
+    profile.name = ss(name);
     profile.fade = made;
     list.push_back(profile);
     QUndoStack *undo = m_sequences->undoStack();
@@ -2057,7 +2057,7 @@ void StepInspector::newProfileFromStep()
         f.mode = StepFade::Mode::Follow;
         f.modeSet = false;
         f.curve = -1;
-        for (auto it = f.rules.begin(); it != f.rules.end();) it = it->first.startsWith(QLatin1String("*/cat:")) ? f.rules.erase(it) : std::next(it);
+        for (auto it = f.rules.begin(); it != f.rules.end();) it = qs(it->first).startsWith(QLatin1String("*/cat:")) ? f.rules.erase(it) : std::next(it);
     });
     if (undo) undo->endMacro();
 }

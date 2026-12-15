@@ -115,16 +115,16 @@ bool PresetEditor::inSelected(quint64 layer, const QStringList &paths) const
 void PresetEditor::capturePresetDrivers(Engine::Preset &preset, quint64 layer, const QStringList &paths) const
 {
     auto matches = [&](const Animation &a) {
-        return !a.tracks.empty() && a.tracks.front().layer == layer &&
-               std::any_of(paths.begin(), paths.end(), [&](const QString &p) { return a.tracks.front().drives(p); });
+        return !a.tracks.empty() && a.tracks.front().holder == layer &&
+               std::any_of(paths.begin(), paths.end(), [&](const QString &p) { return a.tracks.front().drives(ss(p)); });
     };
     preset.animations.erase(std::remove_if(preset.animations.begin(), preset.animations.end(), matches), preset.animations.end());
     for (const auto &animation : m_engine->layerAnims(layer)) if (matches(animation)) {
         const auto &track = animation.tracks.front();
-        if (track.isPoint() && !(paths.contains(track.param) ||
-            (paths.contains(track.param + "/x") && paths.contains(track.param + "/y")))) {
+        if (track.isPoint() && !(paths.contains(track.path) ||
+            (paths.contains(track.path + "/x") && paths.contains(track.path + "/y")))) {
             // A preset limited to X must not restore Y's curve or its transport.
-            for (const auto &axis : track.axes) if (axis.enabled && paths.contains(axis.param)) {
+            for (const auto &axis : track.axes) if (axis.enabled && paths.contains(axis.path)) {
                 auto scalar = animation;
                 scalar.tracks = {axis};
                 preset.animations.push_back(scalar);
@@ -132,10 +132,10 @@ void PresetEditor::capturePresetDrivers(Engine::Preset &preset, quint64 layer, c
         } else preset.animations.push_back(animation);
     }
     auto interactionMatches = [&](const Interaction &it) {
-        if (it.layer != layer) return false;
-        if (!it.xyInputs.empty()) return paths.contains(it.param) ||
-            (paths.contains(it.param + "/x") && paths.contains(it.param + "/y"));
-        return std::any_of(paths.begin(), paths.end(), [&](const auto &p) { return it.drives(p); });
+        if (it.holder != layer) return false;
+        if (!it.xyInputs.empty()) return paths.contains(it.path) ||
+            (paths.contains(it.path + "/x") && paths.contains(it.path + "/y"));
+        return std::any_of(paths.begin(), paths.end(), [&](const auto &p) { return it.drives(ss(p)); });
     };
     preset.interactions.erase(std::remove_if(preset.interactions.begin(), preset.interactions.end(), interactionMatches), preset.interactions.end());
     for (const auto &it : m_engine->interactions()) if (interactionMatches(it)) preset.interactions.push_back(it);
@@ -228,10 +228,10 @@ void PresetEditor::removeFromPreset(quint64 target, quint64 layer, const QString
                     v.end());
             for (const QString &path : paths) {
                 p.animations.erase(std::remove_if(p.animations.begin(), p.animations.end(), [&](const Animation &a) {
-                    return !a.tracks.empty() && a.tracks.front().layer == layer && a.tracks.front().drives(path);
+                    return !a.tracks.empty() && a.tracks.front().holder == layer && a.tracks.front().drives(ss(path));
                 }), p.animations.end());
                 p.interactions.erase(std::remove_if(p.interactions.begin(), p.interactions.end(), [&](const Interaction &it) {
-                    return it.layer == layer && it.drives(path);
+                    return it.holder == layer && it.drives(ss(path));
                 }), p.interactions.end());
             }
         }
@@ -419,7 +419,7 @@ void PresetEditor::updateMarks()
         t.driven = false;
         for (const Animation &animation : m_engine->layerAnims(t.layer)) {
             for (const pxanim::Track &track : animation.tracks) {
-                if (track.enabled && std::any_of(t.paths.begin(), t.paths.end(), [&](const QString &p) { return track.drives(p); })) {
+                if (track.enabled && std::any_of(t.paths.begin(), t.paths.end(), [&](const QString &p) { return track.drives(ss(p)); })) {
                     t.driven = true;
                     break;
                 }
@@ -428,7 +428,7 @@ void PresetEditor::updateMarks()
         }
         if (!t.driven) {
             for (const Interaction &interaction : interactions) {
-                if (interaction.enabled && interaction.layer == t.layer && std::any_of(t.paths.begin(), t.paths.end(), [&](const auto &p) { return interaction.drives(p); })) {
+                if (interaction.enabled && interaction.holder == t.layer && std::any_of(t.paths.begin(), t.paths.end(), [&](const auto &p) { return interaction.drives(ss(p)); })) {
                     t.driven = true;
                     break;
                 }
@@ -474,14 +474,14 @@ std::vector<std::pair<QString, QStringList>> PresetEditor::layerValues(Engine *e
     std::vector<std::pair<QString, QStringList>> out;
     for (const ParamInfo &i : engine->parameters(layer)) {
         if (!i.presettable) continue; // actions, read-only values
-        const int cut = i.label.indexOf(QStringLiteral(" › "));
-        const QString cat = cut < 0 ? QStringLiteral("Layer") : i.label.left(cut);
+        const int cut = qs(i.label).indexOf(QStringLiteral(" › "));
+        const QString cat = cut < 0 ? QStringLiteral("Layer") : qs(i.label).left(cut);
         auto it = std::find_if(out.begin(), out.end(), [&](const auto &c) { return c.first == cat; });
         if (it == out.end()) {
             out.push_back({cat, {}});
             it = out.end() - 1;
         }
-        it->second << i.path;
+        it->second << qs(i.path);
     }
     return out;
 }
@@ -511,8 +511,8 @@ void PresetEditor::fillLayerMenu(QMenu *menu, quint64 layer)
             ParamInfo info;
             QString label = p;
             if (m_engine->parameterInfo(layer, p, &info)) {
-                const int cut = info.label.indexOf(QStringLiteral(" › "));
-                label = cut < 0 ? info.label : info.label.mid(cut + 3);
+                const int cut = qs(info.label).indexOf(QStringLiteral(" › "));
+                label = cut < 0 ? qs(info.label) : qs(info.label).mid(cut + 3);
             }
             QAction *a = c->addAction(label, this, [add, p] { add({p}); });
             a->setToolTip(p);
@@ -547,8 +547,8 @@ void PresetEditor::fillAddElements(QMenu *menu)
                 ParamInfo info;
                 QString label = path;
                 if (m_engine->parameterInfo(layer, path, &info)) {
-                    const int cut = info.label.indexOf(QStringLiteral(" › "));
-                    label = cut < 0 ? info.label : info.label.mid(cut + 3);
+                    const int cut = qs(info.label).indexOf(QStringLiteral(" › "));
+                    label = cut < 0 ? qs(info.label) : qs(info.label).mid(cut + 3);
                 }
                 QAction *a = c->addAction(label, this, [add, path] { add({path}); });
                 a->setToolTip(path);
@@ -571,7 +571,7 @@ void PresetEditor::fillAddElements(QMenu *menu)
         const int selected = m_engine->indexOfPreset(m_selected);
         QStringList paths;
         for (const ParamInfo &info : m_engine->parameters(0))
-            if (info.path.startsWith(prefix) && info.presettable) paths << info.path;
+            if (qs(info.path).startsWith(prefix) && info.presettable) paths << qs(info.path);
         if (paths.isEmpty()) {
             into->addAction(QStringLiteral("No values"))->setEnabled(false);
             return;
@@ -581,7 +581,7 @@ void PresetEditor::fillAddElements(QMenu *menu)
         for (const QString &path : paths) {
             ParamInfo info;
             QString label = path;
-            if (m_engine->parameterInfo(0, path, &info)) label = info.label.section(QStringLiteral(" › "), -1);
+            if (m_engine->parameterInfo(0, path, &info)) label = qs(info.label).section(QStringLiteral(" › "), -1);
             QAction *a = into->addAction(label, this, [this, path] { addToSelected(0, {path}); });
             a->setToolTip(path);
             a->setCheckable(true);
@@ -605,20 +605,20 @@ void PresetEditor::fillAddElements(QMenu *menu)
     if (!interactions.empty()) {
         QMenu *sub = menu->addMenu(QStringLiteral("Interactions"));
         for (const Interaction &it : interactions)
-            sub->addAction(it.name, this, [this, id = it.id] { addInteraction(id, false); });
+            sub->addAction(qs(it.name), this, [this, id = it.id] { addInteraction(id, false); });
     }
     if (m_engine->animationCount() > 0) {
         QMenu *sub = menu->addMenu(QStringLiteral("Timelines"));
         for (int i = 0; i < m_engine->animationCount(); ++i) {
             const Engine::Animation a = m_engine->animation(i);
-            sub->addAction(a.name.isEmpty() ? QStringLiteral("Timeline %1").arg(i + 1) : a.name, this,
+            sub->addAction(a.name.empty() ? QStringLiteral("Timeline %1").arg(i + 1) : qs(a.name), this,
                            [this, id = a.id] { addTimeline(id, false); });
         }
     }
     if (m_engine->sequencer().count() > 0) {
         QMenu *sub = menu->addMenu(QStringLiteral("Sequences"));
         for (int i = 0; i < m_engine->sequencer().count(); ++i) {
-            const QString n = m_engine->sequencer().sequence(i).name;
+            const QString n = qs(m_engine->sequencer().sequence(i).name);
             addOwned(sub->addMenu(n.isEmpty() ? QStringLiteral("Sequence %1").arg(i + 1) : n),
                      QStringLiteral("sequence/%1/").arg(m_engine->sequencer().sequenceId(i)));
         }
@@ -657,7 +657,7 @@ void PresetEditor::fillCategoryMenu(QMenu *menu, quint64 layer, const QString &c
     if (category == QLatin1String("Anim")) {
         paths.clear();
         paths << QStringLiteral("category/%1").arg(Engine::PartAnimations);
-        for (const auto &animation : m_engine->layerAnims(layer)) if (!animation.tracks.empty()) paths << animation.tracks.front().param;
+        for (const auto &animation : m_engine->layerAnims(layer)) if (!animation.tracks.empty()) paths << qs(animation.tracks.front().path);
     }
     paths.removeDuplicates();
     fillMenu(menu, layer, paths);
@@ -672,7 +672,7 @@ void PresetEditor::addInteraction(quint64 id, bool newPreset)
     if (newPreset || m_engine->indexOfPreset(selected) < 0) selected = 0;
     cmd::editPresets(m_undo, m_engine, QStringLiteral("Store Interaction in Preset"), [&](std::vector<Engine::Preset> &all) {
         if (!selected) {
-            Engine::Preset p; p.name = found->name;
+            Engine::Preset p; p.name = qs(found->name);
             p.id = 1; for (const auto &item : all) p.id = std::max(p.id, item.id + 1);
             selected = p.id; all.push_back(p);
         }

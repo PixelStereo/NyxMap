@@ -10,6 +10,7 @@
 #include <QWidget>
 #include <functional>
 #include <vector>
+#include "PxsWidgets.h"
 
 class Engine;
 class QUndoStack;
@@ -17,7 +18,6 @@ class QListWidget;
 class QPushButton;
 class QComboBox;
 class QLabel;
-class SliderField;
 class SegmentedControl;
 
 class MaskPanel : public QWidget

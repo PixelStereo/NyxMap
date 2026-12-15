@@ -30,11 +30,11 @@ std::vector<ParamInfo> ofOwner(const std::vector<ParamInfo> &all, const Owner &o
     std::vector<ParamInfo> out;
     const QString separator = QStringLiteral(" › ");
     for (ParamInfo p : all) {
-        if (!owner.owns(p.path)) continue;
+        if (!owner.owns(qs(p.path))) continue;
         for (int drop = owner.labelDrop(); drop > 0; --drop) {
-            const int cut = p.label.indexOf(separator);
+            const int cut = qs(p.label).indexOf(separator);
             if (cut < 0) break;
-            p.label.remove(0, cut + separator.size());
+            p.label = ss(qs(p.label).mid(cut + separator.size()));
         }
         out.push_back(std::move(p));
     }
@@ -121,7 +121,7 @@ void fillInteractionTree(QMenu *menu, Engine *e, const LayerLeaf &leaf, const La
         bool moved = false;
         for (auto it = rest.begin(); it != rest.end();) {
             if (placed.contains(it->parent)) {
-                nodes.push_back({kGroupBase + it->id, it->parent ? kGroupBase + it->parent : 0, it->name, true});
+                nodes.push_back({kGroupBase + it->id, it->parent ? kGroupBase + it->parent : 0, qs(it->name), true});
                 placed.insert(it->id);
                 it = rest.erase(it);
                 moved = true;
@@ -132,7 +132,7 @@ void fillInteractionTree(QMenu *menu, Engine *e, const LayerLeaf &leaf, const La
         if (!moved) break; // a cycle: left out
     }
     for (const Interaction &it : interactions)
-        nodes.push_back({it.id, it.group ? kGroupBase + it.group : 0, it.name.isEmpty() ? it.label() : it.name, false});
+        nodes.push_back({it.id, it.group ? kGroupBase + it.group : 0, it.name.empty() ? interactionLabel(it) : qs(it.name), false});
     // An interaction's id never reaches kGroupBase: told apart by it
     const auto realLeaf = [&](QMenu *into, quint64 id, const QString &name) { leaf(into, id, name); };
     const auto realContainer = [&](QMenu *into, quint64 id, const QString &name, bool isGroup) {
@@ -189,14 +189,14 @@ void fillOwners(QMenu *menu, Engine *e, const Fill &fill)
     auto *timelines = new QMenu(QStringLiteral("Timelines"), menu);
     for (int i = 0; i < e->animationCount(); ++i) {
         const Animation a = e->animation(i);
-        addOwner(timelines, a.name.isEmpty() ? QString::number(a.id) : a.name, {Owner::Kind::Timeline, a.id}, fill);
+        addOwner(timelines, a.name.empty() ? QString::number(a.id) : qs(a.name), {Owner::Kind::Timeline, a.id}, fill);
     }
     if (!timelines->isEmpty()) menu->addMenu(timelines);
     else delete timelines;
 
     auto *sequences = new QMenu(QStringLiteral("Sequences"), menu);
     for (int i = 0; i < e->sequencer().count(); ++i) {
-        const QString name = e->sequencer().sequence(i).name;
+        const QString name = qs(e->sequencer().sequence(i).name);
         addOwner(sequences, name.isEmpty() ? QStringLiteral("Sequence %1").arg(i + 1) : name,
                  {Owner::Kind::Sequence, e->sequencer().sequenceId(i)}, fill);
     }
@@ -236,12 +236,12 @@ QString valueLabel(Engine *e, quint64 layer, const QString &param, const QString
     const bool own = !layer && (param.startsWith(QLatin1String("interaction/")) || param.startsWith(QLatin1String("timeline/")));
     const QString prefix = own ? QString() : owner + QStringLiteral(" › ");
     ParamInfo info;
-    if (e->parameterInfo(layer, param, &info)) return prefix + info.label;
+    if (e->parameterInfo(layer, param, &info)) return prefix + qs(info.label);
     // A whole color is named after its R / G / B / A members
     if (e->parameterInfo(layer, param + QStringLiteral("/r"), &info))
-        return prefix + (info.label.endsWith(QStringLiteral(" R")) ? info.label.chopped(2) : info.label);
+        return prefix + (qs(info.label).endsWith(QStringLiteral(" R")) ? qs(info.label).chopped(2) : qs(info.label));
     for (const auto &point : e->animatablePoints(layer))
-        if (point.path == param) return prefix + point.label;
+        if (point.path == param) return prefix + qs(point.label);
     return prefix + param;
 }
 

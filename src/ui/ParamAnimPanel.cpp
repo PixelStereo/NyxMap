@@ -37,7 +37,7 @@ static QString shortLabel(const QString &label)
 static const Animation *findAnim(const std::vector<Animation> &list, const QString &param)
 {
     for (const Animation &a : list)
-        if (!a.tracks.empty() && a.tracks.front().param == param) return &a;
+        if (!a.tracks.empty() && a.tracks.front().path == param) return &a;
     return nullptr;
 }
 
@@ -226,11 +226,11 @@ namespace paramanim {
 QString label(Engine *e, quint64 layer, const QString &param)
 {
     for (const auto &p : e->animatableColors(layer))
-        if (p.path == param) return p.label;
+        if (p.path == param) return qs(p.label);
     for (const auto &p : e->animatablePoints(layer))
-        if (p.path == param) return p.label;
+        if (p.path == param) return qs(p.label);
     for (const Engine::AnimParam &p : e->animatableParams(layer))
-        if (p.path == param) return p.label;
+        if (p.path == param) return qs(p.label);
     return param;
 }
 
@@ -257,7 +257,7 @@ void animate(Engine *e, QUndoStack *undo, quint64 layer, const QString &param, i
     bool splitPoint = false;
     if (!target.isPoint()) for (auto &animation : after) {
         if (animation.tracks.empty() || !animation.tracks.front().isPoint()) continue;
-        for (auto &axis : animation.tracks.front().axes) if (axis.param == target.param && axis.enabled) {
+        for (auto &axis : animation.tracks.front().axes) if (axis.path == target.path && axis.enabled) {
             axis.enabled = false;
             splitPoint = true;
         }
@@ -265,7 +265,7 @@ void animate(Engine *e, QUndoStack *undo, quint64 layer, const QString &param, i
     after.erase(std::remove_if(after.begin(), after.end(), [&](const Animation &a) {
         if (a.tracks.empty()) return false;
         const auto &t = a.tracks.front();
-        const auto driven = target.drivenParams();
+        const auto driven = target.drivenPaths();
         return std::any_of(driven.begin(), driven.end(), [&](const auto &p) { return t.drives(p); });
     }), after.end());
     if (!splitPoint && after.size() == before.size()) {
@@ -363,12 +363,12 @@ AnimateMenu::AnimateMenu(Engine *e, QUndoStack *undo, quint64 layer, std::functi
 {
     m_colors = e->animatableColors(layer);
     m_points = e->animatablePoints(layer);
-    for (const Engine::AnimParam &p : e->animatableParams(layer)) m_animatable << p.path;
+    for (const Engine::AnimParam &p : e->animatableParams(layer)) m_animatable << qs(p.path);
     for (const Animation &a : e->layerAnims(layer))
-        if (!a.tracks.empty()) m_animated << a.tracks.front().param;
+        if (!a.tracks.empty()) m_animated << qs(a.tracks.front().path);
     for (const Animation &a : e->captureAnimationTargets(layer).timelines)
         for (const pxanim::Track &t : a.tracks) {
-            if (t.layer == layer) m_timelined << t.param;
+            if (t.holder == layer) m_timelined << qs(t.path);
         }
 }
 
@@ -384,13 +384,13 @@ void AnimateMenu::attach(QWidget *w, const QStringList &paths)
     for (const auto &color : m_colors) {
         if (paths.contains(color.path) || (paths.contains(color.path + "/r") && paths.contains(color.path + "/g") &&
                                           paths.contains(color.path + "/b"))) {
-            colorPath = color.path;
+            colorPath = qs(color.path);
             break;
         }
     }
     if (colorPath.isEmpty()) for (const auto &point : m_points)
         if (paths.contains(point.path) || (paths.contains(point.path + "/x") && paths.contains(point.path + "/y"))) {
-            colorPath = point.path;
+            colorPath = qs(point.path);
             break;
         }
     w->setProperty("valuePaths", paths);
@@ -442,12 +442,12 @@ bool AnimateMenu::eventFilter(QObject *o, QEvent *e)
     for (const auto &a : m_e->layerAnims(m_layer)) {
         if (a.tracks.empty()) continue;
         const auto &t = a.tracks.front();
-        if (std::none_of(values.begin(), values.end(), [&](const auto &path) { return t.drives(path); })) continue;
+        if (std::none_of(values.begin(), values.end(), [&](const auto &path) { return t.drives(ss(path)); })) continue;
         menu->addAction(
             QStringLiteral("Go to animation driver · %1%2")
-                .arg(paramanim::label(m_e, m_layer, t.param), t.enabled ? QString() : QStringLiteral(" (off)")),
-            menu, [engine = m_e, undo = m_undo, layer = m_layer, target = t.param, anchor = QPointer<QWidget>(w)] {
-                if (anchor) paramanim::openWindow(engine, undo, layer, target, anchor);
+                .arg(paramanim::label(m_e, m_layer, qs(t.path)), t.enabled ? QString() : QStringLiteral(" (off)")),
+            menu, [engine = m_e, undo = m_undo, layer = m_layer, target = t.path, anchor = QPointer<QWidget>(w)] {
+                if (anchor) paramanim::openWindow(engine, undo, layer, qs(target), anchor);
             });
     }
     auto *animate = (!paths.isEmpty() || !color.isEmpty()) ? menu->addMenu(QStringLiteral("Animate")) : nullptr;
@@ -495,7 +495,8 @@ bool AnimateMenu::eventFilter(QObject *o, QEvent *e)
 class ParamAnimPanel::Card : public QFrame
 {
 public:
-    Card(ParamAnimPanel *panel, const Animation &a) : m_panel(panel), m_param(a.tracks.front().param), m_pinned(a.pinned)
+    Card(ParamAnimPanel *panel, const Animation &a)
+        : m_panel(panel), m_param(qs(a.tracks.front().path)), m_pinned(panel->m_engine->layerAnimView(panel->m_layer, m_param).pinned)
     {
         Engine *e = panel->m_engine;
         QUndoStack *undo = panel->m_undo;
@@ -551,7 +552,7 @@ public:
         auto *filters = editor->filterPanel();
         v->addWidget(filters);
         filters->show();
-        setFolded(a.folded, false);
+        setFolded(e->layerAnimView(layer, m_param).folded, false);
         refresh(a);
 
         connect(m_fold, &QToolButton::clicked, this, [this] { setFolded(!m_folded, true); });
@@ -594,11 +595,11 @@ public:
         m_filling = false;
         const QString what = t.isPoint() ? QStringLiteral("XY · %1 s · independent axes").arg(a.duration, 0, 'g', 3)
                             : t.color ? QStringLiteral("Color Keys · %1 s").arg(a.duration, 0, 'g', 3)
-                            : t.oscillator ? QStringLiteral("%1 · %2 s").arg(animWaveName(t.wave)).arg(t.period, 0, 'g', 3)
+                            : t.oscillating ? QStringLiteral("%1 · %2 s").arg(animWaveName(t.oscillator.wave)).arg(t.oscillator.period, 0, 'g', 3)
                                           : QStringLiteral("Keys · %1 s").arg(a.duration, 0, 'g', 3);
         const bool playing = a.state == pxtime::State::Playing && t.enabled;
-        const bool currentStart = (!t.oscillator && !t.keys.empty() && t.keys.front().isCurrentValue) ||
-            std::any_of(t.axes.begin(), t.axes.end(), [](const auto &axis) { return !axis.oscillator && !axis.keys.empty() && axis.keys.front().isCurrentValue; });
+        const bool currentStart = (!t.oscillating && !t.keys.empty() && t.keys.front().isCurrentValue) ||
+            std::any_of(t.axes.begin(), t.axes.end(), [](const auto &axis) { return !axis.oscillating && !axis.keys.empty() && axis.keys.front().isCurrentValue; });
         const QString current = currentStart ?
             QStringLiteral(" <span style='background-color:#f6c453; color:#19191d; font-weight:bold'> ↗ CURRENT </span>") : QString();
         m_summary->setText(QStringLiteral("%1%2 <span style='color:%3'>●</span>").arg(what, current, playing ? kPlaying.name() : QStringLiteral("#55555c")));
@@ -647,14 +648,14 @@ ParamAnimPanel::ParamAnimPanel(Engine *engine, QUndoStack *undo, quint64 layer, 
             auto *group = menu->addMenu(QStringLiteral("Colors (RGB)"));
             addParamMenu(group, colors, [this](QMenu *into, const Engine::AnimParam &p, const QString &text) {
                 auto *sub = into->addMenu(text);
-                paramanim::fillMenu(sub, m_engine, m_undo, m_layer, p.path, this,
+                paramanim::fillMenu(sub, m_engine, m_undo, m_layer, qs(p.path), this,
                                     [this](const QString &param) { reveal(param); });
             });
             menu->addSeparator();
         }
         addParamMenu(menu, animationMenuParams(m_engine, m_layer), [this](QMenu *into, const Engine::AnimParam &p, const QString &text) {
             QMenu *sub = into->addMenu(text);
-            paramanim::fillMenu(sub, m_engine, m_undo, m_layer, p.path, this, [this](const QString &param) { reveal(param); });
+            paramanim::fillMenu(sub, m_engine, m_undo, m_layer, qs(p.path), this, [this](const QString &param) { reveal(param); });
         });
     });
     auto *foldAll = new QPushButton(QStringLiteral("Fold All"));
@@ -728,7 +729,10 @@ QString ParamAnimPanel::signature() const
 {
     QString s;
     for (const Animation &a : m_engine->layerAnims(m_layer))
-        if (!a.tracks.empty()) s += a.tracks.front().param + (a.pinned ? QStringLiteral("*") : QString()) + QLatin1Char('\n');
+        if (!a.tracks.empty()) {
+            const QString path = qs(a.tracks.front().path);
+            s += path + (m_engine->layerAnimView(m_layer, path).pinned ? QStringLiteral("*") : QString()) + QLatin1Char('\n');
+        }
     return s;
 }
 
@@ -745,9 +749,10 @@ void ParamAnimPanel::rebuild()
     for (const Animation &a : list) {
         if (a.tracks.empty()) continue;
         auto *c = new Card(this, a);
-        QVBoxLayout *into = a.pinned ? m_pinned : m_list;
+        const bool isPinned = m_engine->layerAnimView(m_layer, qs(a.tracks.front().path)).pinned;
+        QVBoxLayout *into = isPinned ? m_pinned : m_list;
         into->insertWidget(into->count() - 1, c); // before the stretch
-        pinned += a.pinned ? 1 : 0;
+        pinned += isPinned ? 1 : 0;
         m_cards.push_back(c);
     }
     m_pinnedArea->setVisible(pinned > 0);
@@ -771,4 +776,4 @@ void ParamAnimPanel::reveal(const QString &param)
 }
 
 
-bool ParamAnimEditor::fetchPlayback(Engine::AnimationPlayback *a) const { return m_engine->sampleAnimation(0, m_layer, m_param, a); }
+bool ParamAnimEditor::samplePlayback(Engine::AnimationPlayback *a) const { return m_engine->sampleAnimation(0, m_layer, m_param, a); }

@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include "PxsWidgets.h"
 
 class Engine;
 class Mapping;
@@ -26,8 +27,6 @@ class SwatchLabel;
 class QListWidget;
 class QProgressBar;
 class QDoubleSpinBox;
-class SliderField;
-class RangeField;
 class QButtonGroup;
 class QAbstractButton;
 class QLineEdit;
@@ -44,7 +43,6 @@ class QTabWidget;
 class FxChainPanel;
 namespace pxs { class EffectsView; }
 enum class Fx3d;
-class NumberBox;
 class LevelMeter;
 class ViewportOutputPanel;
 

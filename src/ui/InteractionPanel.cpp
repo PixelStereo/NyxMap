@@ -1,5 +1,6 @@
 #include <pxs/DeviceTargetMenu.h>
 #include "InteractionPanel.h"
+#include <pxs/core/interaction/describe.h>
 
 #include <pxs/TargetChooser.h>
 #include <cstdio>
@@ -212,7 +213,7 @@ QProgressBar *meter()
 // The chain alone (not the source, not the target): what Copy / Paste Settings carry
 QJsonObject chainJson(const Interaction &it)
 {
-    QJsonObject o = it.toJson();
+    QJsonObject o = interactionToJson(it);
     for (const char *k : {"id", "name", "enabled", "source", "key", "port", "channel", "message", "number", "address",
                           "argument", "source_layer", "source_param", "audio_low", "audio_high", "audio_feature", "audio_input", "layer", "param", "xy_y"})
         o.remove(QLatin1String(k));
@@ -222,7 +223,9 @@ QJsonObject chainJson(const Interaction &it)
 
 void applyChain(Interaction &it, const QJsonObject &chain)
 {
-    it = Interaction::fromJson(Interaction::merged(it.toJson(), chain)); // a chain copied before: its filter and curve
+    QJsonObject merged = interactionToJson(it);
+    for (auto k = chain.begin(); k != chain.end(); ++k) merged[k.key()] = k.value();
+    it = interactionFromJson(merged); // a chain copied before: its filter and curve
 }
 
 } // namespace
@@ -396,7 +399,7 @@ InteractionPanel::InteractionPanel(Engine *engine, QUndoStack *undo, QWidget *pa
             auto groups = m_engine->interactionGroups();
             for (InteractionGroup &g : groups)
                 if (g.id == group && !item->text(0).trimmed().isEmpty() && g.name != item->text(0).trimmed()) {
-                    g.name = item->text(0).trimmed();
+                    g.name = ss(item->text(0).trimmed());
                     commitGroups(m_engine->interactions(), groups, QStringLiteral("Rename Interaction Group"));
                     return;
                 }
@@ -405,7 +408,7 @@ InteractionPanel::InteractionPanel(Engine *engine, QUndoStack *undo, QWidget *pa
         const quint64 id = item->data(0, Qt::UserRole).toULongLong();
         for (Interaction it : m_engine->interactions()) {
             if (it.id == id && !item->text(0).trimmed().isEmpty() && it.name != item->text(0).trimmed()) { // renamed
-                it.name = item->text(0).trimmed();
+                it.name = ss(item->text(0).trimmed());
                 commit(it, QStringLiteral("Rename Interaction"));
                 return;
             }
@@ -491,11 +494,11 @@ void InteractionPanel::keyEvent(int key, Qt::KeyboardModifiers mods, bool presse
     InteractionEvent e;
     e.source = InteractionSource::Keyboard;
     if (pressed) {
-        e.address = keyName(key, mods);
-        m_pressed.insert(key, e.address);
+        e.address = ss(keyName(key, mods));
+        m_pressed.insert(key, qs(e.address));
     } else {
-        e.address = m_pressed.take(key); // let go: the name it was pressed with
-        if (e.address.isEmpty()) e.address = keyName(key, mods);
+        e.address = ss(m_pressed.take(key)); // let go: the name it was pressed with
+        if (e.address.empty()) e.address = ss(keyName(key, mods));
     }
     e.value = pressed ? 1.0 : 0.0;
     m_engine->feedInteraction(e);
@@ -525,24 +528,24 @@ QString InteractionPanel::targetLabel(quint64 layer, const QString &param) const
 QString InteractionPanel::describe(const Interaction &it) const
 {
     switch (it.source) {
-    case InteractionSource::Keyboard: return it.key.isEmpty() ? QStringLiteral("Key (none)") : QStringLiteral("Key %1").arg(it.key);
+    case InteractionSource::Keyboard: return it.key.empty() ? QStringLiteral("Key (none)") : QStringLiteral("Key %1").arg(it.key);
     case InteractionSource::Midi: {
         QString s = QStringLiteral("MIDI %1 %2").arg(it.midiChannel ? QStringLiteral("ch %1").arg(it.midiChannel) : QStringLiteral("any ch"),
                                                      midiMessageName(it.midiMessage));
         if (it.midiMessage != MidiMessageKind::PitchBend) s += QStringLiteral(" %1").arg(it.midiNumber);
-        if (!it.midiPort.isEmpty()) s += QStringLiteral(" · ") + it.midiPort;
+        if (!it.midiPort.empty()) s += QStringLiteral(" · ") + qs(it.midiPort);
         return s;
     }
     case InteractionSource::Osc:
-        return it.oscAddress.isEmpty() ? QStringLiteral("OSC (no address)")
+        return it.oscAddress.empty() ? QStringLiteral("OSC (no address)")
                                        : QStringLiteral("OSC %1").arg(it.oscAddress) + (it.oscArgument ? QStringLiteral(" [%1]").arg(it.oscArgument) : QString());
-    case InteractionSource::Internal: return showmenu::valueLabel(m_engine, it.sourceLayer, it.sourceParam, QStringLiteral("(no source)"));
+    case InteractionSource::Internal: return showmenu::valueLabel(m_engine, it.sourceHolder, qs(it.sourcePath), QStringLiteral("(no source)"));
     case InteractionSource::Device: {
-        if (it.sourceParam.isEmpty()) return QStringLiteral("(no device address)");
-        const QString name = m_engine->devices().nameOf(it.sourceLayer);
-        return QStringLiteral("%1 · %2").arg(name.isEmpty() ? QStringLiteral("Device %1").arg(it.sourceLayer) : name, it.sourceParam);
+        if (it.sourcePath.empty()) return QStringLiteral("(no device address)");
+        const QString name = m_engine->devices().nameOf(it.sourceHolder);
+        return QStringLiteral("%1 · %2").arg(name.isEmpty() ? QStringLiteral("Device %1").arg(it.sourceHolder) : name, it.sourcePath);
     }
-    case InteractionSource::Audio: {Interaction named=it;named.name.clear();return named.label();}
+    case InteractionSource::Audio: {Interaction named=it;named.name.clear();return interactionLabel(named);}
     }
     return QString();
 }
@@ -567,7 +570,7 @@ void InteractionPanel::rebuildList()
             QTreeWidgetItem *parent = g->parent ? groupItems.value(g->parent) : nullptr;
             if (g->parent && !parent) { ++g; continue; }
             auto *item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_list);
-            item->setText(0, g->name);
+            item->setText(0, qs(g->name));
             item->setData(0, kGroupRole, QVariant::fromValue<quint64>(g->id));
             item->setData(0, Qt::UserRole, QVariant::fromValue<quint64>(0));
             item->setFlags((item->flags() | Qt::ItemIsEditable | Qt::ItemIsDropEnabled) & ~Qt::ItemIsUserCheckable);
@@ -585,13 +588,13 @@ void InteractionPanel::rebuildList()
     for (const Interaction &it : m_engine->interactions()) {
         const QString src = describe(it);
         const QString dst = it.isAction() ? QStringLiteral("Action · %1 if true · %2 if false").arg(it.onTrue.size()).arg(it.onFalse.size())
-                                          : targetLabel(it.layer, it.param);
+                                          : targetLabel(it.holder, qs(it.path));
         if (kind && it.source != *kind) continue;
-        if (!search.isEmpty() && !it.name.contains(search, Qt::CaseInsensitive) && !src.contains(search, Qt::CaseInsensitive) &&
+        if (!search.isEmpty() && !qs(it.name).contains(search, Qt::CaseInsensitive) && !src.contains(search, Qt::CaseInsensitive) &&
             !dst.contains(search, Qt::CaseInsensitive))
             continue;
         QTreeWidgetItem *parent = it.group ? groupItems.value(it.group) : nullptr;
-        const QStringList columns{it.name, kind ? src : interactionSourceName(it.source) + QStringLiteral(" · ") + src, dst};
+        const QStringList columns{qs(it.name), kind ? src : interactionSourceName(it.source) + QStringLiteral(" · ") + src, dst};
         auto *item = parent ? new QTreeWidgetItem(parent, columns) : new QTreeWidgetItem(m_list, columns);
         item->setData(0, Qt::UserRole, QVariant::fromValue<quint64>(it.id));
         item->setData(0, kGroupRole, QVariant::fromValue<quint64>(0));
@@ -685,7 +688,7 @@ void InteractionPanel::groupSelected()
     InteractionGroup group;
     for (const InteractionGroup &g : groups) group.id = std::max(group.id, g.id);
     ++group.id;
-    group.name = QStringLiteral("Group %1").arg(group.id);
+    group.name = ss(QStringLiteral("Group %1").arg(group.id));
     group.parent = parent;
     groups.push_back(group);
     for (Interaction &it : list)
@@ -755,7 +758,7 @@ Interaction InteractionPanel::heard(double low, double high)
 {
     Interaction it = Interaction::made(InteractionSource::Audio);
     it.filters.clear();
-    it.audioFeature = Interaction::AudioFeature::Hit;
+    it.audioFeature = pxs::core::interaction::AudioFeature::Hit;
     it.audioLow = low;
     it.audioHigh = high;
     it.takeover = Takeover::Jump;
@@ -901,7 +904,7 @@ void InteractionPanel::pollLearn()
         auto *v = new QVBoxLayout(&dialog);
         v->addWidget(new QLabel(QStringLiteral("Several sources came in at the same time. Which one?")));
         auto *list = new QListWidget;
-        for (const InteractionEvent &e : heard) list->addItem(e.describe() + (e.port.isEmpty() ? QString() : QStringLiteral(" · ") + e.port));
+        for (const InteractionEvent &e : heard) list->addItem(qs(pxs::core::interaction::describe(e)) + (e.port.empty() ? QString() : QStringLiteral(" · ") + qs(e.port)));
         list->setCurrentRow(0);
         v->addWidget(list);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -933,14 +936,14 @@ void InteractionPanel::applyLearned(const InteractionEvent &ev)
         input.oscArgument = e->argument;
         break;
     case InteractionSource::Device:
-        input.sourceLayer = e->holder;
-        input.sourceParam = e->address;
+        input.sourceHolder = e->holder;
+        input.sourcePath = e->address;
         break;
     case InteractionSource::Audio:
     case InteractionSource::Internal: break;
     }
     if (m_xyAxis == 0 && !it.xyInputs.empty() && e->source == InteractionSource::Osc &&
-        it.xyInputs.front().source == InteractionSource::Osc && it.xyInputs.front().oscAddress.isEmpty()) {
+        it.xyInputs.front().source == InteractionSource::Osc && it.xyInputs.front().oscAddress.empty()) {
         it.xyInputs.front().oscAddress = e->address;
         it.xyInputs.front().oscArgument = std::min(63, e->argument + 1);
     }
@@ -1019,11 +1022,11 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
     if (params.empty()) return;
     if (auto *panel = instance()) {
         for (const auto &it : e->interactions()) {
-            if (it.isAction() || it.layer != layer ||
-                std::none_of(paths.begin(), paths.end(), [&](const auto &p) { return it.drives(p); }))
+            if (it.isAction() || it.holder != layer ||
+                std::none_of(paths.begin(), paths.end(), [&](const auto &p) { return it.drives(ss(p)); }))
                 continue;
             menu->addAction(QStringLiteral("Go to interaction driver · %1%2")
-                                .arg(it.label(), it.enabled ? QString() : QStringLiteral(" (off)")),
+                                .arg(interactionLabel(it), it.enabled ? QString() : QStringLiteral(" (off)")),
                             panel, [panel, id = it.id] {
                                 panel->m_kinds->button(kInteractionSourceCount)->click();
                                 panel->rebuildList();
@@ -1042,7 +1045,7 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
                 QMenu *envelopes = animate->addMenu(QStringLiteral("Add Envelope"));
                 const auto addEach = [&](const ParamInfo &target, QMenu *to) {
                     const auto add = [&](const QString &label, const Interaction &source) {
-                        to->addAction(label, panel, [panel, layer, path = target.path, source] { panel->addEnvelope(layer, path, source); });
+                        to->addAction(label, panel, [panel, layer, path = target.path, source] { panel->addEnvelope(layer, qs(path), source); });
                     };
                     add(QStringLiteral("Kick heard (35–120 Hz)"), heard(35, 120));
                     add(QStringLiteral("Snare heard (1.4–4.5 kHz)"), heard(1400, 4500));
@@ -1061,17 +1064,17 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
                         if (!other) continue;
                         if (!gates) gates = to->addMenu(QStringLiteral("Gate of an instrument"));
                         Interaction source = Interaction::made(InteractionSource::Internal);
-                        source.sourceLayer = other;
-                        source.sourceParam = QStringLiteral("synth/gate");
-                        gates->addAction(otherName, panel, [panel, layer, path = target.path, source] { panel->addEnvelope(layer, path, source); });
+                        source.sourceHolder = other;
+                        source.sourcePath = ss(QStringLiteral("synth/gate"));
+                        gates->addAction(otherName, panel, [panel, layer, path = target.path, source] { panel->addEnvelope(layer, qs(path), source); });
                     }
                     to->addAction(QStringLiteral("A key… (learned)"), panel, [panel, layer, path = target.path] {
-                        panel->addEnvelope(layer, path, Interaction::made(InteractionSource::Keyboard));
+                        panel->addEnvelope(layer, qs(path), Interaction::made(InteractionSource::Keyboard));
                         panel->m_learnKind = InteractionSource::Keyboard;
                         panel->m_learn->setChecked(true);
                     });
                     to->addAction(QStringLiteral("A MIDI note… (learned)"), panel, [panel, layer, path = target.path] {
-                        panel->addEnvelope(layer, path, Interaction::made(InteractionSource::Midi));
+                        panel->addEnvelope(layer, qs(path), Interaction::made(InteractionSource::Midi));
                         panel->m_learnKind = InteractionSource::Midi;
                         panel->m_learn->setChecked(true);
                     });
@@ -1079,19 +1082,19 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
                 if (params.size() == 1) addEach(param, envelopes);
                 else
                     for (const auto &each : params)
-                        if ((each.access & ParamInfo::Write) && each.type != ParamInfo::Type::Text) addEach(each, envelopes->addMenu(each.name()));
+                        if ((each.access & ParamInfo::Write) && each.type != ParamInfo::Type::Text) addEach(each, envelopes->addMenu(qs(each.name())));
                 interaction = animate->addMenu(QStringLiteral("Interaction"));
                 for (InteractionSource kind : kKinds) {
                     if (params.size() == 1)
                         interaction->addAction(interactionSourceName(kind), panel, [panel, layer, path = param.path, kind] {
-                            panel->learnFor(layer, path, kind);
+                            panel->learnFor(layer, qs(path), kind);
                         });
                     else interaction->addMenu(interactionSourceName(kind));
                 }
             }
             if (params.size() > 1) for (int i = 0; i < interaction->actions().size(); ++i) {
                 const auto kind = kKinds[i];
-                interaction->actions()[i]->menu()->addAction(param.name(), panel, [panel, layer, path = param.path, kind] {
+                interaction->actions()[i]->menu()->addAction(qs(param.name()), panel, [panel, layer, path = qs(param.path), kind] {
                     panel->learnFor(layer, path, kind);
                 });
             }
@@ -1109,7 +1112,7 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
         if (!drivable.empty()) {
             QMenu *toPage = menu->addMenu(QStringLiteral("Add to Controls Page"));
             const auto fill = [&](QMenu *into, const ParamInfo &param) {
-                const auto add = [e, layer, path = param.path](quint64 group) { e->addControlForParameter(layer, path, group); };
+                const auto add = [e, layer, path = param.path](quint64 group) { e->addControlForParameter(layer, qs(path), group); };
                 into->addAction(QStringLiteral("Page"), into, [add] { add(0); });
                 if (groups.empty()) return;
                 into->addSeparator();
@@ -1117,7 +1120,7 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
                 std::function<void(quint64, int)> walk = [&](quint64 parent, int depth) {
                     for (const ShowControl &g : groups)
                         if (g.group == parent) {
-                            into->addAction(QString(depth * 2, QChar(0x2003)) + QStringLiteral("▦ ") + g.name, into, [add, id = g.id] { add(id); });
+                            into->addAction(QString(depth * 2, QChar(0x2003)) + QStringLiteral("▦ ") + qs(g.name), into, [add, id = g.id] { add(id); });
                             walk(g.id, depth + 1);
                         }
                 };
@@ -1126,7 +1129,7 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
             if (drivable.size() == 1) {
                 fill(toPage, drivable.front());
             } else {
-                for (const auto &param : drivable) fill(toPage->addMenu(param.name()), param);
+                for (const auto &param : drivable) fill(toPage->addMenu(qs(param.name())), param);
             }
         }
     }
@@ -1144,9 +1147,10 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
             const auto fill = [&](QMenu *into, const ParamInfo &param) {
                 for (const ShowControl &c : sources) {
                     const auto numbers = c.numberSources();
-                    QMenu *own = numbers.size() == 1 ? nullptr : into->addMenu(QStringLiteral("▦ ") + c.name);
-                    for (const auto &[label, sub] : numbers) {
-                        const auto drive = [e, layer, path = param.path, id = c.id, sub = sub] { e->driveParameterFromControl(layer, path, id, sub); };
+                    QMenu *own = numbers.size() == 1 ? nullptr : into->addMenu(QStringLiteral("▦ ") + qs(c.name));
+                    for (const auto &[text, sub] : numbers) {
+                        const QString label = qs(text);
+                        const auto drive = [e, layer, path = qs(param.path), id = c.id, sub = sub] { e->driveParameterFromControl(layer, path, id, qs(sub)); };
                         if (own) own->addAction(label, own, drive);
                         else into->addAction(QStringLiteral("▦ ") + label, into, drive);
                     }
@@ -1154,14 +1158,14 @@ void InteractionPanel::fillValueMenu(QMenu *menu, Engine *e, quint64 layer, cons
             };
             if (numeric.size() == 1) fill(with, numeric.front());
             else
-                for (const auto &param : numeric) fill(with->addMenu(param.name()), param);
+                for (const auto &param : numeric) fill(with->addMenu(qs(param.name())), param);
         }
     }
     QMenu *addresses = params.size() > 1 ? menu->addMenu(QStringLiteral("Copy OSC Address")) : menu;
     for (const auto &param : params) {
-        const QString addr = OscNamespace::addressOf(e, layer, param.path);
+        const QString addr = OscNamespace::addressOf(e, layer, qs(param.path));
         if (addr.isEmpty()) continue;
-        auto *action = addresses->addAction(params.size() > 1 ? param.name() : QStringLiteral("Copy OSC Address"),
+        auto *action = addresses->addAction(params.size() > 1 ? qs(param.name()) : QStringLiteral("Copy OSC Address"),
                                             menu, [addr] { QApplication::clipboard()->setText(addr); });
         action->setToolTip(addr);
     }
@@ -1213,21 +1217,21 @@ static void clearInteractionMenu(QMenu *menu) { showmenu::clearMenu(menu); }
 std::pair<double, double> InteractionPanel::sourceSpan(const Interaction &it) const
 {
     ParamInfo info;
-    if (it.source == InteractionSource::Internal && m_engine->parameterInfo(it.sourceLayer, it.sourceParam, &info)) {
+    if (it.source == InteractionSource::Internal && m_engine->parameterInfo(it.sourceHolder, qs(it.sourcePath), &info)) {
         if (info.type == ParamInfo::Type::Choice) return {0.0, double(std::max(1, int(info.choices.size()) - 1))};
         if (info.isNumber()) return {info.min, info.max};
     }
     if (it.source == InteractionSource::Device)
-        for (const auto &param : m_engine->devices().params(it.sourceLayer))
-            if (param.path == it.sourceParam) return {param.min, param.max};
+        for (const auto &param : m_engine->devices().params(it.sourceHolder))
+            if (param.path == it.sourcePath) return {param.min, param.max};
     return {0.0, 1.0};
 }
 
 std::pair<double, double> InteractionPanel::targetSpan(const Interaction &root, int axis) const
 {
     ParamInfo info;
-    const QString path = root.xyInputs.empty() ? root.param : root.param + (axis ? "/y" : "/x");
-    if (!m_engine->parameterInfo(root.layer, path, &info)) return {0.0, 1.0};
+    const QString path = qs(root.xyInputs.empty() ? root.path : root.path + (axis ? "/y" : "/x"));
+    if (!m_engine->parameterInfo(root.holder, path, &info)) return {0.0, 1.0};
     if (info.type == ParamInfo::Type::Choice) return {0.0, double(std::max(1, int(info.choices.size()) - 1))};
     return info.isNumber() ? std::pair{info.min, info.max} : std::pair{0.0, 1.0};
 }
@@ -1256,8 +1260,8 @@ void InteractionPanel::rebuildSettings()
     Interaction it = m_xyAxis == 1 ? root.xyInputs.front() : root;
     it.id = root.id;
     it.name = root.name;
-    it.layer = root.layer;
-    it.param = root.param;
+    it.holder = root.holder;
+    it.path = root.path;
     m_settingsTitle->setText(QStringLiteral("Settings · %1").arg(interactionSourceName(it.source)));
     const quint64 id = it.id;
     // An edit of this one: read again as it is now (another edit may have come), changed, committed
@@ -1306,7 +1310,7 @@ void InteractionPanel::rebuildSettings()
         return fields;
     };
 
-    auto *name = new QLineEdit(it.name);
+    auto *name = new QLineEdit(qs(it.name));
     {
         Interaction unnamed = it;
         unnamed.name.clear();
@@ -1316,7 +1320,7 @@ void InteractionPanel::rebuildSettings()
     attachPreset({name}, {QStringLiteral("name")});
     attachPreset({m_settingsTitle}, {QStringLiteral("source/kind")});
     connect(name, &QLineEdit::editingFinished, this, [editRoot, name] {
-        editRoot(QStringLiteral("Rename Interaction"), [name](Interaction &x) { x.name = name->text().trimmed(); });
+        editRoot(QStringLiteral("Rename Interaction"), [name](Interaction &x) { x.name = ss(name->text().trimmed()); });
     });
 
     // Mapping: the source drives the target through the chain · Action: tests on the source's value, and what is done
@@ -1383,7 +1387,7 @@ void InteractionPanel::rebuildSettings()
     m_outSpan = {tgtLo, tgtHi};
     switch (it.source) {
     case InteractionSource::Keyboard: {
-        auto *key = new QKeySequenceEdit(QKeySequence::fromString(it.key, QKeySequence::PortableText));
+        auto *key = new QKeySequenceEdit(QKeySequence::fromString(qs(it.key), QKeySequence::PortableText));
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         key->setMaximumSequenceLength(1);
 #endif
@@ -1393,7 +1397,7 @@ void InteractionPanel::rebuildSettings()
         connect(key, &QKeySequenceEdit::editingFinished, this, [edit, key] {
             const QKeySequence seq = key->keySequence();
             const QString k = seq.isEmpty() ? QString() : QKeySequence(seq[0]).toString(QKeySequence::PortableText); // one key
-            edit(QStringLiteral("Change Interaction Key"), [k](Interaction &x) { x.key = k; });
+            edit(QStringLiteral("Change Interaction Key"), [k](Interaction &x) { x.key = ss(k); });
         });
         break;
     }
@@ -1401,9 +1405,9 @@ void InteractionPanel::rebuildSettings()
         auto *port = new QComboBox;
         port->addItem(QStringLiteral("Any input"), QString());
         for (const QString &p : Engine::midiInputPorts()) port->addItem(p, p);
-        int at = port->findData(it.midiPort);
+        int at = port->findData(qs(it.midiPort));
         if (at < 0) {
-            port->addItem(QStringLiteral("%1 (not found)").arg(it.midiPort), it.midiPort);
+            port->addItem(QStringLiteral("%1 (not found)").arg(it.midiPort), qs(it.midiPort));
             at = port->count() - 1;
         }
         port->setCurrentIndex(at);
@@ -1433,7 +1437,7 @@ void InteractionPanel::rebuildSettings()
         attachPreset({number}, {QStringLiteral("source/midi/number")});
         connect(port, qOverload<int>(&QComboBox::activated), this, [edit, port](int) {
             const QString p = port->currentData().toString();
-            edit(QStringLiteral("Change Interaction Input"), [p](Interaction &x) { x.midiPort = p; });
+            edit(QStringLiteral("Change Interaction Input"), [p](Interaction &x) { x.midiPort = ss(p); });
         });
         connect(channel, qOverload<int>(&QComboBox::activated), this, [edit, channel](int) {
             const int c = channel->currentData().toInt();
@@ -1449,7 +1453,7 @@ void InteractionPanel::rebuildSettings()
         break;
     }
     case InteractionSource::Osc: {
-        auto *address = new QLineEdit(it.oscAddress);
+        auto *address = new QLineEdit(qs(it.oscAddress));
         address->setObjectName(QStringLiteral("interactionOscAddress"));
         address->setPlaceholderText(QStringLiteral("/fader/1"));
         auto *argument = new IntBox;
@@ -1466,7 +1470,7 @@ void InteractionPanel::rebuildSettings()
         attachPreset({argument}, {QStringLiteral("source/osc/argument")});
         connect(address, &QLineEdit::editingFinished, this, [edit, address] {
             const QString a = address->text().trimmed();
-            edit(QStringLiteral("Change Interaction Address"), [a](Interaction &x) { x.oscAddress = a; });
+            edit(QStringLiteral("Change Interaction Address"), [a](Interaction &x) { x.oscAddress = ss(a); });
         });
         connect(argument, qOverload<int>(&QSpinBox::valueChanged), this, [edit](int a) {
             edit(QStringLiteral("Change Interaction Argument"), [a](Interaction &x) { x.oscArgument = a; }, QStringLiteral("oscarg"));
@@ -1489,9 +1493,9 @@ void InteractionPanel::rebuildSettings()
         auto *feature=new QComboBox;feature->setObjectName("audioFeature");
         feature->addItems({QStringLiteral("Selected frequency band"),QStringLiteral("Overall level"),QStringLiteral("Attacks / onset"),QStringLiteral("Hits (a trigger)")});feature->setToolTip(QStringLiteral("Hits: a trigger at each hit (a kick, a snare) in the frequency region, at the hit's velocity — feed it an Envelope filter for a flash or an impact"));feature->setCurrentIndex(int(it.audioFeature));
         form->addRow(QStringLiteral("Measure"),feature);
-        connect(feature,qOverload<int>(&QComboBox::activated),this,[this,edit](int k){edit(QStringLiteral("Change Audio Measure"),[k](Interaction &x){x.audioFeature=Interaction::AudioFeature(k);});rebuildSettings();});
+        connect(feature,qOverload<int>(&QComboBox::activated),this,[this,edit](int k){edit(QStringLiteral("Change Audio Measure"),[k](Interaction &x){x.audioFeature=pxs::core::interaction::AudioFeature(k);});rebuildSettings();});
         attachPreset({feature},{QStringLiteral("source/audio/feature")});
-        if(it.audioFeature==Interaction::AudioFeature::Band||it.audioFeature==Interaction::AudioFeature::Hit){
+        if(it.audioFeature==pxs::core::interaction::AudioFeature::Band||it.audioFeature==pxs::core::interaction::AudioFeature::Hit){
             Engine *engine=m_engine;const bool live=it.audioInput;
             auto *spectrum=new AudioSpectrum([engine,live]{return live?engine->audioInput().spectrum():engine->audioOutput().spectrum();});spectrum->setBand(it.audioLow,it.audioHigh);
             form->addRow(spectrum);
@@ -1511,7 +1515,7 @@ void InteractionPanel::rebuildSettings()
             form->addRow(QStringLiteral("Regions"),regions);
             connect(regions,qOverload<int>(&QComboBox::activated),this,[setBand](int k){const double bands[][2]={{20,20000},{20,80},{80,250},{250,2000},{2000,6000},{6000,20000},{20,20000}};if(k>=0&&k<7)setBand(bands[k][0],bands[k][1]);});
         }
-        if(it.audioFeature==Interaction::AudioFeature::Hit){
+        if(it.audioFeature==pxs::core::interaction::AudioFeature::Hit){
             // How faint a hit it hears, and how soon after one it may hear the next (a kick's tail is not a second kick)
             auto *sens=new SliderField;sens->setObjectName("audioHitSensitivity");sens->setRange(0,100);sens->setDecimals(0);sens->setSuffix(QStringLiteral(" %"));sens->setValue(it.audioSensitivity*100);
             sens->setToolTip(QStringLiteral("How faint a hit it hears: high catches soft hits (and some noise), low only the hard ones. The detector learns the usual level of the sound by itself."));
@@ -1535,16 +1539,16 @@ void InteractionPanel::rebuildSettings()
         source->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         auto *menu = new QMenu(source);
         source->setMenu(menu);
-        connect(menu, &QMenu::aboutToShow, this, [this, menu, edit, device = it.sourceLayer, path = it.sourceParam] {
+        connect(menu, &QMenu::aboutToShow, this, [this, menu, edit, device = it.sourceHolder, path = it.sourcePath] {
             clearInteractionMenu(menu);
             pxs::devices::addDeviceSources(menu, m_engine->devices(), this,
                 [this, edit](quint64 id, const ParamInfo &param) {
                     edit(QStringLiteral("Change Device Source"), [id, path = param.path](Interaction &x) {
-                        x.sourceLayer = id;
-                        x.sourceParam = path;
+                        x.sourceHolder = id;
+                        x.sourcePath = path;
                     });
                     rebuildSettings();
-                }, device, path, pxs::devices::declareOnDevices(&m_engine->devices(), m_undo));
+                }, device, qs(path), pxs::devices::declareOnDevices(&m_engine->devices(), m_undo));
         });
         form->addRow(QStringLiteral("Device address"), source);
         attachPreset({source}, {QStringLiteral("source/device")});
@@ -1552,7 +1556,7 @@ void InteractionPanel::rebuildSettings()
     }
     case InteractionSource::Internal: {
         auto *source = new QToolButton;
-        source->setText(showmenu::valueLabel(m_engine, it.sourceLayer, it.sourceParam, QStringLiteral("(no source)")));
+        source->setText(showmenu::valueLabel(m_engine, it.sourceHolder, qs(it.sourcePath), QStringLiteral("(no source)")));
         source->setPopupMode(QToolButton::InstantPopup);
         source->setToolButtonStyle(Qt::ToolButtonTextOnly);
         source->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -1566,23 +1570,23 @@ void InteractionPanel::rebuildSettings()
                 const quint64 layer = owner.layer();
                 std::vector<ParamInfo> params;
                 for (const ParamInfo &p : showmenu::ofOwner(m_engine->parameters(layer), owner))
-                    if (!p.path.startsWith(QStringLiteral("audio/")) && (p.access & ParamInfo::Read) &&
+                    if (!qs(p.path).startsWith(QStringLiteral("audio/")) && (p.access & ParamInfo::Read) &&
                         (p.isNumber() || p.type == ParamInfo::Type::Bool || p.type == ParamInfo::Type::Choice))
                         params.push_back(p);
                 // A whole color above its R G B (A): followed by one interaction, each channel through its own chain (a mapping:
                 // an action has one value to test)
                 if (!action) {
                     QSet<QString> readable;
-                    for (const ParamInfo &p : params) readable.insert(p.path);
+                    for (const ParamInfo &p : params) readable.insert(qs(p.path));
                     const std::vector<ParamInfo> channels = params;
                     for (const ParamInfo &p : channels) {
-                        if (!p.path.endsWith(QStringLiteral("/r"))) continue;
-                        const QString base = p.path.chopped(2);
+                        if (!qs(p.path).endsWith(QStringLiteral("/r"))) continue;
+                        const QString base = qs(p.path).chopped(2);
                         if (!readable.contains(base + QStringLiteral("/g")) || !readable.contains(base + QStringLiteral("/b")) ||
                             readable.contains(base)) continue;
                         ParamInfo color = p;
-                        color.path = base;
-                        if (color.label.endsWith(QStringLiteral(" R"))) color.label.chop(2);
+                        color.path = ss(base);
+                        if (color.label.ends_with(" R")) color.label.resize(color.label.size() - 2);
                         color.animatable = false;
                         params.push_back(color);
                     }
@@ -1590,8 +1594,8 @@ void InteractionPanel::rebuildSettings()
                 addParamMenu(into, params, [this, edit, layer](QMenu *m, const ParamInfo &p, const QString &text) {
                     m->addAction(text, this, [this, edit, layer, p] {
                         edit(QStringLiteral("Change Interaction Source"), [layer, p](Interaction &x) {
-                            x.sourceLayer = layer;
-                            x.sourceParam = p.path; // a switch follows as 0 / 1, a choice as its index
+                            x.sourceHolder = layer;
+                            x.sourcePath = p.path; // a switch follows as 0 / 1, a choice as its index
                         });
                         rebuildSettings();
                     });
@@ -1649,17 +1653,17 @@ void InteractionPanel::rebuildSettings()
             from->setObjectName(QStringLiteral("filterAdsrControl%1").arg(index));
             from->addItem(QStringLiteral("This filter"), QString());
             for (const ShowControl &c : m_engine->controls())
-                if (c.kind == ShowControl::Kind::Adsr) from->addItem(QStringLiteral("ADSR · %1").arg(c.name), c.key);
-            if (const int at = from->findData(stage.adsrControl); at >= 0) from->setCurrentIndex(at);
-            else if (!stage.adsrControl.isEmpty()) {
-                from->addItem(QStringLiteral("ADSR · %1 (gone)").arg(stage.adsrControl), stage.adsrControl);
+                if (c.kind == ShowControl::Kind::Adsr) from->addItem(QStringLiteral("ADSR · %1").arg(c.name), qs(c.key));
+            if (const int at = from->findData(qs(stage.adsrControl)); at >= 0) from->setCurrentIndex(at);
+            else if (!stage.adsrControl.empty()) {
+                from->addItem(QStringLiteral("ADSR · %1 (gone)").arg(stage.adsrControl), qs(stage.adsrControl));
                 from->setCurrentIndex(from->count() - 1);
             }
             from->setToolTip(QStringLiteral("Where Attack, Decay, Sustain and Release come from: this filter's own fields, or an ADSR control"));
             line->addWidget(from, 1);
             connect(from, qOverload<int>(&QComboBox::activated), row, [editor, index, from](int) {
                 const QString key = from->currentData().toString();
-                if (editor) editor->editStage(index, [key](InteractionStage &s) { s.adsrControl = key; }, QStringLiteral("Envelope Settings From"));
+                if (editor) editor->editStage(index, [key](InteractionStage &s) { s.adsrControl = ss(key); }, QStringLiteral("Envelope Settings From"));
             });
             return row;
         };
@@ -1744,22 +1748,22 @@ void InteractionPanel::rebuildSettings()
                 QSet<QString> writable;
                 for (const ParamInfo &p : available) {
                     if (!(p.access & ParamInfo::Write) || p.type == ParamInfo::Type::Text) continue;
-                    writable.insert(p.path);
+                    writable.insert(qs(p.path));
                     params.push_back(p);
                 }
                 if (!scalarOnly) {
                     // Add one selectable composite target above its individually
                     // addressable channels (e.g. param/color as well as /r, /g, /b).
                     for (const ParamInfo &p : available) {
-                        if (!p.path.endsWith(QStringLiteral("/r"))) continue;
-                        const QString base = p.path.chopped(2);
+                        if (!qs(p.path).endsWith(QStringLiteral("/r"))) continue;
+                        const QString base = qs(p.path).chopped(2);
                         if (!writable.contains(base + QStringLiteral("/r")) ||
                             !writable.contains(base + QStringLiteral("/g")) ||
                             !writable.contains(base + QStringLiteral("/b")) ||
                             writable.contains(base)) continue;
                         ParamInfo color = p;
-                        color.path = base;
-                        if (color.label.endsWith(QStringLiteral(" R"))) color.label.chop(2);
+                        color.path = ss(base);
+                        if (color.label.ends_with(" R")) color.label.resize(color.label.size() - 2);
                         color.animatable = false;
                         params.push_back(color);
                     }
@@ -1767,7 +1771,7 @@ void InteractionPanel::rebuildSettings()
                     params.insert(params.end(), points.begin(), points.end());
                 }
                 addParamMenu(into, params, [this, change, layer](QMenu *menu, const ParamInfo &p, const QString &text) {
-                    menu->addAction(text, this, [change, layer, path = p.path] { change(layer, path); });
+                    menu->addAction(text, this, [change, layer, path = qs(p.path)] { change(layer, path); });
                 }, true);
             };
             fillOutputTargets(targetMenu, path, [change](const QString &output) { change(0, output); });
@@ -1776,11 +1780,11 @@ void InteractionPanel::rebuildSettings()
         });
         return target;
     };
-    auto *target = makeTarget(it.layer, it.param, [this, editRoot, editTarget, extraTarget](quint64 layer, const QString &path) {
+    auto *target = makeTarget(it.holder, qs(it.path), [this, editRoot, editTarget, extraTarget](quint64 layer, const QString &path) {
         if (extraTarget)
             editTarget(QStringLiteral("Change Interaction Target"), [layer, path](Interaction &x) {
-                x.layer = layer;
-                x.param = path;
+                x.holder = layer;
+                x.path = ss(path);
             }, {});
         else
             editRoot(QStringLiteral("Change Interaction Target"), [this, layer, path](Interaction &x) {
@@ -1814,13 +1818,13 @@ void InteractionPanel::rebuildSettings()
                 for (const auto &node : routes.nodes) {
                     next = std::max(next, node.id + 1);
                     if (node.mapping == id && node.kind == InteractionGraph::Kind::Source &&
-                        node.settings.sourceParam == QStringLiteral("shared")) source = node.id;
+                        node.settings.sourcePath == QStringLiteral("shared")) source = node.id;
                 }
                 if (!source) {
                     source = next++;
                     Interaction settings;
                     settings.source = InteractionSource::Internal;
-                    settings.sourceParam = QStringLiteral("shared");
+                    settings.sourcePath = ss(QStringLiteral("shared"));
                     routes.nodes.push_back({source, InteractionGraph::Kind::Source, settings});
                     routes.nodes.back().mapping = id;
                 }
@@ -1855,10 +1859,10 @@ void InteractionPanel::rebuildSettings()
     // Chataigne RGBA packet changes RGB but keeps the layer's existing alpha.
     // Individual /a scalar targets remain freely mappable as before.
     ParamInfo colorPart;
-    const bool wholeColor = m_engine->parameterInfo(it.layer, it.param + QStringLiteral("/r"), &colorPart) &&
-                            m_engine->parameterInfo(it.layer, it.param + QStringLiteral("/g"), &colorPart) &&
-                            m_engine->parameterInfo(it.layer, it.param + QStringLiteral("/b"), &colorPart) &&
-                            m_engine->parameterInfo(it.layer, it.param + QStringLiteral("/a"), &colorPart);
+    const bool wholeColor = m_engine->parameterInfo(it.holder, qs(it.path) + QStringLiteral("/r"), &colorPart) &&
+                            m_engine->parameterInfo(it.holder, qs(it.path) + QStringLiteral("/g"), &colorPart) &&
+                            m_engine->parameterInfo(it.holder, qs(it.path) + QStringLiteral("/b"), &colorPart) &&
+                            m_engine->parameterInfo(it.holder, qs(it.path) + QStringLiteral("/a"), &colorPart);
     if (!extraTarget && wholeColor) {
         auto *mapAlpha = new FlagBox(QStringLiteral("Map alpha (RGBA)"));
         mapAlpha->setChecked(it.colorMapAlpha);
@@ -1991,7 +1995,7 @@ void InteractionPanel::fillOutputTargets(QMenu *menu, const QString &currentPath
     m_engine->devices().startDiscovery();
     pxs::devices::addDeviceTargets(menu->addMenu(QStringLiteral("Devices")), m_engine->devices(), this,
         [select](quint64 id, const ParamInfo &parameter) {
-            const InteractionOutput output{QStringLiteral("device"), QString::number(id), parameter.path, {}};
+            const InteractionOutput output{QStringLiteral("device"), QString::number(id), qs(parameter.path), {}};
             select(output.path());
         }, current.destination.toULongLong(), current.address, pxs::devices::declareOnDevices(&m_engine->devices(), m_undo));
     auto *osc = menu->addMenu(QStringLiteral("OSC"));
@@ -2039,7 +2043,7 @@ void InteractionPanel::buildActionSettings(QFormLayout *form, const Interaction 
         h->setContentsMargins(0, 0, 0, 0);
         auto *op = new QComboBox;
         op->setObjectName(QStringLiteral("conditionOp%1").arg(i));
-        for (int k = 0; k < kConditionOpCount; ++k) op->addItem(conditionOpName(ConditionOp(k)));
+        for (int k = 0; k < kConditionOpCount; ++k) op->addItem(pxs::interaction::conditionOpName(ConditionOp(k)));
         op->setCurrentIndex(int(c.op));
         auto *a = number(c.a), *b = number(c.b);
         a->setObjectName(QStringLiteral("conditionA%1").arg(i));
@@ -2098,11 +2102,11 @@ void InteractionPanel::buildActionSettings(QFormLayout *form, const Interaction 
             auto *row = new QWidget;
             auto *h = new QHBoxLayout(row);
             h->setContentsMargins(0, 0, 0, 0);
-            const auto path = c.sendsOsc() ? InteractionOutput{QStringLiteral("osc"), c.oscDestination,
-                                                                  c.oscAddress, c.oscArguments}.path() : c.param;
+            const auto path = c.sendsOsc() ? InteractionOutput{QStringLiteral("osc"), qs(c.oscDestination),
+                                                                  qs(c.oscAddress), pxs::convert::jsonArrayFromText(c.oscArguments)}.path() : qs(c.path);
             auto *target = new QToolButton;
             target->setObjectName(QStringLiteral("%1Target%2").arg(whenTrue ? "true" : "false").arg(i));
-            target->setText(targetLabel(c.layer, path));
+            target->setText(targetLabel(c.holder, path));
             target->setPopupMode(QToolButton::InstantPopup);
             target->setToolButtonStyle(Qt::ToolButtonTextOnly);
             target->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -2121,12 +2125,12 @@ void InteractionPanel::buildActionSettings(QFormLayout *form, const Interaction 
                             // What it is set to at first: on, the first choice, the number as it is now
                             double v = 1;
                             if (p.type == ParamInfo::Type::Choice) v = 0;
-                            else if (p.isNumber()) v = m_engine->parameterValue(layer, p.path).toDouble(p.defaultValue.toDouble());
+                            else if (p.isNumber()) v = m_engine->parameterValue(layer, qs(p.path)).toDouble(pxs::convert::toVariant(p.defaultValue).toDouble());
                             edit(QStringLiteral("Change Action Target"), [listOf, i, layer, p, v](Interaction &x) {
                                 auto &l = listOf(x);
                                 if (i >= l.size()) return;
-                                l[i].layer = layer; // its time and curve kept
-                                l[i].param = p.path;
+                                l[i].holder = layer; // its time and curve kept
+                                l[i].path = p.path;
                                 l[i].oscDestination.clear();
                                 l[i].oscAddress.clear();
                                 l[i].oscArguments = {};
@@ -2141,8 +2145,8 @@ void InteractionPanel::buildActionSettings(QFormLayout *form, const Interaction 
                         auto &list = listOf(x);
                         if (i >= list.size()) return;
                         auto &action = list[i];
-                        action.layer = 0;
-                        action.param = output;
+                        action.holder = 0;
+                        action.path = ss(output);
                         action.oscDestination.clear();
                         action.oscAddress.clear();
                         action.oscArguments = {};
@@ -2163,7 +2167,7 @@ void InteractionPanel::buildActionSettings(QFormLayout *form, const Interaction 
                 }, merge);
             };
             ParamInfo info;
-            const bool known = !c.param.isEmpty() && m_engine->parameterInfo(c.layer, c.param, &info);
+            const bool known = !c.path.empty() && m_engine->parameterInfo(c.holder, qs(c.path), &info);
             if (path.startsWith(QLatin1String("output/dmx/")) || path.startsWith(QLatin1String("output/midi/")) ||
                 path.startsWith(QLatin1String("output/device/"))) {
                 auto *value = number(c.value);
@@ -2175,7 +2179,7 @@ void InteractionPanel::buildActionSettings(QFormLayout *form, const Interaction 
                 auto *value = new QComboBox;
                 value->setObjectName(QStringLiteral("%1Value%2").arg(whenTrue ? "true" : "false").arg(i));
                 if (info.type == ParamInfo::Type::Bool) value->addItems({QStringLiteral("Off"), QStringLiteral("On")});
-                else value->addItems(info.choices);
+                else value->addItems(qsList(info.choices));
                 value->setCurrentIndex(std::clamp(int(std::lround(c.value)), 0, std::max(0, value->count() - 1)));
                 h->addWidget(value, 1);
                 connect(value, qOverload<int>(&QComboBox::activated), this, [setValue](int k) { setValue(k, QString()); });

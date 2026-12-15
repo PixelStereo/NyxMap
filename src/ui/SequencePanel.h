@@ -3,6 +3,7 @@
 #include <QPersistentModelIndex>
 #include <QHBoxLayout>
 #include <QWidget>
+#include "PxsWidgets.h"
 
 class Engine;
 class QComboBox;
@@ -151,7 +152,7 @@ private:
     QCheckBox *m_loop, *m_beats;
     QCheckBox *m_tracking; // a jump plays first what the steps before it leave
     QToolButton *m_clock;  // the clock its steps' timecodes are on
-    class NumberBox *m_bpm;
+    NumberBox *m_bpm;
     QPushButton *m_tap, *m_clockRun;
     QLabel *m_beatLabel;
     QTableWidget *m_steps;

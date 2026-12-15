@@ -8,10 +8,9 @@
 #include <functional>
 #include <optional>
 #include <vector>
+#include "PxsWidgets.h"
 
 class Engine;
-class IntBox;
-class NumberBox;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -19,7 +18,6 @@ class QLineEdit;
 class QTableWidget;
 class QToolButton;
 class QUndoStack;
-class SliderField;
 
 // `w` shows the show values at `paths` (a fixture's or a group's: "fixture/…"), as the inspector's numbers do: marked when
 // in the selected preset or driven by an interaction or a timeline, Alt-click in Edit mode, and its right-click offers the

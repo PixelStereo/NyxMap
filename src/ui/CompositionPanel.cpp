@@ -428,7 +428,7 @@ void CompositionPanel::syncStartupSequence()
     QSignalBlocker blockCombo(m_startupSequence), blockStep(m_startupStep), blockCheck(m_startupEnabled), blockGo(m_startupGo);
     m_startupSequence->clear();
     for (int i = 0; i < count; ++i)
-        m_startupSequence->addItem(seq.sequence(i).name, i);
+        m_startupSequence->addItem(qs(seq.sequence(i).name), i);
     const bool selected = chosen >= 0 && chosen < count;
     m_startupEnabled->setChecked(selected);
     m_startupEnabled->setEnabled(count > 0);
@@ -440,7 +440,7 @@ void CompositionPanel::syncStartupSequence()
     if (shown >= 0) {
         const auto steps = seq.sequence(shown).steps;
         for (int i = 0; i < int(steps.size()); ++i)
-            m_startupStep->addItem(steps[size_t(i)].description.isEmpty() ? QStringLiteral("%1").arg(i + 1)
+            m_startupStep->addItem(steps[size_t(i)].description.empty() ? QStringLiteral("%1").arg(i + 1)
                                                                          : QStringLiteral("%1 · %2").arg(i + 1).arg(steps[size_t(i)].description));
     }
     m_startupStep->setCurrentIndex(m_startupStep->count() ? std::clamp(seq.startupStep(), 0, m_startupStep->count() - 1) : -1);

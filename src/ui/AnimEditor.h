@@ -21,21 +21,21 @@ using pxs::timelineview::XyPathPreview;
 // What a track is called while the operator has not named it: what it drives ("Layer 1 › FX › Pixelate › Size (px)")
 inline QString trackDestinationName(Engine *engine, const pxanim::Track &track)
 {
-    return showmenu::valueLabel(engine, track.layer, track.param, QStringLiteral("(choose a parameter)"));
+    return showmenu::valueLabel(engine, track.holder, qs(track.path), QStringLiteral("(choose a parameter)"));
 }
 
 // Keep a whole color beside its component entries in the same Source / Color / FX category
 inline std::vector<Engine::AnimParam> animationMenuParams(Engine *engine, quint64 layer)
 {
-    return pxs::timelineview::animationMenuParams(engine, layer);
+    return pxs::timelineview::animationMenuParams(engine->animationHost(), layer);
 }
 
 class AnimEditor : public pxs::timelineview::AnimEditor
 {
 public:
     // `host`: what the editor asks (the engine, by default)
-    AnimEditor(Engine *engine, QUndoStack *undo, Layout layout, bool scrollTracks, QWidget *parent = nullptr, TimelineHost *host = nullptr)
-        : pxs::timelineview::AnimEditor(host ? host : engine, undo, layout, scrollTracks, parent), m_engine(engine)
+    AnimEditor(Engine *engine, QUndoStack *undo, Layout layout, bool scrollTracks, QWidget *parent = nullptr, pxanim::Host *host = nullptr)
+        : pxs::timelineview::AnimEditor(host ? host : engine->animationHost(), undo, layout, scrollTracks, parent), m_engine(engine)
     {
     }
     Engine *engine() const { return m_engine; }
@@ -44,7 +44,17 @@ protected:
     // In the editor's lists of its tracks (the overlay, the track picked): its name, or what it drives
     QString trackLabel(const pxanim::Track &track) const override
     {
-        return track.name.isEmpty() ? trackDestinationName(m_engine, track) : track.name;
+        return track.name.empty() ? trackDestinationName(m_engine, track) : qs(track.name);
+    }
+    // Where the engine says it is, as the editor shows it
+    virtual bool samplePlayback(Engine::AnimationPlayback *a) const = 0;
+    bool fetchPlayback(pxs::timeline::AnimationPlayback *out) const final
+    {
+        Engine::AnimationPlayback p;
+        if (!samplePlayback(&p)) return false;
+        *out = {p.id,       p.name,  p.state,     p.loop,  p.position, p.duration, p.clock,       p.played,
+                p.speed,    p.length, p.backwards, p.tracks, p.pass,   p.captured, p.capturedRgb, p.capturedXy};
+        return true;
     }
     Engine *m_engine;
 };
