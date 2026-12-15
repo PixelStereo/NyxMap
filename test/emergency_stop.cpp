@@ -17,19 +17,19 @@ int runEmergencyStopTests(Engine &engine)
     const int li = engine.addLayer(QStringLiteral("Stop layer"));
     const quint64 layer = engine.layerId(li);
 
-    Engine::AnimTrack t;
-    t.layer = layer;
-    t.param = QStringLiteral("opacity");
+    pxanim::Track t;
+    t.holder = layer;
+    t.path = ss(QStringLiteral("opacity"));
     t.keys = {{0.0, 0.15, 0}, {2.0, 0.95, 0}};
     Engine::Animation anim;
     anim.duration = 2.0;
-    anim.loop = Engine::AnimLoop::Loop;
+    anim.loop = pxtime::Loop::Loop;
     anim.tracks = {t};
     const int ai = engine.addAnimation(anim);
     const quint64 animId = engine.animation(ai).id;
-    engine.controlAnimation(animId, Engine::AnimAction::Play);
+    engine.controlAnimation(animId, pxtime::Action::Play);
     engine.advanceFades(0.3);
-    check(engine.animation(ai).state == Engine::AnimState::Playing, "timeline playing before stop");
+    check(engine.animation(ai).state == pxtime::State::Playing, "timeline playing before stop");
 
     // A long snapshot fade is in progress when Escape is pressed.
     Engine::Snapshot snap;
@@ -44,13 +44,13 @@ int runEmergencyStopTests(Engine &engine)
     Sequencer::Step a;
     a.snapshot = engine.snapshot(si).id;
     a.preWait = 4.0;
-    a.next = Sequencer::StepContinue::AutoFollow;
+    a.next = Sequencer::Continue::AutoFollow;
     Sequencer::Step b = a;
     b.preWait = 1.0;
     Sequencer::Sequence first, second;
-    first.name = QStringLiteral("First");
+    first.name = ss(QStringLiteral("First"));
     first.steps = {a, b};
-    second.name = QStringLiteral("Second");
+    second.name = ss(QStringLiteral("Second"));
     second.steps = {a};
     const int i1 = engine.sequencer().add(first);
     const int i2 = engine.sequencer().add(second);
@@ -60,7 +60,7 @@ int runEmergencyStopTests(Engine &engine)
     engine.stopShowPlayback();
     check(!engine.sequencer().anyActive(), "all sequence waits canceled");
     check(!engine.isFading(), "snapshot transitions stopped");
-    check(engine.animation(ai).state == Engine::AnimState::Stopped, "timeline transport stopped");
+    check(engine.animation(ai).state == pxtime::State::Stopped, "timeline transport stopped");
     check(engine.recallProgress().running() == false, "snapshot progress stopped");
     const double held = engine.layer(engine.indexOfId(layer))->opacity;
     engine.advanceFades(7.0);
@@ -134,7 +134,7 @@ int runEmergencyStopTests(Engine &engine)
         engine.setParameter(clockId, QStringLiteral("opacity"), 0.1);
         Sequencer::Sequence tape;
         tape.clockLayer = clockId;
-        tape.clockParam = QStringLiteral("opacity");
+        tape.clockParam = ss(QStringLiteral("opacity"));
         for (double at : {0.2, 0.5, 0.8}) {
             Sequencer::Step step;
             step.snapshot = 987654; // gone: the position moves, nothing else

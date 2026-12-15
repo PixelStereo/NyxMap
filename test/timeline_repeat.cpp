@@ -42,53 +42,53 @@ int finiteRepeat(Engine &e, const QString &tmp, int hz)
     }
     const quint64 layer = e.layerId(index);
 
-    Engine::AnimTrack opacity;
-    opacity.layer = layer;
-    opacity.param = QStringLiteral("opacity");
+    pxanim::Track opacity;
+    opacity.holder = layer;
+    opacity.path = ss(QStringLiteral("opacity"));
     opacity.oscillating = true;
-    opacity.wave = Engine::AnimWave::Sine;
-    opacity.period = 1.0;
-    opacity.center = 0.5;
-    opacity.amplitude = 0.3;
+    opacity.oscillator.wave = pxtime::Wave::Sine;
+    opacity.oscillator.period = 1.0;
+    opacity.oscillator.center = 0.5;
+    opacity.oscillator.amplitude = 0.3;
 
-    Engine::AnimTrack rotation;
-    rotation.layer = layer;
-    rotation.param = QStringLiteral("rotation");
+    pxanim::Track rotation;
+    rotation.holder = layer;
+    rotation.path = ss(QStringLiteral("rotation"));
     rotation.keys = {{0.0, 0.0, 0}, {0.5, 30.0, 0}, {1.0, 0.0, 0}};
 
     Engine::Animation repeated;
-    repeated.name = QStringLiteral("3 passes");
+    repeated.name = ss(QStringLiteral("3 passes"));
     repeated.duration = 1.0;
-    repeated.loop = Engine::AnimLoop::Loop;
+    repeated.loop = pxtime::Loop::Loop;
     repeated.repeat = 3;
     repeated.tracks = {opacity, rotation};
     const int repeatedIndex = e.addAnimation(repeated);
     const quint64 repeatedId = e.animation(repeatedIndex).id;
 
     Engine::Animation marker;
-    marker.name = QStringLiteral("Step B");
+    marker.name = ss(QStringLiteral("Step B"));
     marker.duration = 0.5;
-    marker.loop = Engine::AnimLoop::Once;
+    marker.loop = pxtime::Loop::Once;
     const int markerIndex = e.addAnimation(marker);
     const quint64 markerId = e.animation(markerIndex).id;
 
     Sequencer::Step first, second, third;
     first.timeline = repeatedId;
-    first.next = Sequencer::StepContinue::AutoFollow;
+    first.next = Sequencer::Continue::AutoFollow;
     first.postWait = 0.25;
     second.timeline = markerId;
-    second.action = Engine::AnimAction::Play;
-    second.next = Sequencer::StepContinue::AutoFollow;
+    second.action = pxtime::Action::Play;
+    second.next = Sequencer::Continue::AutoFollow;
     second.postWait = 0.10;
     third.timeline = markerId;
-    third.action = Engine::AnimAction::Stop;
+    third.action = pxtime::Action::Stop;
     Sequencer::Sequence seq;
-    seq.name = QStringLiteral("Repeat 3 -> Auto -> Auto -> Stop");
+    seq.name = ss(QStringLiteral("Repeat 3 -> Auto -> Auto -> Stop"));
     seq.steps = {first, second, third};
     const int seqIndex = e.sequencer().add(seq);
     e.sequencer().setCurrent(seqIndex);
     check(e.sequencer().go(), "first GO accepted");
-    check(e.animation(repeatedIndex).state == Engine::AnimState::Playing, "repeat timeline started");
+    check(e.animation(repeatedIndex).state == pxtime::State::Playing, "repeat timeline started");
 
     const double dt = 1.0 / hz;
     const int frames = int(std::round(4.05 * hz));
@@ -145,7 +145,7 @@ int finiteRepeat(Engine &e, const QString &tmp, int hz)
     check(thirdAt >= secondAt + 0.6 - dt && thirdAt <= secondAt + 0.6 + 2 * dt,
           "AutoFollow fires after step two's 500 ms and its 100 ms");
     check(e.sequencer().positionOf(seqIndex) == 2, "third step reached");
-    check(e.animation(markerIndex).state == Engine::AnimState::Stopped, "third step stopped marker");
+    check(e.animation(markerIndex).state == pxtime::State::Stopped, "third step stopped marker");
 
     e.sequencer().stopAll();
     e.setFadesManual(false);
@@ -159,17 +159,17 @@ int infiniteRepeatAndSelection(Engine &e)
     e.setFadesManual(true);
     const int layerIndex = e.addLayer(QStringLiteral("Endless loop"));
     const quint64 layer = e.layerId(layerIndex);
-    Engine::AnimTrack osc;
-    osc.layer = layer;
-    osc.param = QStringLiteral("opacity");
+    pxanim::Track osc;
+    osc.holder = layer;
+    osc.path = ss(QStringLiteral("opacity"));
     osc.oscillating = true;
-    osc.wave = Engine::AnimWave::Sine;
-    osc.period = 1.0;
-    osc.center = 0.5;
-    osc.amplitude = 0.3;
+    osc.oscillator.wave = pxtime::Wave::Sine;
+    osc.oscillator.period = 1.0;
+    osc.oscillator.center = 0.5;
+    osc.oscillator.amplitude = 0.3;
     Engine::Animation animation;
     animation.duration = 1.0;
-    animation.loop = Engine::AnimLoop::Loop;
+    animation.loop = pxtime::Loop::Loop;
     animation.repeat = 0; // infinite
     animation.tracks = {osc};
     const int ai = e.addAnimation(animation);
@@ -177,13 +177,13 @@ int infiniteRepeatAndSelection(Engine &e)
     Sequencer::Step step;
     step.timeline = id;
     Sequencer::Sequence first;
-    first.name = QStringLiteral("Playing sequence");
+    first.name = ss(QStringLiteral("Playing sequence"));
     first.steps = {step};
     const int firstIndex = e.sequencer().add(first);
     e.sequencer().setCurrent(firstIndex);
     if (!e.sequencer().go()) ++failures;
     Sequencer::Sequence second;
-    second.name = QStringLiteral("Selected but not playing");
+    second.name = ss(QStringLiteral("Selected but not playing"));
     const int secondIndex = e.sequencer().add(second);
     e.sequencer().setCurrent(secondIndex);
     // A selection change must not stop a parameter animation already in motion.
@@ -199,7 +199,7 @@ int infiniteRepeatAndSelection(Engine &e)
             }
         }
     }
-    if (e.animation(ai).state != Engine::AnimState::Playing ||
+    if (e.animation(ai).state != pxtime::State::Playing ||
         e.sequencer().positionOf(firstIndex) != 0 ||
         e.sequencer().current() != secondIndex) ++failures;
     e.sequencer().stopAll();
@@ -212,7 +212,7 @@ int pingPongBoundaries()
     int failures = 0;
     Engine::Animation a;
     a.duration = 1.0;
-    a.loop = Engine::AnimLoop::PingPong;
+    a.loop = pxtime::Loop::PingPong;
     a.repeat = 4;
     for (int k = 1; k <= 3; ++k) {
         const double h = 1.0 / 120.0;

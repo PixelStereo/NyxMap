@@ -23,7 +23,7 @@ int runCueLifecycleTests(Engine &engine)
     }
     auto reset = [&] {
         seq.clear(); fired.clear();
-        seq.setRecaller([&](int index, double) { fired.push_back(index); });
+        engine.setCueRecallers([&](int index, const StepFade &) { fired.push_back(index); }, nullptr);
         Sequencer::Sequence s;
         for (int i = 0; i < 3; ++i) {
             Sequencer::Step step; step.snapshot = engine.snapshot(i).id;
@@ -44,7 +44,7 @@ int runCueLifecycleTests(Engine &engine)
     reset();
     {
         auto timed = seq.sequence(0);
-        for (auto &step : timed.steps) { step.preWait = 5; step.next = Sequencer::StepContinue::AutoFollow; }
+        for (auto &step : timed.steps) { step.preWait = 5; step.next = Sequencer::Continue::AutoFollow; }
         seq.setSequence(0, timed);
         check(seq.goWithoutTiming(), "the next step without its timing is played");
         check(fired == std::vector<int>({0}) && seq.position() == 0 && !seq.anyActive(),
@@ -71,7 +71,7 @@ int runCueLifecycleTests(Engine &engine)
 
     reset();
     auto s = seq.sequence(0);
-    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::StepContinue::AutoFollow;
+    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::Continue::AutoFollow;
     s.steps[0].postWait = 1;
     seq.setSequence(0, s); seq.go();
     s = seq.sequence(0);
@@ -93,15 +93,15 @@ int runCueLifecycleTests(Engine &engine)
     check(fired == std::vector<int>({1}) && seq.position() == 0, "queued absolute cue follows its identity through reorder");
 
     reset(); s = seq.sequence(0);
-    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::StepContinue::AutoFollow;
+    s.steps[0].preWait = 1; s.steps[0].next = Sequencer::Continue::AutoFollow;
     seq.setSequence(0, s);
-    seq.setRecaller([&](int index, double) { fired.push_back(index); seq.stopAll(); });
+    engine.setCueRecallers([&](int index, const StepFade &) { fired.push_back(index); seq.stopAll(); }, nullptr);
     seq.go(); seq.advance(1); seq.advance(10);
     check(fired == std::vector<int>({0}) && !seq.anyActive(), "STOP during recall cancels its already prepared follow");
 
     reset(); s = seq.sequence(0); s.steps[0].preWait = 1; s.steps[1].preWait = 1;
     seq.setSequence(0, s); seq.go(); seq.go();
-    seq.setRecaller([&](int index, double) { fired.push_back(index); seq.stopAll(); });
+    engine.setCueRecallers([&](int index, const StepFade &) { fired.push_back(index); seq.stopAll(); }, nullptr);
     seq.advance(1);
     check(fired == std::vector<int>({0}), "STOP during first recall cancels remaining actions in the same batch");
 
@@ -133,7 +133,7 @@ int runCueLifecycleTests(Engine &engine)
         engine.setParameter(layer, "opacity", .1);
     }
     Sequencer::Step recall; recall.preset = engine.preset(pi).id; recall.preWait = .2;
-    recall.next = Sequencer::StepContinue::AutoFollow;
+    recall.next = Sequencer::Continue::AutoFollow;
     Sequencer::Step afterPreset; afterPreset.snapshot = engine.snapshot(0).id;
     s = seq.sequence(0); s.steps = {recall, afterPreset}; seq.setSequence(0, s);
     check(std::abs(seq.stepDuration(recall) - 1.0) < 1e-9, "preset action includes per-value delay and fade");
@@ -147,7 +147,7 @@ int runCueLifecycleTests(Engine &engine)
     reset();
     Sequencer::Sequence child; child.name = "Child";
     Sequencer::Step first; first.snapshot = engine.snapshot(1).id; first.preWait = .5;
-    first.next = Sequencer::StepContinue::AutoFollow; first.postWait = .2;
+    first.next = Sequencer::Continue::AutoFollow; first.postWait = .2;
     Sequencer::Step second; second.snapshot = engine.snapshot(2).id; second.preWait = .1;
     child.steps = {first, second};
     const int ci = seq.add(child);
@@ -197,7 +197,7 @@ int runCueLifecycleTests(Engine &engine)
     seq.goSequence(cycleIndex);
     check(!seq.anyActive(), "direct sequence self-calls are rejected");
 
-    seq.setRecaller(nullptr); seq.setPresetRecaller(nullptr); seq.clear(); engine.setFadesManual(false); engine.newProject();
+    engine.setCueRecallers(nullptr, nullptr); seq.clear(); engine.setFadesManual(false); engine.newProject();
 
     // Without timing: straight to the state, whatever the fade of the snapshot
     engine.newProject();
@@ -214,7 +214,7 @@ int runCueLifecycleTests(Engine &engine)
         engine.layer(engine.indexOfId(layerId))->opacity = 0.0f;
         auto &seq2 = engine.sequencer();
         seq2.clear();
-        seq2.setRecaller({});
+        engine.setCueRecallers(nullptr, nullptr);
         Sequencer::Sequence s2;
         Sequencer::Step step;
         step.snapshot = engine.snapshot(shownIndex).id;

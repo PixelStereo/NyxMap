@@ -63,7 +63,7 @@ int runXyControlTests(Engine &engine, const QString &root)
     set(.3, .4);
     engine.controlAnimation(tid, pxtime::Action::Seek, 3);
     check(near(read(0), .3) && near(read(1), .65), "disable X without stopping the grouped Y curve");
-    check(!engine.animation(ti).tracks[0].drivenParams().contains(point + "/x"), "disabled axis is not reported as driven");
+    check(!qsList(engine.animation(ti).tracks[0].drivenPaths()).contains(point + "/x"), "disabled axis is not reported as driven");
     engine.layer(li)->locked = true;
     engine.controlAnimation(tid, pxtime::Action::Seek, 4);
     check(near(read(0), .3) && near(read(1), .65), "lock rejects grouped writes");
@@ -71,9 +71,9 @@ int runXyControlTests(Engine &engine, const QString &root)
     engine.controlAnimation(tid, pxtime::Action::Stop);
 
     auto wave = engine.makeLayerAnim(layer, point, int(pxtime::Wave::Sine));
-    check(wave.tracks[0].isPoint() && near(wave.tracks[0].axes[1].phase, .25), "XY waves start a quarter cycle apart");
-    wave.tracks[0].axes[0].center = wave.tracks[0].axes[1].center = .5;
-    wave.tracks[0].axes[0].amplitude = wave.tracks[0].axes[1].amplitude = .25;
+    check(wave.tracks[0].isPoint() && near(wave.tracks[0].axes[1].oscillator.phase, .25), "XY waves start a quarter cycle apart");
+    wave.tracks[0].axes[0].oscillator.center = wave.tracks[0].axes[1].oscillator.center = .5;
+    wave.tracks[0].axes[0].oscillator.amplitude = wave.tracks[0].axes[1].oscillator.amplitude = .25;
     engine.setLayerAnim(layer, point, &wave);
     engine.controlLayerAnim(layer, point, pxtime::Action::Seek, 0);
     check(near(read(0), .5) && near(read(1), .75), "phase offset produces a two-dimensional trajectory");
@@ -81,8 +81,8 @@ int runXyControlTests(Engine &engine, const QString &root)
     check(engine.layerAnim(layer, point, &local), "read grouped local animation");
     const auto serialized = layerAnimToJson(local);
     const auto decoded = layerAnimFromJson(serialized, layer);
-    check(decoded.tracks[0].isPoint() && near(decoded.tracks[0].axes[1].phase, .25) &&
-          decoded.tracks[0].axes[1].param == point + "/y", "XY curves and phases round-trip with canonical child addresses");
+    check(decoded.tracks[0].isPoint() && near(decoded.tracks[0].axes[1].oscillator.phase, .25) &&
+          decoded.tracks[0].axes[1].path == point + "/y", "XY curves and phases round-trip with canonical child addresses");
     engine.setLayerAnim(layer, point, nullptr);
 
     Interaction mapping = Interaction::made(InteractionSource::Osc);
@@ -113,22 +113,25 @@ int runXyControlTests(Engine &engine, const QString &root)
 
     // One interaction may combine different protocols.
     mapping.source = InteractionSource::Internal;
-    mapping.sourceLayer = layer;
-    mapping.sourceParam = "opacity";
+    mapping.sourceHolder = layer;
+    mapping.sourcePath = "opacity";
     mapping.filters.clear(); // the opacity as it is
     check(engine.setInteraction(mapping), "combine Internal X with OSC Y");
     check(engine.setParameter(layer, "opacity", .7), "set internal X source");
     server.handleMessage({"/xy/vertical", "f", {250.0}});
     engine.renderFrame();
     check(near(read(0), .7) && near(read(1), .3), "different source protocols drive one XY target");
-    auto state = mapping.stateJson();
+    const QJsonArray state = engine.captureInteractions();
     mapping.xyInputs[0].oscAddress = "/xy/new-address";
     mapping.xyInputs[0].master = .1;
-    mapping.applyState(state);
+    check(engine.setInteraction(mapping), "change the Y input after the capture");
+    engine.applyInteractions(state, 0);
+    for (const Interaction &now : engine.interactions())
+        if (now.id == mapping.id) mapping = now;
     check(mapping.xyInputs[0].oscAddress == "/xy/new-address" && near(mapping.xyInputs[0].master, 1),
           "snapshot state restores Y processing without replacing its input binding");
     check(engine.setInteraction(mapping), "store independent Y settings");
-    const auto decodedMapping = Interaction::fromJson(mapping.toJson());
+    const auto decodedMapping = interactionFromJson(interactionToJson(mapping));
     check(decodedMapping.xyInputs.size() == 1 && decodedMapping.xyInputs[0].oscAddress == "/xy/new-address" &&
           decodedMapping.xyInputs[0].filters.size() == 1 && near(decodedMapping.xyInputs[0].filters[0].d, .6),
           "full mapping round-trip preserves both sources and their Remaps");
@@ -164,7 +167,7 @@ int runXyControlTests(Engine &engine, const QString &root)
     check(engine.interactions().size() == 1 && engine.interactions()[0].xyInputs.size() == 1 &&
           near(engine.interactions()[0].xyInputs[0].master, .5), "project loader restores the second input and its settings");
     engine.setInteractions({});
-    check(engine.layerAnim(layer, point, &local) && local.tracks[0].isPoint() && near(local.tracks[0].axes[1].phase, .25),
+    check(engine.layerAnim(layer, point, &local) && local.tracks[0].isPoint() && near(local.tracks[0].axes[1].oscillator.phase, .25),
           "project loader restores grouped local oscillators");
     const int restoredTimeline = engine.indexOfAnimation(tid);
     check(restoredTimeline >= 0 && engine.animation(restoredTimeline).tracks[0].isPoint(), "project loader restores grouped timeline curves");

@@ -20,7 +20,7 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     check(engine.setLayerIsf(li, root + "/../isf/generators/SolidColor.fs", &error), "load color generator");
     auto colors = engine.animatableColors(layer);
     check(std::any_of(colors.begin(), colors.end(), [](const auto &p) { return p.path == "param/color"; }), "shader color is grouped explicitly");
-    pxanim::Track color; color.layer = layer; color.param = "param/color"; color.color = true;
+    pxanim::Track color; color.holder = layer; color.path = "param/color"; color.color = true;
     pxtime::Key red{0, 0, 0}, blue{2, 0, 0}; red.rgb = {1, 0, 0}; blue.rgb = {0, 0, 1}; color.keys = {red, blue};
     Animation timeline; timeline.name = "RGB"; timeline.duration = 2; timeline.loop = pxtime::Loop::Once; timeline.tracks = {color};
     const int ti = engine.addAnimation(timeline);
@@ -78,9 +78,9 @@ int runColorAnimationTests(Engine &engine, const QString &root)
     secondAnim.tracks[0].keys = {{0, 77, 0}};
     engine.setLayerAnim(layer, second, &secondAnim);
     Animation fxTimeline; fxTimeline.name = "FX targets";
-    pxanim::Track a; a.layer = layer; a.param = first; a.keys = {{0, 11, 0}};
-    pxanim::Track b = a; b.param = second; b.keys[0].v = 77;
-    pxanim::Track opacity = a; opacity.param = "opacity"; opacity.keys[0].v = .6;
+    pxanim::Track a; a.holder = layer; a.path = ss(first); a.keys = {{0, 11, 0}};
+    pxanim::Track b = a; b.path = ss(second); b.keys[0].v = 77;
+    pxanim::Track opacity = a; opacity.path = "opacity"; opacity.keys[0].v = .6;
     fxTimeline.tracks = {a, b, opacity};
     const int fti = engine.addAnimation(fxTimeline);
     const quint64 ftid = engine.animation(fti).id;
@@ -95,7 +95,7 @@ int runColorAnimationTests(Engine &engine, const QString &root)
         check(!engine.layerAnim(layer, second, nullptr) && engine.layerAnim(layer, first, &surviving) &&
               surviving.tracks[0].keys[0].v == 77, "duplicate survivor retains its own keys at its new address");
         auto tracks = engine.animation(engine.indexOfAnimation(ftid)).tracks;
-        check(tracks.size() == 2 && tracks[0].param == first && tracks[0].keys[0].v == 77 && tracks[1].param == "opacity",
+        check(tracks.size() == 2 && tracks[0].path == first && tracks[0].keys[0].v == 77 && tracks[1].path == "opacity",
               "removed FX track is deleted, survivor is remapped, unrelated track stays");
         check(engine.layerAnim(layer, "param/color/r", nullptr), "FX removal keeps source animation");
         undo.undo();

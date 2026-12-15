@@ -46,7 +46,7 @@ int runShowControlTests(Engine &e)
           !layerTree.value("CONTENTS").toObject().value("opacity").toObject().value("CONTENTS").toObject().contains("reset"),
           "parameter defaults are published independently of their current values, with no reset address");
     e.setParameter(layer, "opacity", .2);
-    check(server.handleMessage({layerPath + "/opacity", "f", {opacityDefaults[0].toDouble()}}) &&
+    check(server.handleMessage({ss(layerPath + "/opacity"), "f", {opacityDefaults[0].toDouble()}}) &&
           e.parameterValue(layer, "opacity").toDouble() == 1, "writing the default value resets");
     // A tab is a node: the spatial, color and source parameters are under it, each a value that may hold its own nodes
     const auto top = layerTree.value("CONTENTS").toObject();
@@ -65,14 +65,14 @@ int runShowControlTests(Engine &e)
     const auto liveSize = QJsonDocument::fromJson(server.httpGet(layerPath + "/spatial/size", &sizeStatus)).object()
                               .value("DEFAULT_VALUE").toArray();
     check(liveSize.size() == 2 && liveSize[0].toDouble() == 1280 && liveSize[1].toDouble() == 720 &&
-              server.handleMessage({layerPath + "/spatial/size", "ff", {liveSize[0].toDouble(), liveSize[1].toDouble()}}) &&
+              server.handleMessage({ss(layerPath + "/spatial/size"), "ff", {liveSize[0].toDouble(), liveSize[1].toDouble()}}) &&
               e.parameterValue(layer, "size/x").toDouble() == 1280 && e.parameterValue(layer, "size/y").toDouble() == 720,
           "a tuple's default follows the current composition, read live, and writing it resets");
     e.setParameter(layer, "add/r", .3); e.setParameter(layer, "add/g", .4); e.setParameter(layer, "add/b", .5);
     const auto addDefaults = QJsonDocument::fromJson(server.httpGet(layerPath + "/color/add", &sizeStatus)).object()
                                  .value("DEFAULT_VALUE").toArray();
     check(addDefaults.size() == 3 &&
-              server.handleMessage({layerPath + "/color/add", "fff", {addDefaults[0].toDouble(), addDefaults[1].toDouble(), addDefaults[2].toDouble()}}) &&
+              server.handleMessage({ss(layerPath + "/color/add"), "fff", {addDefaults[0].toDouble(), addDefaults[1].toDouble(), addDefaults[2].toDouble()}}) &&
               e.parameterValue(layer, "add/g").toDouble() == 0,
           "color reset restores its native channels");
     {
@@ -86,21 +86,21 @@ int runShowControlTests(Engine &e)
     e.layer(e.indexOfId(layer))->name = "Renamed target";
     const quint64 replacement = e.layerId(e.addLayer("Control target", 0));
     e.setParameter(replacement, "opacity", .9);
-    check(server.handleMessage({layerPath + "/opacity", "f", {.4}}) &&
+    check(server.handleMessage({ss(layerPath + "/opacity"), "f", {.4}}) &&
           std::abs(e.parameterValue(layer, "opacity").toDouble() - .4) < 1e-6 &&
           std::abs(e.parameterValue(replacement, "opacity").toDouble() - .9) < 1e-6,
           "stable layer writes survive renaming and insertion without targeting the new name owner");
-    check(server.handleMessage({layerPath + "/locked", "T", {true}}) &&
-          !server.handleMessage({layerPath + "/opacity", "f", {.8}}) &&
-          !server.handleMessage({layerPath + "/opacity", "f", {1}}), "stable editor and reset obey layer locking");
-    check(server.handleMessage({layerPath + "/locked", "F", {false}}), "stable editor can unlock its selected layer");
+    check(server.handleMessage({ss(layerPath + "/locked"), "T", {true}}) &&
+          !server.handleMessage({ss(layerPath + "/opacity"), "f", {.8}}) &&
+          !server.handleMessage({ss(layerPath + "/opacity"), "f", {1}}), "stable editor and reset obey layer locking");
+    check(server.handleMessage({ss(layerPath + "/locked"), "F", {false}}), "stable editor can unlock its selected layer");
     e.setParameter(layer, "opacity", .2);
     Engine::Snapshot snapshot; snapshot.name = "Same name"; snapshot.layers = e.captureLayers(); snapshot.fade = 0;
     const int si = e.addSnapshot(snapshot); const quint64 sid = e.snapshot(si).id;
     Engine::Preset preset; preset.name = "Live preset"; preset.values.push_back({layer, "opacity", .7, 0, QString()});
     const int pi = e.addPreset(preset); const quint64 pid = e.preset(pi).id;
     Animation timeline; timeline.name = "Fade"; timeline.duration = 2; timeline.loop = pxtime::Loop::Once;
-    pxanim::Track track; track.layer = layer; track.param = "opacity"; track.keys = {{0, 0, 0}, {2, 1, 0}};
+    pxanim::Track track; track.holder = layer; track.path = "opacity"; track.keys = {{0, 0, 0}, {2, 1, 0}};
     timeline.tracks = {track}; const int ti = e.addAnimation(timeline); const quint64 tid = e.animation(ti).id;
     Sequencer::Sequence sequence; sequence.name = "Main";
     Sequencer::Step first, second; first.snapshot = sid; first.description = "Intro"; first.preWait = 1;
@@ -125,10 +125,10 @@ int runShowControlTests(Engine &e)
     const QString snapshotPath = QStringLiteral("/snapshot/by-id/%1/recall").arg(sid);
     e.addSnapshot(snapshot, 0); // identical labels still change the structure identity
     e.setParameter(layer, "opacity", .9);
-    check(server.handleMessage({snapshotPath, "", {}}) && std::abs(e.parameterValue(layer, "opacity").toDouble() - .2) < 1e-6,
+    check(server.handleMessage({ss(snapshotPath), "", {}}) && std::abs(e.parameterValue(layer, "opacity").toDouble() - .2) < 1e-6,
           "stable snapshot address survives insertion with an identical name");
-    check(!server.handleMessage({snapshotPath, "i", {0}}), "trigger releases do not recall a second time");
-    check(server.handleMessage({QStringLiteral("/preset/by-id/%1/recall").arg(pid), "", {}}) &&
+    check(!server.handleMessage({ss(snapshotPath), "i", {0}}), "trigger releases do not recall a second time");
+    check(server.handleMessage({ss(QStringLiteral("/preset/by-id/%1/recall").arg(pid)), "", {}}) &&
           std::abs(e.parameterValue(layer, "opacity").toDouble() - .7) < 1e-6, "stable preset recall applies the requested preset");
     const QString sequencePath = QStringLiteral("/sequence/by-id/%1").arg(qid);
     const QString oldSignature = OscNamespace(&e).signature();
@@ -136,31 +136,31 @@ int runShowControlTests(Engine &e)
     std::reverse(edited.steps.begin(), edited.steps.end()); edited.steps[0].description = "Moved preset cue";
     e.sequencer().setSequence(e.sequencer().indexOfSequence(qid), edited);
     check(OscNamespace(&e).signature() != oldSignature, "cue edits invalidate the OSCQuery catalog");
-    check(server.handleMessage({sequencePath + "/cue/go", "s", {QString::number(cueId)}}) && e.sequencer().position() == 0,
+    check(server.handleMessage({ss(sequencePath + "/cue/go"), "s", {std::to_string(cueId)}}) && e.sequencer().position() == 0,
           "cue-ID commands follow a cue after reordering");
     e.sequencer().add(Sequencer::Sequence{}, 0);
-    check(server.handleMessage({sequencePath + "/select", "", {}}) &&
+    check(server.handleMessage({ss(sequencePath + "/select"), "", {}}) &&
           e.sequencer().indexOfSequence(qid) >= 0 &&
           e.sequencer().current() == e.sequencer().indexOfSequence(qid),
           "sequence selection follows identity after insertion before it");
-    check(server.handleMessage({sequencePath + "/go", "", {}}), "stable GO advances the selected sequence");
+    check(server.handleMessage({ss(sequencePath + "/go"), "", {}}), "stable GO advances the selected sequence");
     data = get("/show/state");
     const auto values = data.value("values").toObject();
     check(values.value("/sequence/id").toString() == QString::number(qid) && values.value("/sequence/cue/current/number").toInt() == 2 &&
           values.value("/sequence/cue/current/phase") == "pre-wait", "live state includes cue roles and timing phases");
-    check(server.handleMessage({sequencePath + "/stop", "", {}}) && !e.sequencer().running(), "stable STOP cancels pending waits");
+    check(server.handleMessage({ss(sequencePath + "/stop"), "", {}}) && !e.sequencer().running(), "stable STOP cancels pending waits");
     const QString timelinePath = QStringLiteral("/timeline/by-id/%1").arg(tid);
-    check(server.handleMessage({timelinePath + "/play", "", {}}), "stable timeline transport starts playback");
+    check(server.handleMessage({ss(timelinePath + "/play"), "", {}}), "stable timeline transport starts playback");
     e.advanceFades(.5);
     const auto playing = get("/show/state").value("timelines").toArray()[0].toObject();
     check(playing.value("state") == "playing" && std::abs(playing.value("position").toDouble() - .5) < 1e-6 &&
           std::abs(playing.value("remaining").toDouble() - 1.5) < 1e-6, "timeline feedback reports position, duration and remaining time");
     e.removeAnimation(e.indexOfAnimation(tid));
-    check(!server.handleMessage({timelinePath + "/play", "", {}}), "removed timeline IDs are refused");
+    check(!server.handleMessage({ss(timelinePath + "/play"), "", {}}), "removed timeline IDs are refused");
     e.removeSnapshot(e.indexOfSnapshot(sid));
-    check(!server.handleMessage({snapshotPath, "", {}}), "removed snapshot IDs cannot launch another snapshot");
+    check(!server.handleMessage({ss(snapshotPath), "", {}}), "removed snapshot IDs cannot launch another snapshot");
     e.removeLayer(e.indexOfId(layer));
-    check(!server.handleMessage({layerPath + "/opacity", "f", {.1}}) &&
+    check(!server.handleMessage({ss(layerPath + "/opacity"), "f", {.1}}) &&
           std::abs(e.parameterValue(replacement, "opacity").toDouble() - .9) < 1e-6,
           "a deleted layer ID cannot write to a surviving layer");
     // Resizing the composition keeps every pixel, from its center; so does what was stored before

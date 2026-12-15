@@ -64,8 +64,8 @@ int runInteractionFilterTests(Engine &e)
     check(near(through({stage(InteractionFilter::Steps, 3)}, 0.3), 0.5) && near(through({stage(InteractionFilter::Steps, 3)}, 0.2), 0.0),
           "three steps: 0, 0.5, 1");
     InteractionStage inverted = stage(InteractionFilter::Curve);
-    inverted.curve.keys[0].v = 1;
-    inverted.curve.keys[1].v = 0;
+    inverted.curve[0].v = 1;
+    inverted.curve[1].v = 0;
     check(near(through({inverted}, 0.25), 0.75), "a curve");
 
     // Threshold, with its margin: no flicker around it
@@ -116,15 +116,15 @@ int runInteractionFilterTests(Engine &e)
         it.audioHigh = 200;
         it.audioSensitivity = 0.8;
         it.audioGap = 0.12;
-        const Interaction again = Interaction::fromJson(it.toJson());
+        const Interaction again = interactionFromJson(interactionToJson(it));
         check(again.audioFeature == pxs::core::interaction::AudioFeature::Hit && near(again.audioSensitivity, 0.8) && near(again.audioGap, 0.12) &&
                   near(again.audioLow, 30) && near(again.audioHigh, 200),
               "a Hit source is written and read back with its sensitivity and gap");
-        check(it.label().contains("hits"), "and named for what it hears");
-        auto junk = it.toJson();
+        check(interactionLabel(it).contains("hits"), "and named for what it hears");
+        auto junk = interactionToJson(it);
         junk["audio_sensitivity"] = 9.0;
         junk["audio_gap"] = -3.0;
-        const Interaction clamped = Interaction::fromJson(junk);
+        const Interaction clamped = interactionFromJson(junk);
         check(near(clamped.audioSensitivity, 1.0) && near(clamped.audioGap, 0.04), "a hand-edited sensitivity and gap are kept in range");
         pxs::core::interaction::Processor p;
         check(p.hit(OnsetFlux{}, it, 0.01) == 0, "a processor with no flux hears no hit");
@@ -188,7 +188,7 @@ int runInteractionFilterTests(Engine &e)
         {
             Interaction it = Interaction::made(InteractionSource::Keyboard);
             it.filters = {envelope(0.01, 0.2, 0.3, 0.4)};
-            const Interaction again = Interaction::fromJson(it.toJson());
+            const Interaction again = interactionFromJson(interactionToJson(it));
             check(again.filters == it.filters && again.filters[0].kind == InteractionFilter::Envelope &&
                       interactionFilterKey(InteractionFilter::Envelope) == "envelope" && interactionFilterFromKey("envelope") == InteractionFilter::Envelope,
                   "an envelope is written and read back");
@@ -223,13 +223,13 @@ int runInteractionFilterTests(Engine &e)
             outs.push_back(*p.step(it, 1.0 / 60));
         }
         check(outs == std::vector<double>({0, 1, 1, 0, 0}), "toggle: each press the other state");
-        it.filters.front().name = QStringLiteral("Latch the strobe");
-        const Interaction again = Interaction::fromJson(it.toJson());
-        check(again.filters == it.filters && again.filters.front().displayName() == "Latch the strobe",
+        it.filters.front().name = ss(QStringLiteral("Latch the strobe"));
+        const Interaction again = interactionFromJson(interactionToJson(it));
+        check(again.filters == it.filters && interactionStageName(again.filters.front()) == "Latch the strobe",
               "filter settings and custom label are written and read back");
         Interaction r = it;
         r.filters = {InteractionStage::remap(-2, 5, 10, 20)};
-        const Interaction back = Interaction::fromJson(r.toJson());
+        const Interaction back = interactionFromJson(interactionToJson(r));
         check(back.filters.size() == 1 && near(back.filters[0].a, -2) && near(back.filters[0].b, 5) && near(back.filters[0].c, 10) &&
                   near(back.filters[0].d, 20), "a Remap's four ends written and read back");
     }
@@ -239,20 +239,20 @@ int runInteractionFilterTests(Engine &e)
     e.setFadesManual(true);
     Interaction it = Interaction::made(InteractionSource::Osc);
     it.oscAddress = "/f";
-    it.param = "opacity";
+    it.path = "opacity";
     it.filters = {stage(InteractionFilter::Math, 0.5, 0, MathOp::Multiply), stage(InteractionFilter::Clamp, 0, 1)};
     const quint64 id = e.addInteraction(it);
     const QString prefix = QStringLiteral("interaction/%1/").arg(id);
     ParamInfo info;
-    check(e.parameterInfo(0, prefix + "filters/1/a", &info) && info.label.contains("Math") && e.parameterInfo(0, prefix + "filters/2/b", &info) &&
+    check(e.parameterInfo(0, prefix + "filters/1/a", &info) && qs(info.label).contains("Math") && e.parameterInfo(0, prefix + "filters/2/b", &info) &&
               !e.parameterInfo(0, prefix + "filters/1/b", nullptr) && e.parameterInfo(0, prefix + "filters/2/enable", nullptr),
           "each filter's settings as values");
     check(e.setParameter(0, prefix + "filters/1/a", 0.25) && near(e.interactions().back().filters[0].a, 0.25), "a setting written");
-    const QString chain = QString::fromUtf8(QJsonDocument(Interaction::filtersToJson({stage(InteractionFilter::Steps, 5)})).toJson(QJsonDocument::Compact));
+    const QString chain = QString::fromUtf8(QJsonDocument(interactionFiltersToJson({stage(InteractionFilter::Steps, 5)})).toJson(QJsonDocument::Compact));
     check(e.setParameter(0, prefix + "filters", chain) && e.interactions().back().filters.size() == 1 &&
               e.interactions().back().filters[0].kind == InteractionFilter::Steps,
           "the list set at once");
-    check(e.parameterInfo(0, prefix + "filters/1/a", &info) && info.label.contains("Steps") && !e.parameterInfo(0, prefix + "filters/2/a", nullptr),
+    check(e.parameterInfo(0, prefix + "filters/1/a", &info) && qs(info.label).contains("Steps") && !e.parameterInfo(0, prefix + "filters/2/a", nullptr),
           "its values made again");
 
     // A snapshot holds the list and each filter's values, and puts them back
@@ -278,10 +278,10 @@ int runInteractionFilterTests(Engine &e)
         envelope.name = "Hit shape";
         envelope.kind = ShowControl::Kind::Adsr;
         const quint64 control = e.addControl(envelope);
-        const QString key = e.control(control)->key;
+        const QString key = qs(e.control(control)->key);
         Interaction it = Interaction::made(InteractionSource::Keyboard);
         InteractionStage linked = InteractionStage::made(InteractionFilter::Envelope);
-        linked.adsrControl = key;
+        linked.adsrControl = ss(key);
         it.filters = {linked};
         const quint64 id = e.addInteraction(it);
         e.setControlAdsr(control, {0.25, 0.5, 0.4, 1.5});
@@ -290,7 +290,7 @@ int runInteractionFilterTests(Engine &e)
         for (const Interaction &x : e.interactions())
             if (x.id == id) seen = x.filters.front();
         check(near(seen.a, 0.25) && near(seen.b, 0.5) && near(seen.c, 0.4) && near(seen.d, 1.5), "an Envelope takes Attack, Decay, Sustain and Release from its ADSR control");
-        const InteractionStage again = InteractionStage::fromJson(seen.toJson());
+        const InteractionStage again = interactionStageFromJson(interactionStageToJson(seen));
         check(again.adsrControl == key, "and the link is saved");
         e.setControlAdsr(control, {0.1, 0.2, 0.9, 0.3});
         e.renderFrame();
@@ -337,7 +337,7 @@ int runInteractionFilterTests(Engine &e)
         check(near(e.parameterValue(layerId, "opacity").toDouble(), 0.8, 1e-6) && near(e.control(control)->value, 0.8, 1e-6), "the control sets the parameter itself");
         ParamInfo info;
         check(e.parameterInfo(layerId, "opacity", &info) && near(e.control(control)->min, info.min) && near(e.control(control)->max, info.max), "its range is the parameter's");
-        check(!e.parameterInfo(0, "control/" + e.control(control)->key, &info), "it has no address of its own");
+        check(!e.parameterInfo(0, "control/" + qs(e.control(control)->key), &info), "it has no address of its own");
         // several views of one parameter agree
         const quint64 second = e.addControlForParameter(layerId, "opacity", 0);
         e.setControlValue(second, 0.1);

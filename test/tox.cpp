@@ -87,7 +87,7 @@ int runToxTests(Engine &e, const QString &tmp)
     // Press/release events in one render batch must not erase trigger edges.
     for (auto kind : {InteractionSource::Osc, InteractionSource::Midi, InteractionSource::Keyboard}) {
         Interaction trigger = Interaction::made(kind);
-        trigger.layer = id; trigger.param = "tox/reload"; trigger.oscAddress = "/reload"; trigger.key = "R";
+        trigger.holder = id; trigger.path = "tox/reload"; trigger.oscAddress = "/reload"; trigger.key = "R";
         trigger.midiMessage = MidiMessageKind::ProgramChange; trigger.midiNumber = 7;
         trigger.takeover = Takeover::Jump;
         e.setInteractions({trigger});
