@@ -522,8 +522,17 @@ std::vector<QPointF> MappingView::outline(const Mapping &m, int steps) const
     return pts;
 }
 
-void MappingView::initialize(QRhiCommandBuffer *) { m_draw.initialize(rhi(), renderTarget()); }
-void MappingView::releaseResources() { m_draw.release(); }
+// The GPU's resources go when the window is hidden or covered; the picture on them goes too: send it again at the next frame
+void MappingView::initialize(QRhiCommandBuffer *)
+{
+    m_pictureKey = 0;
+    m_draw.initialize(rhi(), renderTarget());
+}
+void MappingView::releaseResources()
+{
+    m_pictureKey = 0;
+    m_draw.release();
+}
 
 void MappingView::render(QRhiCommandBuffer *cb)
 {

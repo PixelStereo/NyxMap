@@ -151,3 +151,29 @@ void AudioEffectsHost::setEffectValue(int row, int field, double value)
     if (key.isEmpty()) return;
     m_edits.setValue(fieldAddress(fx->id(), key), value, QStringLiteral("Change Audio FX parameter"));
 }
+
+// Copy: the chain's own saved form of each effect (its kind, file, switch, dry / wet and values)
+QJsonArray AudioEffectsHost::exportEffects(const std::vector<int> &rows) const
+{
+    const auto state = m_edits.state();
+    QJsonArray out;
+    for (int row : rows)
+        if (row >= 0 && row < state.size()) out.append(state[row]);
+    return out;
+}
+
+// Paste: new effects (their ids made again, so that they are no copy of the ones they come from), as one undo step
+bool AudioEffectsHost::importEffects(const QJsonArray &entries, int at)
+{
+    if (m_edits.locked() || entries.isEmpty()) return false;
+    auto next = m_edits.state();
+    if (next.size() + entries.size() > qsizetype(pxs::faust::Chain::maxEffects)) return false;
+    at = std::clamp(at, 0, int(next.size()));
+    for (const auto &entry : entries) {
+        if (!entry.isObject()) return false;
+        auto object = entry.toObject();
+        object.remove(QStringLiteral("id"));
+        next.insert(at++, object);
+    }
+    return m_edits.replace(next, QStringLiteral("Paste Audio FX"));
+}

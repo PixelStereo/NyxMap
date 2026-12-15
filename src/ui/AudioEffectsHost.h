@@ -38,6 +38,8 @@ public:
     void moveEffect(int row, int target) override;
     void setEffectEnabled(int row, bool enabled) override;
     void setEffectValue(int row, int field, double value) override;
+    QJsonArray exportEffects(const std::vector<int> &rows) const override;
+    bool importEffects(const QJsonArray &entries, int at) override;
 
 private:
     Engine *m_engine;

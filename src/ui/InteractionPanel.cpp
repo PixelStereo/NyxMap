@@ -1618,7 +1618,8 @@ void InteractionPanel::rebuildSettings()
     // The chain of filters of one interaction: pxs's editor (cards to fold, rename, set and drag; a curve, an envelope in the hand;
     // a bar for what comes in and one for what goes out). An edit goes to the undo stack as one step, a drag's as one in all.
     const auto filterStack = [&](const Interaction &it, const EditFn &change, const QString &title, bool live, bool common,
-                                 double srcLo, double srcHi, double tgtLo, double tgtHi) {
+                                 double srcLo, double srcHi, double tgtLo, double tgtHi, const QString &otherSide = QString(),
+                                 const std::function<void(std::vector<int>)> &moveOther = {}) {
         using pxs::filterview::FilterEditor;
         auto *editor = new FilterEditor;
         editor->setObjectName(common ? QStringLiteral("sharedFilters") : QStringLiteral("filters"));
@@ -1627,6 +1628,7 @@ void InteractionPanel::rebuildSettings()
         signal.title = title;
         signal.tooltip = QStringLiteral("Applied one after the other, from the top, between the source range and the master level");
         signal.unfolded = true; // the settings of each filter are shown
+        signal.otherSide = otherSide;
         signal.lo = srcLo;
         signal.hi = srcHi;
         signal.targetLo = tgtLo;
@@ -1672,6 +1674,8 @@ void InteractionPanel::rebuildSettings()
         connect(editor, &FilterEditor::chainEdited, this, [change](const pxs::filterview::FilterChain &chain, const QString &text, const QString &merge) {
             change(text, [chain](Interaction &x) { x.filters = chain; }, merge);
         });
+        if (moveOther)
+            connect(editor, &FilterEditor::moveToOtherSideRequested, this, [moveOther](const std::vector<int> &indices) { moveOther(indices); });
         if (live) m_filterEditor = editor;
         return editor;
     };
@@ -1683,6 +1687,7 @@ void InteractionPanel::rebuildSettings()
     };
     auto graph = m_engine->interactionGraph();
     std::vector<quint64> targets{0};
+    std::function<void(bool toTarget, std::vector<int> indices)> moveFilters; // made with the shared filters (none: an XY interaction)
     if (root.xyInputs.empty()) {
         QSet<quint64> reachable;
         for (const auto &node : graph.nodes)
@@ -1696,6 +1701,48 @@ void InteractionPanel::rebuildSettings()
         for (const auto &node : graph.nodes)
             if (node.kind == InteractionGraph::Kind::Destination && reachable.contains(node.id)) targets.push_back(node.id);
 
+        // The selected filters of one chain go to the other: out of the shared ones (before all the targets) they open the shown
+        // target's chain, out of the target's they close the shared ones, so a filter at the border keeps its place in the signal's
+        // way. Both chains change in one undo step.
+        moveFilters = [this, id, targets, saveTargets](bool toTarget, std::vector<int> indices) {
+            QTimer::singleShot(0, this, [this, id, targets, saveTargets, toTarget, indices = std::move(indices)] {
+                const auto shown = std::find(targets.begin(), targets.end(), m_targetTab);
+                const quint64 extra = shown == targets.end() ? 0 : *shown;
+                const auto take = [&indices](std::vector<InteractionStage> &chain) {
+                    std::vector<InteractionStage> taken, kept;
+                    for (size_t k = 0; k < chain.size(); ++k)
+                        (std::find(indices.begin(), indices.end(), int(k)) != indices.end() ? taken : kept).push_back(chain[k]);
+                    chain = std::move(kept);
+                    return taken;
+                };
+                const auto put = [toTarget](std::vector<InteractionStage> &chain, const std::vector<InteractionStage> &taken) {
+                    chain.insert(toTarget ? chain.begin() : chain.end(), taken.begin(), taken.end());
+                };
+                const QString text = toTarget ? QStringLiteral("Move Filters to Target") : QStringLiteral("Move Filters to Shared");
+                for (Interaction x : m_engine->interactions()) {
+                    if (x.id != id) continue;
+                    if (!extra) {
+                        auto taken = take(toTarget ? x.sharedFilters : x.filters);
+                        if (taken.empty()) return;
+                        put(toTarget ? x.filters : x.sharedFilters, taken);
+                        commit(x, text);
+                    } else {
+                        auto routes = m_engine->interactionGraph();
+                        auto node = std::find_if(routes.nodes.begin(), routes.nodes.end(), [extra](const auto &n) { return n.id == extra; });
+                        if (node == routes.nodes.end()) return;
+                        auto taken = take(toTarget ? x.sharedFilters : node->settings.filters);
+                        if (taken.empty()) return;
+                        put(toTarget ? node->settings.filters : x.sharedFilters, taken);
+                        m_undo->beginMacro(text);
+                        commit(x, text);
+                        saveTargets(std::move(routes), text);
+                        m_undo->endMacro();
+                    }
+                    break;
+                }
+                rebuildSettings();
+            });
+        };
         Interaction settings;
         settings.filters = root.sharedFilters;
         const EditFn editShared = [editRoot](const QString &text, const auto &fn, const QString &merge) {
@@ -1707,7 +1754,8 @@ void InteractionPanel::rebuildSettings()
             }, merge.isEmpty() ? merge : QStringLiteral("shared/") + merge);
         };
         m_settingsLayout->addWidget(filterStack(settings, editShared, QStringLiteral("Shared filters · before all targets"),
-                                               false, true, srcLo, srcHi, srcLo, srcHi));
+                                               false, true, srcLo, srcHi, srcLo, srcHi, QStringLiteral("Move to Target filters"),
+                                               [moveFilters](std::vector<int> indices) { moveFilters(true, std::move(indices)); }));
     }
     const auto selectedTarget = std::find(targets.begin(), targets.end(), m_targetTab);
     const int active = selectedTarget == targets.end() ? 0 : int(selectedTarget - targets.begin());
@@ -1922,7 +1970,10 @@ void InteractionPanel::rebuildSettings()
     });
 
     form->addRow(filterStack(it, editTarget, QStringLiteral("Target filters"), !extraTarget, false,
-                             srcLo, srcHi, targetRange.first, targetRange.second));
+                             srcLo, srcHi, targetRange.first, targetRange.second,
+                             moveFilters ? QStringLiteral("Move to Shared filters") : QString(),
+                             moveFilters ? std::function<void(std::vector<int>)>([moveFilters](std::vector<int> indices) { moveFilters(false, std::move(indices)); })
+                                         : std::function<void(std::vector<int>)>()));
     m_settingsLayout->addStretch();
 }
 

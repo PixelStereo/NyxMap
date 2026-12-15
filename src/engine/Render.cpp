@@ -1097,7 +1097,9 @@ void Engine::frame(double dt)
                 std::lock_guard<std::mutex> lk(m_previewMutex);
                 m_previewImages = std::move(images);
                 m_previewImageIds = ids;
-                m_compositionImage = std::move(composition);
+                // Read back only while the mapping view asks (it paints); when it stops (the window is not in front, a screenshot…) the
+                // last picture stays, instead of an empty one that would blank the view until the next readback
+                if (!composition.isNull()) m_compositionImage = std::move(composition);
             }
             if (sourcePreviewDue && !sourcePreviewGiven) { // the layer has no picture: nothing to show
                 std::lock_guard<std::mutex> lk(m_previewMutex);
