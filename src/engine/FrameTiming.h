@@ -118,3 +118,5 @@ private:
     std::array<std::atomic<qint64>, InputCount> m_pending{{std::atomic<qint64>{-1}, std::atomic<qint64>{-1}}};
     std::array<std::atomic<quint64>, InputCount> m_inputCount{{std::atomic<quint64>{0}, std::atomic<quint64>{0}}};
 };
+
+QJsonObject histogramJson(const FrameTiming::Histogram &histogram); // {"count", "mean_ms", "p50_ms"…}

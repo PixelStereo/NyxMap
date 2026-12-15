@@ -131,12 +131,12 @@ bool Engine::timeHasDriver(const Layer &l) const
 {
     if (l.animsEnabled)
         for (const Animation &a : l.anims)
-            if (!a.tracks.empty() && a.tracks.front().drives(QStringLiteral("time"))) return true;
+            if (!a.tracks.empty() && a.tracks.front().drives(ss(QStringLiteral("time")))) return true;
     for (const Animation &a : m_animations)
         for (const pxanim::Track &t : a.tracks)
-            if (t.holder == l.id && t.drives(QStringLiteral("time"))) return true;
+            if (t.holder == l.id && t.drives(ss(QStringLiteral("time")))) return true;
     for (const Interaction &it : m_interactions)
-        if (it.enabled && it.holder == l.id && it.drives(QStringLiteral("time"))) return true;
+        if (it.enabled && it.holder == l.id && it.drives(ss(QStringLiteral("time")))) return true;
     return false;
 }
 
@@ -305,7 +305,7 @@ std::vector<Engine::LayerUse> Engine::layerUses(quint64 id) const
         return std::any_of(it.xyInputs.begin(), it.xyInputs.end(), involves);
     };
     for (const Interaction &it : m_interactions)
-        if (involves(it)) other(QStringLiteral("interaction “%1”").arg(it.label()));
+        if (involves(it)) other(QStringLiteral("interaction “%1”").arg(interactionLabel(it)));
     for (const Animation &a : m_animations)
         if (std::any_of(a.tracks.begin(), a.tracks.end(), [&](const pxanim::Track &t) { return t.holder == id; })) other(QStringLiteral("timeline “%1”").arg(a.name));
     for (const Preset &p : m_presets)
@@ -944,15 +944,15 @@ void Engine::frame(double dt)
     RhiTarget::setWorkingFormat(effectiveRender().depth >= 10 ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8); // the 10-bit precision
     markNeeded();
     for (auto &l : m_layers) updateSource(*l, dt);
-    if (ChangeFeed::listening() && m_beatClock.running() && m_frameStampNs - m_clockFedNs >= 100'000'000) { // the beat goes on moving
+    if (pxs::changeFeed().listening() && m_beatClock.running() && m_frameStampNs - m_clockFedNs >= 100'000'000) { // the beat goes on moving
         m_clockFedNs = m_frameStampNs;
-        ChangeFeed::address(QStringLiteral("/clock"));
+        pxs::changeFeed().address("/clock");
     }
-    if (ChangeFeed::listening()) { // a playhead goes on moving: its feedback is told ten times a second, only while it plays
+    if (pxs::changeFeed().listening()) { // a playhead goes on moving: its feedback is told ten times a second, only while it plays
         for (auto &l : m_layers)
             if (l->playing && l->hasTransport() && m_frameStampNs - l->timeFedNs >= 100'000'000) {
                 l->timeFedNs = m_frameStampNs;
-                ChangeFeed::parameter(l->id, QStringLiteral("time"));
+                pxs::changeFeed().parameter(l->id, "time");
             }
     }
     for (auto &[id, t] : m_transitions) updateSource(*t->from, dt); // the outgoing sources play on

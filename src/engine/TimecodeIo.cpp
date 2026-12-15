@@ -197,7 +197,7 @@ TimecodeIo::TimecodeIo(TimecodeClock *clock, const TimecodeSettings &s) : d(std:
         }
         break;
     }
-    case Src::Mtc:
+    case Src::Mtc: {
         d->mtcIn = std::make_unique<pxs::midi::Input>();
         std::string midiError;
         if (d->mtcIn->open(ss(s.input), [this](const uint8_t *m, size_t n) {
@@ -210,6 +210,7 @@ TimecodeIo::TimecodeIo(TimecodeClock *clock, const TimecodeSettings &s) : d(std:
             d->mtcIn.reset();
         }
         break;
+    }
     case Src::AtcNdi: d->startNdiIn(); break;
     case Src::AtcDeckLink:
         d->deckLinkIn = decklink::openInput(s.input, [clock](const pxs::av::decklink::InputFrame &frame) {

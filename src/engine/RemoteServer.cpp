@@ -16,30 +16,35 @@ class EngineBackend final : public pxs::controls::Backend
 {
 public:
     explicit EngineBackend(Engine *engine) : m_e(engine) {}
-    std::vector<pxs::controls::Control> controls() const override { return m_e->controls(); }
-    std::optional<pxs::controls::Control> control(quint64 id) const override { return m_e->control(id); }
-    quint64 revision() const override { return m_e->controlsRevision(); }
-    QString title() const override
+    std::vector<ShowControl> controls() const override { return m_e->controls(); }
+    std::optional<ShowControl> control(std::uint64_t id) const override { return m_e->control(id); }
+    std::uint64_t revision() const override { return m_e->controlsRevision(); }
+    std::string title() const override
     {
         const QString name = QFileInfo(m_e->projectPath()).completeBaseName();
-        return name.isEmpty() ? QStringLiteral("NyxMap") : name;
+        return ss(name.isEmpty() ? QStringLiteral("NyxMap") : name);
     }
-    bool setValue(quint64 id, double v) override { return m_e->setControlValue(id, v); }
-    bool setPoint(quint64 id, double x, double y) override { return m_e->setControlPoint(id, x, y); }
-    bool setPoints(quint64 id, const std::vector<double> &xy) override { return m_e->setControlPoints(id, xy); }
-    bool setMulti(quint64 id, const std::vector<double> &v) override { return m_e->setControlMulti(id, v); }
-    bool setAdsr(quint64 id, const std::array<double, 4> &v) override { return m_e->setControlAdsr(id, v); }
-    bool setColor(quint64 id, double r, double g, double b) override { return m_e->setControlColor(id, r, g, b); }
-    bool setLayouts(const QHash<quint64, std::array<int, 4>> &places) override { return m_e->setControlLayouts(places); }
-    bool update(quint64 id, const pxs::controls::Control &changed) override { return m_e->updateControl(id, changed); }
-    quint64 add(const pxs::controls::Control &control) override { return m_e->addControl(control); }
-    bool restore(const std::vector<pxs::controls::Control> &controls) override
+    bool setValue(std::uint64_t id, double v) override { return m_e->setControlValue(id, v); }
+    bool setPoint(std::uint64_t id, double x, double y) override { return m_e->setControlPoint(id, x, y); }
+    bool setPoints(std::uint64_t id, const std::vector<double> &xy) override { return m_e->setControlPoints(id, xy); }
+    bool setMulti(std::uint64_t id, const std::vector<double> &v) override { return m_e->setControlMulti(id, v); }
+    bool setAdsr(std::uint64_t id, const std::array<double, 4> &v) override { return m_e->setControlAdsr(id, v); }
+    bool setColor(std::uint64_t id, double r, double g, double b) override { return m_e->setControlColor(id, r, g, b); }
+    bool setLayouts(const std::unordered_map<std::uint64_t, std::array<int, 4>> &places) override
+    {
+        QHash<quint64, std::array<int, 4>> out;
+        for (const auto &[id, place] : places) out.insert(id, place);
+        return m_e->setControlLayouts(out);
+    }
+    bool update(std::uint64_t id, const ShowControl &changed) override { return m_e->updateControl(id, changed); }
+    std::uint64_t add(const ShowControl &control) override { return m_e->addControl(control); }
+    bool restore(const std::vector<ShowControl> &controls) override
     {
         QJsonArray state;
-        for (const auto &control : controls) state.append(control.toJson());
+        for (const ShowControl &control : controls) state.append(pxs::convert::jsonObjectFromText(control.toJson()));
         return m_e->setControlsJson(state);
     }
-    bool remove(quint64 id) override { return m_e->removeControl(id); }
+    bool remove(std::uint64_t id) override { return m_e->removeControl(id); }
 
 private:
     Engine *m_e;
@@ -88,7 +93,7 @@ bool RemoteServer::servePage(const QString &path, QByteArray *html, QByteArray *
     return true;
 }
 
-bool RemoteServer::message(QTcpSocket *client, const QString &type, const QJsonObject &o)
+bool RemoteServer::message(pxs::controls::ClientId client, const QString &type, const QJsonObject &o)
 {
     onDesk(client, type, o);
     return true;
@@ -96,9 +101,9 @@ bool RemoteServer::message(QTcpSocket *client, const QString &type, const QJsonO
 
 void RemoteServer::tick() { pushDesk(); }
 
-void RemoteServer::clientGone(QTcpSocket *client) { m_desks.remove(client); }
+void RemoteServer::clientGone(pxs::controls::ClientId client) { m_desks.remove(client); }
 
-void RemoteServer::onDesk(QTcpSocket *client, const QString &type, const QJsonObject &o)
+void RemoteServer::onDesk(pxs::controls::ClientId client, const QString &type, const QJsonObject &o)
 {
     Desk &c = m_desks[client];
     const QLatin1String layerRoot("/show/layer/by-id/");
@@ -130,11 +135,11 @@ void RemoteServer::onDesk(QTcpSocket *client, const QString &type, const QJsonOb
         const OscNode *node = m_ns.node(path);
         if (!node || !node->set || !(node->access & 2)) return;
         const QJsonArray args = o.value("args").toArray();
-        const bool trigger = node->type == QLatin1String("N");
+        const bool trigger = node->type == "N";
         if (!trigger && args.size() != static_cast<qsizetype>(node->type.size())) return;
         QVariantList values;
         for (int k = 0; !trigger && k < args.size(); ++k) {
-            const QChar tag = node->type[k];
+            const QChar tag = QLatin1Char(node->type[std::size_t(k)]);
             const QJsonValue v = args[k];
             if (tag == QLatin1Char('s')) {
                 if (!v.isString()) return;
@@ -161,7 +166,7 @@ void RemoteServer::pushDesk()
     const bool slow = m_tick % 10 == 0;
     if (slow) catalog = QJsonDocument(showdesk::catalog(m_e)).toJson(QJsonDocument::Compact);
     QString signature;
-    for (QTcpSocket *client : websockets()) {
+    for (const pxs::controls::ClientId client : websockets()) {
         const auto found = m_desks.find(client);
         if (found == m_desks.end() || !found->desk) continue;
         Desk &c = *found;

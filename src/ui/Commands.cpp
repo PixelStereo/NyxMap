@@ -188,7 +188,7 @@ void SetLayerProp::apply(const QVariant &v)
     case ColorMask:
     case Matte: break;
     }
-    ChangeFeed::layer(m_layer); // its name, flags: the OSC feedback
+    pxs::changeFeed().layer(m_layer); // its name, flags: the OSC feedback
 }
 
 bool SetLayerProp::mergeWith(const QUndoCommand *other)

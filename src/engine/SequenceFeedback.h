@@ -43,7 +43,7 @@
 class Engine;
 class QUdpSocket;
 
-class SequenceFeedback : public QObject, public ChangeFeed::Observer
+class SequenceFeedback : public QObject, public pxs::core::ChangeFeed::Observer
 {
     Q_OBJECT
 public:
@@ -72,9 +72,10 @@ signals:
 
 public:
     // ChangeFeed::Observer: any thread, the engine's lock often held; they note it and return, the main thread reads it
-    void parameterWritten(quint64 holder, const QString &path) override;
-    void layerChanged(quint64 layer) override;
-    void addressChanged(const QString &address) override;
+    void parameterWritten(std::uint64_t holder, std::string_view path) override;
+    void layerChanged(std::uint64_t layer) override;
+    void addressChanged(std::string_view address) override;
+
 
 private:
     void tick();                // the sequence's times, while a step is on its way

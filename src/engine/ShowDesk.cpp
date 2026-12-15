@@ -38,14 +38,15 @@ QJsonObject catalog(Engine *e)
     }
     for (int k = 0; k < e->animationCount(); ++k) {
         const auto value = e->animation(k);
-        auto entry = item(value.id, k, value.name);
+        auto entry = item(value.id, k, qs(value.name));
         entry["duration"] = value.duration;
         timelines.append(entry);
     }
-    auto &sq = e->sequencer();
-    for (int k = 0; k < sq.count(); ++k) {
-        const auto value = sq.sequence(k);
-        auto entry = item(sq.sequenceId(k), k, value.name);
+    const auto view = e->sequences(); // (asked from the remote control's thread)
+    for (int k = 0; k < view->count(); ++k) {
+        const SequencesView::Item &shown = view->items[std::size_t(k)];
+        const auto &value = shown.sequence;
+        auto entry = item(shown.id, k, qs(value.name));
         entry["loop"] = value.loop;
         entry["edit_mode"] = value.editMode;
         QJsonArray cues;
@@ -58,14 +59,14 @@ QJsonObject catalog(Engine *e)
                 kind = "group";
                 targetName = QStringLiteral("%1 actions").arg(step.actions.size());
             } else if (step.sequence) {
-                kind = "sequence"; target = step.sequence; index = sq.indexOfSequence(target);
-                if (index >= 0) targetName = sq.sequence(index).name;
+                kind = "sequence"; target = step.sequence; index = view->indexOf(target);
+                if (index >= 0) targetName = qs(view->items[std::size_t(index)].sequence.name);
             } else if (step.preset) {
                 kind = "preset"; target = step.preset; index = e->indexOfPreset(target);
                 if (index >= 0) targetName = e->preset(index).name;
             } else if (step.timeline) {
                 kind = "timeline"; target = step.timeline; index = e->indexOfAnimation(target);
-                if (index >= 0) targetName = e->animation(index).name;
+                if (index >= 0) targetName = qs(e->animation(index).name);
             } else if (step.snapshot) {
                 kind = "snapshot"; target = step.snapshot; index = e->indexOfSnapshot(target);
                 if (index >= 0) targetName = e->snapshot(index).name;
@@ -74,14 +75,14 @@ QJsonObject catalog(Engine *e)
             if (!step.actions.empty()) {
                 QJsonArray actions;
                 for (const auto &action : step.actions)
-                    actions.append(Sequencer::stepToJson(action));
+                    actions.append(pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(action)));
                 cue["actions"] = actions;
             }
-            cue["description"] = step.description;
+            cue["description"] = qs(step.description);
             cue["target_type"] = kind; cue["target_id"] = idText(target); cue["missing"] = target && index < 0;
             cue["prewait"] = step.preWait; cue["postwait"] = step.postWait;
-            cue["action_duration"] = finiteTime(sq.stepDuration(step));
-            cue["continue"] = step.next == Sequencer::StepContinue::AutoFollow ? "auto" : "wait";
+            cue["action_duration"] = finiteTime(n < shown.durations.size() ? shown.durations[n] : 0.0);
+            cue["continue"] = step.next == Sequencer::Continue::AutoFollow ? "auto" : "wait";
             cues.append(cue);
         }
         entry["cues"] = cues;
@@ -95,11 +96,11 @@ QJsonObject state(Engine *e)
     Engine::Lock lock(&e->mutex());
     QJsonObject values;
     for (const auto &message : SequenceFeedback::stateFor(e)) {
-        if (message.address == QLatin1String("/sequence/modified")) continue; // GUI-only edit indicator
-        values[message.address] = QJsonValue::fromVariant(message.args.value(0));
+        if (message.address == "/sequence/modified") continue; // GUI-only edit indicator
+        values[qs(message.address)] = QJsonValue::fromVariant(oscArguments(message).value(0));
     }
-    auto &sq = e->sequencer();
-    values["/sequence/id"] = idText(sq.sequenceId(sq.current()));
+    const auto view = e->sequences();
+    values["/sequence/id"] = idText(view->current >= 0 && view->current < view->count() ? view->items[std::size_t(view->current)].id : 0);
     values["/composition/pause"] = e->paused();
     values["/composition/blackout"] = e->blackout();
     values["/composition/speed"] = e->compositionSpeed();
@@ -114,32 +115,46 @@ QJsonObject state(Engine *e)
             {"progress", a.duration > 0 ? std::clamp(a.position / a.duration, 0.0, 1.0) : 0},
             {"pass", a.pass}, {"speed", a.speed}});
     }
-    for (int k = 0; k < sq.count(); ++k)
-        sequences.append(QJsonObject{{"id", idText(sq.sequenceId(k))}, {"active", sq.active(k)}});
+    for (const SequencesView::Item &shown : view->items)
+        sequences.append(QJsonObject{{"id", idText(shown.id)}, {"active", shown.active}});
     return {{"version", 1}, {"values", values}, {"timelines", timelines}, {"sequences", sequences}};
 }
 
 bool command(Engine *e, const QJsonObject &o)
 {
     const QString c = o.value("c").toString();
-    auto &sq = e->sequencer();
+    // The sequencer is the engine thread's: a command is checked against the copy, then posted there
     if (c == QLatin1String("stop_all")) {
-        sq.stopAll();
+        e->onSequencer([](auto &sq) { sq.stopAll(); });
         return true;
     }
-    if (c == QLatin1String("go")) return sq.goById(idOf(o, "id"));
-    if (c == QLatin1String("back")) return sq.backById(idOf(o, "id"));
-    if (c == QLatin1String("stop")) return sq.stopById(idOf(o, "id"));
-    if (c == QLatin1String("select")) return sq.selectById(idOf(o, "id"));
-    if (c == QLatin1String("cue")) return sq.cueById(idOf(o, "id"), idOf(o, "cue"));
+    if (c == QLatin1String("go") || c == QLatin1String("back") || c == QLatin1String("stop") || c == QLatin1String("select") ||
+        c == QLatin1String("cue")) {
+        const quint64 id = idOf(o, "id");
+        const auto view = e->sequences();
+        const int k = view->indexOf(id);
+        if (k < 0) return false;
+        const quint64 cue = c == QLatin1String("cue") ? idOf(o, "cue") : 0;
+        if (c == QLatin1String("cue")) {
+            const auto &steps = view->items[std::size_t(k)].sequence.steps;
+            if (std::none_of(steps.begin(), steps.end(), [cue](const auto &step) { return step.runtimeId == cue; })) return false;
+        }
+        e->onSequencer([c, id, cue](auto &sq) {
+            if (c == QLatin1String("go")) sq.goById(id);
+            else if (c == QLatin1String("back")) sq.backById(id);
+            else if (c == QLatin1String("stop")) sq.stopById(id);
+            else if (c == QLatin1String("select")) sq.selectById(id);
+            else sq.cueById(id, cue);
+        });
+        return true;
+    }
     if (c == QLatin1String("snapshot")) {
         const quint64 id = idOf(o, "id");
-        if (sq.requestSnapshot(id)) return true;
-        const int index = e->indexOfSnapshot(id);
-        if (index < 0) return false;
-        e->recallSnapshot(index);
+        if (e->indexOfSnapshot(id) < 0) return false;
+        e->onSequencer([id](auto &sq) { sq.requestSnapshot(id); });
         return true;
     }
+
     if (c == QLatin1String("preset")) {
         const int index = e->indexOfPreset(idOf(o, "id"));
         if (index < 0) return false;

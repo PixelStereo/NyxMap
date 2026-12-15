@@ -291,7 +291,7 @@ void StoredContent::merge(Engine::Preset &preset, const Engine::Preset &added)
     for (const auto &a : added.animations) {
         if (a.tracks.empty())
             continue;
-        remove(preset, {{a.tracks.front().holder, "@animation/" + a.tracks.front().path}});
+        remove(preset, {{a.tracks.front().holder, "@animation/" + qs(a.tracks.front().path)}});
         preset.animations.push_back(a);
     }
     for (const auto &i : added.interactions) {
@@ -400,8 +400,8 @@ Engine::Snapshot StoredContent::fromPreset(const Engine::Preset &preset)
         Selection selection{Owner::Interaction, QString::number(i.id), {}};
         auto row = object(out, selection);
         row["id"] = QString::number(i.id);
-        row["name"] = i.name;
-        row["definition"] = i.toJson();
+        row["name"] = qs(i.name);
+        row["definition"] = interactionToJson(i);
         put(out, selection, row);
     }
     return out;
@@ -475,7 +475,7 @@ Engine::Preset StoredContent::toPreset(const Engine::Snapshot &snapshot)
                 params["enable"] = row.value("enabled");
             values(0, (owner == Owner::Interaction ? "interaction/" : "fixture/") + id + '/', params, row);
             if (owner == Owner::Interaction && row.contains("definition"))
-                out.interactions.push_back(Interaction::fromJson(row.value("definition").toObject()));
+                out.interactions.push_back(interactionFromJson(row.value("definition").toObject()));
         }
     return out;
 }
@@ -512,13 +512,13 @@ bool StoredContent::simplify(Engine::Preset &preset, const Engine::Preset &previ
         for (const auto &old : previous.animations)
             if (!old.tracks.empty() && old.tracks.front().holder == track.holder &&
                 old.tracks.front().path == track.path && layerAnimToJson(old) == layerAnimToJson(animation)) {
-                redundant.push_back({track.holder, "@animation/" + track.path});
+                redundant.push_back({track.holder, "@animation/" + qs(track.path)});
                 break;
             }
     }
     for (const auto &interaction : preset.interactions)
         for (const auto &old : previous.interactions)
-            if (old.id == interaction.id && old.toJson() == interaction.toJson()) {
+            if (old.id == interaction.id && interactionToJson(old) == interactionToJson(interaction)) {
                 redundant.push_back({0, QStringLiteral("@interaction/%1").arg(interaction.id)});
                 break;
             }

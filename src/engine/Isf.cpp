@@ -435,7 +435,7 @@ std::vector<Parameter> IsfInstance::parameters(const QString &title) const
         case IsfInput::Long: // one among its values (any whole number when it lists none): at once in a fade
             out.emplace_back(path, label, T::Int);
             if (in.lValues.isEmpty()) out.back().range(0, 100).limits(-1e6, 1e6);
-            else out.back().values(QList<int>(in.lValues.begin(), in.lValues.end()));
+            else out.back().values(std::vector<int>(in.lValues.begin(), in.lValues.end()));
             out.back().ramp(Parameter::Ramp::Cut).byDefault(in.lDefault).bind(
                 qget([input]() -> QVariant { const IsfInput *x = input(); return x ? QVariant(x->lValue) : QVariant(); }),
                 qset([input](const QVariant &v) {
@@ -938,7 +938,7 @@ QJsonObject IsfInstance::save(const QString &projectDir, bool withParams) const
         std::vector<Parameter> params = parameters(QString());
         std::vector<Parameter *> list;
         for (Parameter &p : params) list.push_back(&p);
-        o["params"] = parametersToJson(list);
+        o["params"] = pxs::convert::parametersToJson(list);
     }
     return o;
 }
@@ -970,7 +970,7 @@ void IsfInstance::restore(const QJsonObject &o, const QString &projectDir)
         std::vector<Parameter> params = parameters(QString());
         std::vector<Parameter *> list;
         for (Parameter &p : params) list.push_back(&p);
-        parametersFromJson(list, o.value("params").toObject());
+        pxs::convert::parametersFromJson(list, o.value("params").toObject());
     }
 }
 

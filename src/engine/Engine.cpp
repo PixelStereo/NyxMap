@@ -150,7 +150,7 @@ Engine::Engine(QObject *parent)
     makeSequencer();
     // Set the shared MIDI client name once, before any ports are opened.
     static const bool midiNamed = [] {
-        pxs::midi::setClientName(QStringLiteral("NyxMap"));
+        pxs::midi::setClientName("NyxMap");
         return true;
     }();
     Q_UNUSED(midiNamed);
@@ -165,7 +165,8 @@ Engine::Engine(QObject *parent)
         InteractionEvent event;
         event.source = InteractionSource::Device;
         event.holder = device;
-        event.address = path;
+        event.address = ss(path);
+
         event.value = value;
         feedInteraction(event);
     });

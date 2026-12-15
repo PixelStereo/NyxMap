@@ -22,7 +22,7 @@ SequenceFeedback::SequenceFeedback(Engine *engine, QObject *parent) : QObject(pa
     connect(m_e, &Engine::layerAnimsChanged, this, [this] { sendNow(false); });
 }
 
-SequenceFeedback::~SequenceFeedback() { ChangeFeed::ignore(this); }
+SequenceFeedback::~SequenceFeedback() { pxs::changeFeed().ignore(this); }
 
 bool SequenceFeedback::parseTarget(const QString &target, QString *host, quint16 *port)
 {
@@ -75,11 +75,11 @@ void SequenceFeedback::setEnabled(bool on)
     if (on == m_enabled) return;
     m_enabled = on;
     if (on) {
-        ChangeFeed::observe(this);
+        pxs::changeFeed().observe(this);
         sendNow(false);
         updateTimer();
     } else {
-        ChangeFeed::ignore(this);
+        pxs::changeFeed().ignore(this);
         m_timer.stop();
         {
             std::lock_guard<std::mutex> lk(m_pendingMutex);
@@ -102,9 +102,9 @@ void SequenceFeedback::setModified(bool on)
 void SequenceFeedback::updateTimer()
 {
     const bool running = m_enabled && [&] {
-        Engine::Lock lock(&m_e->mutex());
         // A step on its way, or one played: its time since GO goes on (the stopwatch of the sequence)
-        return m_e->sequencer().running() || m_e->sequencer().position() >= 0;
+        const auto view = m_e->sequences();
+        return view->running || view->position >= 0;
     }();
     if (running && !m_timer.isActive()) m_timer.start();
     else if (!running && m_timer.isActive()) m_timer.stop();
@@ -128,17 +128,14 @@ static QString clockText(double t)
     return QStringLiteral("%1:%2").arg(m).arg(t - m * 60, 4, 'f', 1, QLatin1Char('0'));
 }
 
-static QString continueWord(Sequencer::StepContinue c)
+static QString continueWord(Sequencer::Continue c)
 {
-    switch (c) {
-    case Sequencer::StepContinue::AutoFollow: return QStringLiteral("auto");
-    default: return QStringLiteral("wait");
-    }
+    return c == Sequencer::Continue::AutoFollow ? QStringLiteral("auto") : QStringLiteral("wait");
 }
 
 static QString actionWord(const Sequencer::Step &st)
 {
-    using A = Engine::AnimAction;
+    using A = pxtime::Action;
     switch (st.action) {
     case A::Play: return QStringLiteral("Play");
     case A::Pause: return QStringLiteral("Pause");
@@ -158,26 +155,29 @@ std::vector<osc::Message> SequenceFeedback::state() const
 
 std::vector<osc::Message> SequenceFeedback::stateFor(Engine *engine, bool modified)
 {
+    // The copy of the sequences (this may be asked from the remote control's thread)
+    const auto view = engine->sequences();
     Engine::Lock lock(&engine->mutex());
-    const Sequencer &sq = engine->sequencer();
-    const int cur = sq.current();
-    const Sequencer::Sequence s = sq.sequence(cur);
+    const int cur = view->current;
+    const SequencesView::Item none;
+    const SequencesView::Item &item = cur >= 0 && cur < view->count() ? view->items[std::size_t(cur)] : none;
+    const Sequencer::Sequence &s = item.sequence;
     const int n = int(s.steps.size());
-    const std::vector<Sequencer::Run> runs = sq.runs();
+    const std::vector<Sequencer::Run> &runs = view->runs;
     std::vector<osc::Message> out;
-    auto i = [&](const QString &a, int v) { out.push_back({a, QStringLiteral("i"), {v}}); };
-    auto f = [&](const QString &a, double v) { out.push_back({a, QStringLiteral("f"), {v}}); };
-    auto str = [&](const QString &a, const QString &v) { out.push_back({a, QStringLiteral("s"), {v}}); };
+    auto i = [&](const QString &a, int v) { out.push_back(oscMessage(a, QStringLiteral("i"), {v})); };
+    auto f = [&](const QString &a, double v) { out.push_back(oscMessage(a, QStringLiteral("f"), {v})); };
+    auto str = [&](const QString &a, const QString &v) { out.push_back(oscMessage(a, QStringLiteral("s"), {v})); };
 
-    str(QStringLiteral("/sequence/name"), cur >= 0 ? s.name : QString());
+    str(QStringLiteral("/sequence/name"), qs(s.name));
     i(QStringLiteral("/sequence/index"), cur + 1);
     i(QStringLiteral("/sequence/steps"), n);
-    i(QStringLiteral("/sequence/running"), sq.running() ? 1 : 0);
-    i(QStringLiteral("/sequence/go_enabled"), sq.next() >= 0 ? 1 : 0);
-    i(QStringLiteral("/sequence/back_enabled"), sq.previous() >= 0 ? 1 : 0);
+    i(QStringLiteral("/sequence/running"), view->running ? 1 : 0);
+    i(QStringLiteral("/sequence/go_enabled"), view->next >= 0 ? 1 : 0);
+    i(QStringLiteral("/sequence/back_enabled"), view->previous >= 0 ? 1 : 0);
     i(QStringLiteral("/sequence/modified"), modified ? 1 : 0);
 
-    const int pos = sq.position();
+    const int pos = view->position;
     auto cue = [&](const QString &role, int k) {
         const QString base = QStringLiteral("/sequence/cue/") + role;
         const bool valid = k >= 0 && k < n;
@@ -187,23 +187,24 @@ std::vector<osc::Message> SequenceFeedback::stateFor(Engine *engine, bool modifi
         if (valid && !st.actions.empty()) {
             name = QStringLiteral("Group · %1 actions").arg(st.actions.size());
         } else if (valid && st.sequence) {
-            const int index = sq.indexOfSequence(st.sequence);
-            name = index >= 0 ? QStringLiteral("Sequence · %1").arg(sq.sequence(index).name) : QStringLiteral("(sequence gone)");
+            const int index = view->indexOf(st.sequence);
+            name = index >= 0 ? QStringLiteral("Sequence · %1").arg(qs(view->items[std::size_t(index)].sequence.name))
+                              : QStringLiteral("(sequence gone)");
         } else if (valid && st.preset) {
             const int index = engine->indexOfPreset(st.preset);
             name = index >= 0 ? QStringLiteral("Preset · %1").arg(engine->preset(index).name) : QStringLiteral("(preset gone)");
         } else if (valid && st.timeline) {
             const int a = engine->indexOfAnimation(st.timeline);
-            name = (a >= 0 ? engine->animation(a).name : QStringLiteral("(timeline gone)")) + QStringLiteral(" · ") + actionWord(st);
+            name = (a >= 0 ? qs(engine->animation(a).name) : QStringLiteral("(timeline gone)")) + QStringLiteral(" · ") + actionWord(st);
         } else if (valid && st.snapshot) {
             const int m = engine->indexOfSnapshot(st.snapshot);
             name = m >= 0 ? engine->snapshot(m).name : QStringLiteral("(snapshot gone)");
         }
-        const double duration = valid ? sq.stepDuration(st, s.beats ? engine->beatClock().secondsPerBeat() : 1.0) : 0.0;
+        const double duration = valid && k < int(item.durations.size()) ? item.durations[std::size_t(k)] : 0.0;
         i(base + QStringLiteral("/number"), valid ? k + 1 : 0);
         str(base + QStringLiteral("/name"), name);
         str(base + QStringLiteral("/label"), valid ? QStringLiteral("%1 · %2").arg(k + 1).arg(name) : QString());
-        str(base + QStringLiteral("/description"), st.description);
+        str(base + QStringLiteral("/description"), qs(st.description));
         f(base + QStringLiteral("/prewait"), st.preWait);
         f(base + QStringLiteral("/action"), std::isfinite(duration) ? duration : -1.0);
         f(base + QStringLiteral("/postwait"), st.postWait);
@@ -237,7 +238,7 @@ std::vector<osc::Message> SequenceFeedback::stateFor(Engine *engine, bool modifi
         } else if (valid && k == pos) {
             // Played and over: its time since GO goes on
             phase = QStringLiteral("done");
-            elapsed = sq.stepElapsed(cur);
+            elapsed = view->elapsed;
             end = elapsed;
             phaseProgress = 1;
         }
@@ -253,19 +254,21 @@ std::vector<osc::Message> SequenceFeedback::stateFor(Engine *engine, bool modifi
         f(base + QStringLiteral("/phase_progress"), phaseProgress);
         i(base + QStringLiteral("/phase_percent"), int(std::lround(phaseProgress * 100)));
     };
-    cue(QStringLiteral("previous"), sq.previous());
+    cue(QStringLiteral("previous"), view->previous);
     cue(QStringLiteral("current"), pos);
-    cue(QStringLiteral("next"), sq.next());
+    cue(QStringLiteral("next"), view->next);
     return out;
 }
 
 void SequenceFeedback::transmit(const osc::Message &message, bool known, bool everything, int *count)
 {
-    const auto packet = osc::encode(message);
+    const QByteArray packet = oscPacket(message);
     if (!known) { // the sequence's values: sent when they differ from what was sent
-        const auto previous = m_sent.constFind(message.address);
+        const QString address = qs(message.address);
+        const auto previous = m_sent.constFind(address);
         const bool unchanged = previous == m_sent.cend() || previous.value() == packet; // a first sight is a baseline
-        m_sent.insert(message.address, packet);
+        m_sent.insert(address, packet);
+
         if (!everything && unchanged) return;
     }
     for (const auto &target : m_targets)
@@ -289,10 +292,11 @@ bool readNode(QHash<QString, QVariantList> &last, bool everything, const QString
     } else {
         it.value() = args;
     }
-    *out = osc::Message{path, pxs::convert::fromUtf8(node.type), std::move(args)};
-    for (qsizetype i = 0; i < out->types.size(); ++i)
-        if (out->types[i] == 'T' || out->types[i] == 'F')
-            out->types[i] = out->args.value(i).toBool() ? QLatin1Char('T') : QLatin1Char('F');
+    QString types = qs(node.type);
+    for (qsizetype i = 0; i < types.size(); ++i)
+        if (types[i] == 'T' || types[i] == 'F')
+            types[i] = args.value(i).toBool() ? QLatin1Char('T') : QLatin1Char('F');
+    *out = oscMessage(path, types, args);
     return true;
 }
 } // namespace
@@ -302,7 +306,7 @@ void SequenceFeedback::sendNow(bool everything)
     if (!m_enabled || m_targets.empty()) return;
     auto messages = state();
     m_sequencePaths.clear();
-    for (const auto &message : messages) m_sequencePaths.insert(message.address);
+    for (const auto &message : messages) m_sequencePaths.insert(qs(message.address));
     std::vector<osc::Message> changed;
     {
         Engine::Lock lock(&m_e->mutex());
@@ -338,24 +342,25 @@ void SequenceFeedback::queueFlush()
     QMetaObject::invokeMethod(this, &SequenceFeedback::flushChanges, Qt::QueuedConnection);
 }
 
-void SequenceFeedback::parameterWritten(quint64 holder, const QString &path)
+void SequenceFeedback::parameterWritten(std::uint64_t holder, std::string_view path)
 {
     std::lock_guard<std::mutex> lk(m_pendingMutex);
-    m_pendingParams.insert({holder, path});
+    m_pendingParams.insert({holder, QString::fromUtf8(path.data(), qsizetype(path.size()))});
     queueFlush();
 }
 
-void SequenceFeedback::layerChanged(quint64 layer)
+void SequenceFeedback::layerChanged(std::uint64_t layer)
 {
     std::lock_guard<std::mutex> lk(m_pendingMutex);
     m_pendingLayers.insert(layer);
     queueFlush();
 }
 
-void SequenceFeedback::addressChanged(const QString &address)
+void SequenceFeedback::addressChanged(std::string_view address)
 {
     std::lock_guard<std::mutex> lk(m_pendingMutex);
-    m_pendingAddresses.insert(address);
+    m_pendingAddresses.insert(QString::fromUtf8(address.data(), qsizetype(address.size())));
+
     queueFlush();
 }
 

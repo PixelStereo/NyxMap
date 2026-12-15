@@ -283,7 +283,7 @@ Engine::PresetValue Engine::presetValue(quint64 layer, const QString &path) cons
     if (v.value.isUndefined()) { // a transient value (an operator's control, a switch): held as it is now, not stored by a cue
         Lock lock(&m_mutex);
         if (const Parameter *p = const_cast<Engine *>(this)->findParameter(layer, path); p && p->info().presettable && !p->info().action)
-            v.value = p->json();
+            v.value = pxs::convert::toJson(p->stored());
     }
     // An action: a trigger is held as "do it"; a value it can only be sent (Seek To) as where the media is now
     ParamInfo info;
@@ -324,7 +324,7 @@ QJsonObject presetToJson(const Engine::Preset &p)
         o["layer"] = QString::number(a.tracks.front().holder);
         animations.append(o);
     }
-    for (const Interaction &it : p.interactions) interactions.append(it.toJson());
+    for (const Interaction &it : p.interactions) interactions.append(interactionToJson(it));
     return QJsonObject{{"id", QString::number(p.id)}, {"name", p.name}, {"fade", p.fade},
                        {"values", values}, {"animations", animations}, {"interactions", interactions}, {"geometry", p.geometry},
                        {"categories", p.categories}, {"views", p.views}, {"timelines", p.timelines}};
@@ -357,8 +357,8 @@ Engine::Preset presetFromJson(const QJsonObject &o)
         if (layer && !item.value("param").toString().isEmpty()) p.animations.push_back(layerAnimFromJson(item, layer));
     }
     for (const QJsonValue &v : o.value("interactions").toArray()) {
-        const Interaction it = Interaction::fromJson(v.toObject());
-        if (!it.path.isEmpty()) p.interactions.push_back(it);
+        const Interaction it = interactionFromJson(v.toObject());
+        if (!it.path.empty()) p.interactions.push_back(it);
     }
     return p;
 }

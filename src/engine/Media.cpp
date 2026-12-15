@@ -535,7 +535,7 @@ bool Engine::relinkLayerMedia(int i, const QString &from, const QString &to, QSt
                 l->mapping = mapping; // the aligned mapping stays intact
                 l->mapping.aspect = aspect;
                 l->mapping.revision = rev + 1;
-                parametersFromJson(l->parameters(), kept, &l->extraParams);
+                pxs::convert::parametersFromJson(l->parameters(), kept, &l->extraParams);
             }
             changed = true;
         }

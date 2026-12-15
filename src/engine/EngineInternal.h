@@ -28,11 +28,7 @@ inline thread_local LayerBuild t_layerBuild;
 QImage renderTextLayer(const Layer &l, const QString &text, const QColor &fill, bool inkOnly = false);
 // The Text generator's settings in a layer state (Project.cpp)
 // An easing of the snapshots' fades (0 linear, 1 in, 2 out, 3 in-out, 4 in cubic, 5 out cubic) at t in 0..1
-// Keys of a timeline's loop mode in a project ("once", "loop", "pingpong")
-QString pxs::timeline::loopKey(Engine::AnimLoop l);
-Engine::AnimLoop pxs::timeline::loopFromKey(const QString &k);
-// Keys of the waves ("sine", "triangle", "saw", "square", "random", "smooth_random")
-QStringList pxs::timeline::waveKeys();
+// Keys of a timeline's loop modes and waves in a project are pxs::timeline's (Anim.h)
 inline QString animWaveKey(pxtime::Wave w) { return pxs::timeline::waveKeys().value(int(w)); }
 // A layer's animation of one of its numbers in its layer state ("anims"): its number, transport, keys, oscillator
 QJsonObject layerAnimToJson(const Animation &a);

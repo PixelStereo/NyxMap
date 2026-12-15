@@ -32,8 +32,8 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
     for (const Snapshot &s : m_snapshots) mix(1, s.id, s.name);
     for (const Preset &p : m_presets) mix(2, p.id, p.name);
     for (const Animation &a : m_animations) {
-        mix(3, a.id, a.name);
-        for (size_t k = 0; k < a.tracks.size(); ++k) mix(7, a.id * 64 + k, a.tracks[k].path + (a.tracks[k].oscillator ? QStringLiteral("~") : QString()));
+        mix(3, a.id, qs(a.name));
+        for (size_t k = 0; k < a.tracks.size(); ++k) mix(7, a.id * 64 + k, qs(a.tracks[k].path) + (a.tracks[k].oscillating ? QStringLiteral("~") : QString()));
     }
     key = (key ^ (m_controlsRevision + 0x51ed270b)) * 0x100000001b3ULL; // the controls' definitions
     if (key == m_showParamsKey && !m_showParams.empty()) return m_showParams;
@@ -139,7 +139,7 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
     // to follow)
     for (const Animation &a : m_animations) {
         const QString base = QStringLiteral("timeline/%1/").arg(a.id);
-        const QString cat = QStringLiteral("Timeline · %1 › ").arg(named(a.name, a.id));
+        const QString cat = QStringLiteral("Timeline · %1 › ").arg(named(qs(a.name), a.id));
         const quint64 id = a.id;
         const std::pair<const char *, pxtime::Action> transport[] = {
             {"play", pxtime::Action::Play}, {"pause", pxtime::Action::Pause}, {"stop", pxtime::Action::Stop}, {"rewind", pxtime::Action::Rewind}};
@@ -166,7 +166,7 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
             }));
         {
             const QStringList modes{QStringLiteral("once"), QStringLiteral("loop"), QStringLiteral("ping-pong")};
-            add(base + "loop", cat + "Loop Mode", T::Choice).choices(utf8List(modes)).byDefault(modes[1]).ramp(Parameter::Ramp::Cut).bind(
+            add(base + "loop", cat + "Loop Mode", T::Choice).choices(utf8List(modes)).byDefault(pxs::convert::toValue(modes[1])).ramp(Parameter::Ramp::Cut).bind(
                 qget(read([modes](const Animation &x) { return QVariant(modes.value(int(x.loop))); }, modes[1])),
                 qset([this, id, modes](const QVariant &v) {
                     const int mode = int(modes.indexOf(v.toString()));
@@ -183,12 +183,12 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
             // The driven number's range and name (not asked of a value of the show itself: its list is being made). A track with no
             // destination is there too: its value is its own, for an interaction to follow
             double lo = 0, hi = 1;
-            QString what = track.path.isEmpty() ? (track.name.isEmpty() ? QStringLiteral("(no destination)") : track.name) : track.path;
-            if (!track.path.isEmpty() && !isShowParam(track.path))
-                if (const Parameter *target = findParameter(track.holder, track.path); target && target->isNumber()) {
+            QString what = !track.path.empty() ? qs(track.path) : !track.name.empty() ? qs(track.name) : QStringLiteral("(no destination)");
+            if (!track.path.empty() && !isShowParam(qs(track.path)))
+                if (const Parameter *target = findParameter(track.holder, qs(track.path)); target && target->isNumber()) {
                     lo = target->info().min;
                     hi = target->info().max;
-                    what = target->info().name();
+                    what = qs(target->info().name());
                 }
             const QString tbase = base + QStringLiteral("track/%1/").arg(k + 1);
             const QString tcat = cat + QStringLiteral("Track %1 · %2 › ").arg(k + 1).arg(what);
@@ -206,23 +206,23 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
                     return QVariant();
                 }),
                 qset(nullptr));
-            if (!track.oscillator) continue;
-            auto numberOf = [&](const QString &name, const QString &label, double from, double to, double def, double pxanim::Track::*field) {
+            if (!track.oscillating) continue;
+            auto numberOf = [&](const QString &name, const QString &label, double from, double to, double def, double pxtime::Oscillator::*field) {
                 add(tbase + name, tcat + label, T::Float).range(from, to).limits(-1e9, 1e9).step((to - from) / 100.0).byDefault(def).animatable(false).bind(
                     qget([this, id, k, field] {
                         for (const Animation &x : m_animations)
-                            if (x.id == id && k < x.tracks.size()) return QVariant(x.tracks[k].*field);
+                            if (x.id == id && k < x.tracks.size()) return QVariant(x.tracks[k].oscillator.*field);
                         return QVariant();
                     }),
                     qset([this, id, k, field](const QVariant &v) {
                         for (Animation &x : m_animations)
-                            if (x.id == id && k < x.tracks.size()) { x.tracks[k].*field = v.toDouble(); return; }
+                            if (x.id == id && k < x.tracks.size()) { x.tracks[k].oscillator.*field = v.toDouble(); return; }
                     }));
             };
-            numberOf("period", "Period (s)", 0.05, 60, 1, &pxanim::Track::period);
-            numberOf("amplitude", "Amplitude", 0, hi - lo, 0.5 * (hi - lo), &pxanim::Track::oscillator.amplitude);
-            numberOf("center", "Center", lo, hi, 0.5 * (lo + hi), &pxanim::Track::oscillator.center);
-            numberOf("phase", "Phase", 0, 1, 0, &pxanim::Track::oscillator.phase);
+            numberOf("period", "Period (s)", 0.05, 60, 1, &pxtime::Oscillator::period);
+            numberOf("amplitude", "Amplitude", 0, hi - lo, 0.5 * (hi - lo), &pxtime::Oscillator::amplitude);
+            numberOf("center", "Center", lo, hi, 0.5 * (lo + hi), &pxtime::Oscillator::center);
+            numberOf("phase", "Phase", 0, 1, 0, &pxtime::Oscillator::phase);
         }
         add(base + "playing", cat + "Playing", T::Bool).readOnly().bind(
             qget(read([](const Animation &x) { return QVariant(x.state == pxtime::State::Playing); }, false)), qset(nullptr));
@@ -236,10 +236,10 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
     // The operator's controls: control/<key>, a color as control/<key>/r, g, b. Their values live in the list; they are never
     // stored by a cue (the operator's, not the scene's) and saved with the project by their own (Controls.cpp)
     for (const ShowControl &control : m_controls) {
-        if (!control.boundParam.isEmpty()) continue; // a view of a parameter: its address is the parameter's own
+        if (!control.boundParam.empty()) continue; // a view of a parameter: its address is the parameter's own
         const quint64 id = control.id;
-        const QString path = QStringLiteral("control/") + control.key;
-        const QString label = QStringLiteral("Controls › ") + control.name;
+        const QString path = QStringLiteral("control/") + qs(control.key);
+        const QString label = QStringLiteral("Controls › ") + qs(control.name);
         auto read = [this, id](std::function<QVariant(const ShowControl &)> f, QVariant none) {
             return [this, id, f, none] {
                 const ShowControl *c = controlLocked(id);
@@ -273,16 +273,19 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
             break;
         case ShowControl::Kind::Choice: {
             QStringList keys;
-            for (const QString &choice : control.choices) keys << choice.toLower();
+            for (const std::string &choice : control.choices) keys << qs(choice).toLower();
             add(path, label, T::Choice)
                 .choices(utf8List(keys))
-                .byDefault(keys.value(0))
+                .byDefault(pxs::convert::toValue(keys.value(0)))
                 .transient()
-                .bind(qget(read([](const ShowControl &c) { return QVariant(c.choices.value(int(c.value)).toLower()); }, QString())),
+                .bind(qget(read([](const ShowControl &c) { const int k = int(c.value);
+                    return QVariant(k >= 0 && k < int(c.choices.size()) ? qs(c.choices[std::size_t(k)]).toLower() : QString()); }, QString())),
                       qset(write([](ShowControl &c, const QVariant &v) {
-                          const int k = c.choices.indexOf(QRegularExpression(QStringLiteral("^%1$").arg(QRegularExpression::escape(v.toString())),
-                                                                              QRegularExpression::CaseInsensitiveOption));
-                          if (k >= 0) c.value = k;
+                          for (std::size_t k = 0; k < c.choices.size(); ++k)
+                              if (qs(c.choices[k]).compare(v.toString(), Qt::CaseInsensitive) == 0) {
+                                  c.value = double(k);
+                                  break;
+                              }
                       })));
             break;
         }
@@ -358,7 +361,7 @@ const std::vector<std::unique_ptr<Parameter>> &Engine::showParams()
             break;
         }
     }
-    for (const auto &p : m_showParams) m_showParamIndex.insert(p->path(), p.get());
+    for (const auto &p : m_showParams) m_showParamIndex.insert(qs(p->path()), p.get());
     return m_showParams;
 }
 

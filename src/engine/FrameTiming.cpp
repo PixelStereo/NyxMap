@@ -9,9 +9,7 @@
 #include <cmath>
 #include <limits>
 
-namespace {
 QJsonObject histogramJson(const FrameTiming::Histogram &h) { return pxs::convert::jsonObjectFromText(h.json()); }
-} // namespace
 
 QJsonObject FrameTiming::Stats::json() const
 {

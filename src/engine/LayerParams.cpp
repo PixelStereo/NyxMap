@@ -94,7 +94,7 @@ const std::vector<Parameter *> &Layer::parameters()
     const QSize *comp = compSize;
     auto C = [comp] { return comp ? *comp : QSize(1920, 1080); };
     auto add = [this](const QString &path, const QString &label, T type) -> Parameter & {
-        paramStore.push_back(std::make_unique<Parameter>(parameter(path, label, type)));
+        paramStore.push_back(std::make_unique<Parameter>(::parameter(path, label, type)));
         return *paramStore.back();
     };
     auto num = [&](const QString &path, const QString &label, double lo, double hi, double def, std::function<double()> get,
@@ -123,7 +123,7 @@ const std::vector<Parameter *> &Layer::parameters()
         if (!isViewport)
             add("blend_mode", "Blend Mode", T::Choice)
                 .choices(utf8List(blendKeys()))
-                .byDefault(blendModeKey(BlendMode::Normal))
+                .byDefault(pxs::convert::toValue(blendModeKey(BlendMode::Normal)))
                 .bind(qget([self] { return QVariant(blendModeKey(self->blend)); }),
                       qset([self](const QVariant &v) { self->blend = blendModeFromKey(v.toString()); }));
 
@@ -226,7 +226,7 @@ const std::vector<Parameter *> &Layer::parameters()
                 .step(0.001);
 
         const QStringList roiModes{QStringLiteral("rectangle"), QStringLiteral("triangle"), QStringLiteral("quad")};
-        add("roi/mode", "ROI › Shape", T::Choice).choices(utf8List(roiModes)).byDefault(roiModes.front()).ramp(Parameter::Ramp::Cut)
+        add("roi/mode", "ROI › Shape", T::Choice).choices(utf8List(roiModes)).byDefault(pxs::convert::toValue(roiModes.front())).ramp(Parameter::Ramp::Cut)
             .bind(qget([self, roiModes] { return QVariant(roiModes.value(self->roiMode)); }),
                   qset([self, roiModes](const QVariant &v) { self->roiMode = std::max(0, int(roiModes.indexOf(v.toString()))); }));
         for (int point = 0; point < 4; ++point)
@@ -370,7 +370,7 @@ const std::vector<Parameter *> &Layer::parameters()
                 if (!synth->external() && i == AudioGenerator::Envelope) { // Faust's envelopes, by their names
                     add(QStringLiteral("synth/envelope"), QStringLiteral("Source › Synth › Envelope"), T::Choice)
                         .choices(utf8List(AudioGenerator::envelopeNames()))
-                        .byDefault(AudioGenerator::envelopeNames().value(0))
+                        .byDefault(pxs::convert::toValue(AudioGenerator::envelopeNames().value(0)))
                         .ramp(Parameter::Ramp::Cut)
                         .bind(qget([synth] { return QVariant(AudioGenerator::envelopeNames().value(int(synth->value(AudioGenerator::Envelope)))); }),
                               qset([synth](const QVariant &v) { synth->setValue(AudioGenerator::Envelope, std::max(0, int(AudioGenerator::envelopeNames().indexOf(v.toString())))); }));
@@ -390,7 +390,7 @@ const std::vector<Parameter *> &Layer::parameters()
             .limits(-8, 8);
         add("play_mode", "Source › Play Mode", T::Choice)
             .choices({"oneshot", "loop", "pingpong", "stop"})
-            .byDefault(playModeKey(PlayMode::Loop))
+            .byDefault(pxs::convert::toValue(playModeKey(PlayMode::Loop)))
             .bind(qget([self] { return QVariant(playModeKey(self->mode)); }),
                   qset([self](const QVariant &v) { self->setPlayMode(playModeFromKey(v.toString())); }));
         // The played range, in seconds (out −1: the end of the media, whatever its length); set at once, not faded or
@@ -473,7 +473,7 @@ const std::vector<Parameter *> &Layer::parameters()
         auto clock = [self] { return self->tcClock; };
         if (engine && timecode) {
             auto config = [&](const QString &field, const QString &label, T type, const QVariant &def) -> Parameter & {
-                return add("tc/" + field, "Timecode › " + label, type).byDefault(def)
+                return add("tc/" + field, "Timecode › " + label, type).byDefault(pxs::convert::toValue(def))
                     .ramp(Parameter::Ramp::Cut).animatable(false)
                     .bind(qget([self, field] { return self->timecode->toJson().value(field).toVariant(); }),
                           qset([self, field](const QVariant &value) {
@@ -502,7 +502,7 @@ const std::vector<Parameter *> &Layer::parameters()
             .animatable(false);
         add("tc/play_mode", "Timecode › Play Mode", T::Choice)
             .choices({"oneshot", "loop", "pingpong", "stop"})
-            .byDefault(QStringLiteral("loop"))
+            .byDefault(pxs::convert::toValue(QStringLiteral("loop")))
             .bind(qget([clock] { return QVariant(tcPlayModeKey(clock()->playMode())); }),
                   qset([clock](const QVariant &v) { clock()->setPlayMode(tcPlayModeFromKey(v.toString())); }));
         // What the clock shows, whatever its source (time of day, free run, LTC, MTC, ATC), offset included: seconds since 00:00:00:00. It is what
@@ -534,7 +534,7 @@ const std::vector<Parameter *> &Layer::parameters()
                            std::function<void(ClockSettings &, const QVariant &)> set) -> Parameter & {
             return add(path, label, type)
                 .ramp(Parameter::Ramp::Cut)
-                .byDefault(byDef)
+                .byDefault(pxs::convert::toValue(byDef))
                 .bind(qget([k, get] { return get(k->settings()); }),
                       qset([k, set](const QVariant &v) { k->update([&](ClockSettings &s) { set(s, v); }); }));
         };
@@ -576,7 +576,7 @@ const std::vector<Parameter *> &Layer::parameters()
             secs("clock/offset", name + " › Start At (s)", 0, day, -most, most, def.offset, &ClockSettings::offset).step(1);
         setting("clock/format", name + " › Format", T::Choice, def.format, [](const ClockSettings &s) { return QVariant(s.format); },
                 [](ClockSettings &s, const QVariant &v) { s.format = v.toString(); })
-            .choices(kind == ClockKind::Clock ? ClockGenerator::clockFormats() : ClockGenerator::durationFormats());
+            .choices(utf8List(kind == ClockKind::Clock ? ClockGenerator::clockFormats() : ClockGenerator::durationFormats()));
         text("clock/custom_format", name + " › Custom Format", QString(), &ClockSettings::customFormat);
         if (kind != ClockKind::Clock)
             setting("clock/fps", name + " › Frames per Second", T::Int, def.fps, [](const ClockSettings &s) { return QVariant(s.fps); },
@@ -662,9 +662,9 @@ const std::vector<Parameter *> &Layer::parameters()
         const TextSource def;
         add("text/content", "Text › Content", T::Text)
             .ramp(Parameter::Ramp::Typed)
-            .byDefault(QString())
+            .byDefault(pxs::convert::toValue(QString()))
             .bind(qget([t] { return QVariant(t->content); }), qset([t](const QVariant &v) { t->content = v.toString(); }));
-        add("text/font", "Text › Font", T::Text).byDefault(def.font).bind(qget([t] { return QVariant(t->font); }), qset([t](const QVariant &v) {
+        add("text/font", "Text › Font", T::Text).byDefault(pxs::convert::toValue(def.font)).bind(qget([t] { return QVariant(t->font); }), qset([t](const QVariant &v) {
             t->font = v.toString().isEmpty() ? QStringLiteral("Arial") : v.toString();
         }));
         static const char *const kH[] = {"left", "center", "right", "justify"};
@@ -673,7 +673,7 @@ const std::vector<Parameter *> &Layer::parameters()
         static const Qt::AlignmentFlag kVF[] = {Qt::AlignTop, Qt::AlignVCenter, Qt::AlignBottom};
         add("text/align", "Text › Align", T::Choice)
             .choices({"left", "center", "right", "justify"})
-            .byDefault(QStringLiteral("center"))
+            .byDefault(pxs::convert::toValue(QStringLiteral("center")))
             .bind(
                 qget([t] {
                     for (int k = 0; k < 4; ++k)
@@ -686,7 +686,7 @@ const std::vector<Parameter *> &Layer::parameters()
                 }));
         add("text/v_align", "Text › Vertical Align", T::Choice)
             .choices({"top", "middle", "bottom"})
-            .byDefault(QStringLiteral("middle"))
+            .byDefault(pxs::convert::toValue(QStringLiteral("middle")))
             .bind(
                 qget([t] {
                     for (int k = 0; k < 3; ++k)
@@ -793,7 +793,7 @@ const std::vector<Parameter *> &Layer::parameters()
         const auto choice = [&](const QString &key, const QString &label, const QStringList &names, int Fx3dSettings::*field) -> Parameter & {
             return add(at + key, name + QStringLiteral(" › ") + label, T::Choice)
                 .choices(utf8List(names))
-                .byDefault(names.value(d.*field))
+                .byDefault(pxs::convert::toValue(names.value(d.*field)))
                 .ramp(Parameter::Ramp::Cut)
                 .bind(qget([self, id, field, names] { const Fx3dEntry *e = self->fx3dById(id); return QVariant(names.value(e ? e->s.*field : 0)); }),
                       qset([self, id, field, names](const QVariant &v) { if (Fx3dEntry *e = self->fx3dById(id)) e->s.*field = std::max(0, int(names.indexOf(v.toString()))); }));
@@ -942,7 +942,7 @@ const std::vector<Parameter *> &Layer::parameters()
         static const QStringList kShading{QStringLiteral("as made"), QStringLiteral("smooth"), QStringLiteral("flat")};
         add("model/shading", "Model › Shading", T::Choice)
             .choices(utf8List(kShading))
-            .byDefault(kShading.value(0))
+            .byDefault(pxs::convert::toValue(kShading.value(0)))
             .ramp(Parameter::Ramp::Cut)
             .bind(qget([mp] { return QVariant(kShading.value(mp->shading)); }),
                   qset([mp](const QVariant &v) { mp->shading = std::max(0, int(kShading.indexOf(v.toString()))); }));
@@ -989,7 +989,7 @@ const std::vector<Parameter *> &Layer::parameters()
         static const QStringList kinds = Path3D::kindNames();
         add("path/kind", "Path › Kind", T::Choice)
             .choices(utf8List(kinds))
-            .byDefault(kinds.value(d.kind))
+            .byDefault(pxs::convert::toValue(kinds.value(d.kind)))
             .ramp(Parameter::Ramp::Cut)
             .bind(qget([sh] { return QVariant(kinds.value(sh->kind)); }),
                   qset([sh](const QVariant &v) { sh->kind = std::max(0, int(kinds.indexOf(v.toString()))); }));
@@ -1020,7 +1020,7 @@ const std::vector<Parameter *> &Layer::parameters()
         static const QStringList kinds{QStringLiteral("directional"), QStringLiteral("point"), QStringLiteral("spot"), QStringLiteral("area")};
         add("light/type", "Light › Type", T::Choice)
             .choices(utf8List(kinds))
-            .byDefault(kinds.value(d.type))
+            .byDefault(pxs::convert::toValue(kinds.value(d.type)))
             .ramp(Parameter::Ramp::Cut)
             .bind(qget([lt] { return QVariant(kinds.value(lt->type)); }),
                   qset([lt](const QVariant &v) { lt->type = std::max(0, int(kinds.indexOf(v.toString()))); }));
@@ -1052,7 +1052,7 @@ const std::vector<Parameter *> &Layer::parameters()
             .bind(qget([self] { return QVariant(self->tox.playing); }), qset([self](const QVariant &v) { self->tox.playing = v.toBool(); self->applyTox(); }));
         num("tox/fps", "TouchDesigner › Frame Rate", 1, 120, 30, [self] { return self->tox.fps; },
             [self](double v) { self->tox.fps = v; self->applyTox(); }).animatable(false);
-        add("tox/output", "TouchDesigner › Output TOP", T::Text).byDefault(QString()).bind(
+        add("tox/output", "TouchDesigner › Output TOP", T::Text).byDefault(pxs::convert::toValue(QString())).bind(
             qget([self] { return QVariant(self->tox.output); }),
             qset([self](const QVariant &v) { self->tox.output = v.toString(); self->applyTox(); }));
         add("tox/reload", "TouchDesigner › Reload", T::Trigger).bind(qget(nullptr), qset([self](const QVariant &) { self->toxPlayer->reload(); }));
@@ -1062,7 +1062,7 @@ const std::vector<Parameter *> &Layer::parameters()
                 if (c.type == T::Trigger) { p.bind(qget(nullptr), qset([self, c](const QVariant &) { self->toxPlayer->pulse(c.id); })); continue; }
                 const double lo = k < int(c.minimum.size()) ? c.minimum[size_t(k)] : 0;
                 const double hi = k < int(c.maximum.size()) ? c.maximum[size_t(k)] : 1;
-                p.range(lo, std::max(lo, hi)).byDefault(c.value(ToxSettings(), k))
+                p.range(lo, std::max(lo, hi)).byDefault(pxs::convert::toValue(c.value(ToxSettings(), k)))
                     .bind(qget([self, c, k] { return c.value(self->tox, k); }),
                           qset([self, c, k](const QVariant &v) { c.setValue(self->tox, k, v); self->applyTox(); }));
                 if (c.color && k < 4) p.colorComponent(k);
@@ -1075,7 +1075,7 @@ const std::vector<Parameter *> &Layer::parameters()
         WebSource *w = &web;
         const WebSource def;
         add("web/url", "Web › URL", T::Text)
-            .byDefault(QString())
+            .byDefault(pxs::convert::toValue(QString()))
             .bind(qget([w] { return QVariant(w->url); }),
                   qset([self](const QVariant &v) {
                       self->web.url = v.toString();
@@ -1088,7 +1088,7 @@ const std::vector<Parameter *> &Layer::parameters()
                 .limits(1, WebSource::kMaxSize)
                 .ramp(Parameter::Ramp::Cut)
                 .animatable(false)
-                .byDefault([C, axis] { return QVariant(axis ? C().height() : C().width()); })
+                .byDefault(qget([C, axis] { return QVariant(axis ? C().height() : C().width()); }))
                 .bind(qget([w, f] { return QVariant(w->*f); }),
                       qset([self, f](const QVariant &v) {
                           self->web.*f = v.toInt();
@@ -1128,7 +1128,7 @@ const std::vector<Parameter *> &Layer::parameters()
     // The shaders: the generator's at the layer's top (its speed: the pace of its TIME), each effect under fx/<fx>/
     auto shader = [&](const IsfInstance &inst, const QString &prefix, const QString &title, bool effect) {
         for (Parameter p : inst.parameters(title)) {
-            if (!effect && (p.path() == "enable" || p.path() == "mask/invert" || p.path() == "mask_only" || p.path() == "mix" || p.path().startsWith("channel/")))
+            if (!effect && (p.path() == "enable" || p.path() == "mask/invert" || p.path() == "mask_only" || p.path() == "mix" || p.path().starts_with("channel/")))
                 continue; // an effect's
             if (!effect && p.path() == "speed" && hasTransport()) continue;              // the media's speed instead
             paramStore.push_back(std::make_unique<Parameter>(p.prefixed(ss(prefix))));
@@ -1145,7 +1145,7 @@ const std::vector<Parameter *> &Layer::parameters()
     for (const auto &animation : anims)
         if (!animation.tracks.empty()) {
             const auto &root = animation.tracks.front();
-            const QString target = root.path;
+            const QString target = qs(root.path);
             auto findAnimation = [self, target]() -> Animation * {
                 for (auto &a : self->anims)
                     if (!a.tracks.empty() && a.tracks.front().path == target) return &a;
@@ -1187,24 +1187,24 @@ const std::vector<Parameter *> &Layer::parameters()
                 struct Field {
                     const char *key;
                     const char *label;
-                    double pxanim::Track::*member;
+                    double &(*member)(pxanim::Track &);
                     double lo, hi, def;
                 };
-                const Field fields[] = {{"period", "Period (s)", &pxanim::Track::period, .01, 10, 1},
-                                        {"center", "Center", &pxanim::Track::oscillator.center, lo, hi, (lo + hi) / 2},
-                                        {"amplitude", "Amplitude", &pxanim::Track::oscillator.amplitude, 0, span, span / 2},
-                                        {"phase", "Phase", &pxanim::Track::phase, 0, 1, 0}};
+                const Field fields[] = {{"period", "Period (s)", [](pxanim::Track &t) -> double & { return t.oscillator.period; }, .01, 10, 1},
+                                        {"center", "Center", [](pxanim::Track &t) -> double & { return t.oscillator.center; }, lo, hi, (lo + hi) / 2},
+                                        {"amplitude", "Amplitude", [](pxanim::Track &t) -> double & { return t.oscillator.amplitude; }, 0, span, span / 2},
+                                        {"phase", "Phase", [](pxanim::Track &t) -> double & { return t.oscillator.phase; }, 0, 1, 0}};
                 for (const auto &field : fields)
                     num(
                         prefix + "wave/" + field.key, title + field.label, field.lo, field.hi, field.def,
                         [find, field] {
                             auto *t = find();
-                            return t ? t->*(field.member) : field.def;
+                            return t ? field.member(*t) : field.def;
                         },
                         [find, field](double v) {
-                            if (auto *t = find()) t->*(field.member) = v;
+                            if (auto *t = find()) field.member(*t) = v;
                         })
-                        .limits(field.member == &pxanim::Track::period ? .001 : -1e9, 1e9)
+                        .limits(std::string_view(field.key) == "period" ? .001 : -1e9, 1e9)
                         .animatable();
                 for (size_t k = 0; k < track.filters.size(); ++k) {
                     const InteractionStage &stage = track.filters[k];
@@ -1229,7 +1229,7 @@ const std::vector<Parameter *> &Layer::parameters()
                             ops << mathOpName(MathOp(n));
                         add(fp + "operation", label + "Operation", T::Choice)
                             .choices(utf8List(ops))
-                            .byDefault(ops[int(MathOp::Multiply)])
+                            .byDefault(pxs::convert::toValue(ops[int(MathOp::Multiply)]))
                             .bind(qget([get, ops] { return QVariant(ops[int(get().op)]); }),
                                   qset([edit, ops](const QVariant &value) {
                                       const int op = int(ops.indexOf(value.toString()));
@@ -1242,8 +1242,8 @@ const std::vector<Parameter *> &Layer::parameters()
                         const QString key(QChar('a' + w));
                         num(
                             fp + key, label + setting.name, setting.min, setting.max, setting.def,
-                            [get, w] { return get().setting(w); },
-                            [edit, w](double v) { edit([w, v](InteractionStage &f) { f.setting(w) = v; }); })
+                            [get, w] { return get().value(w); },
+                            [edit, w](double v) { edit([w, v](InteractionStage &f) { f.value(w) = v; }); })
                             .limits(-1e9, 1e9)
                             .animatable();
                     }
@@ -1255,10 +1255,11 @@ const std::vector<Parameter *> &Layer::parameters()
     for (auto &p : paramStore) {
         p->holder(id);
         paramList.push_back(p.get());
-        paramIndex.insert(p->path(), p.get());
+        paramIndex.insert(qs(p->path()), p.get());
     }
     // Values read from a file for parameters it did not have then (its media was missing): theirs now
-    if (!extraParams.isEmpty()) parametersFromJson(paramList, QJsonObject(extraParams), &extraParams);
+    if (!extraParams.isEmpty()) pxs::convert::parametersFromJson(
+paramList, QJsonObject(extraParams), &extraParams);
     return paramList;
 }
 

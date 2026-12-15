@@ -99,7 +99,7 @@ void Engine::ensureSequence()
 {
     if (m_sequencer->count() == 0) {
         Sequencer::Sequence first;
-        first.name = QStringLiteral("Sequence 1");
+        first.name = "Sequence 1";
         m_sequencer->add(first);
     }
     if (m_sequencer->current() < 0) m_sequencer->setCurrent(0);
@@ -357,7 +357,7 @@ QJsonObject Engine::layerToJson(Layer &l, const QString &projectDir) const
     if (!l.isViewport) o["mesh"] = l.mapping.meshJson();
     else o["warp"] = l.warp.meshJson(); // the points of its output's mesh (its corners are parameters)
 
-    QJsonObject params = parametersToJson(l.parameters());
+    QJsonObject params = pxs::convert::parametersToJson(l.parameters());
     for (auto it = l.extraParams.constBegin(); it != l.extraParams.constEnd(); ++it)
         if (!params.contains(it.key())) params.insert(it.key(), it.value());
     // Animation definitions below are authoritative. Their virtual control addresses remain writable by
@@ -672,7 +672,7 @@ void Engine::layerFromJson(int index, const QJsonObject &stored, const QString &
     l->fx3dNext = std::max<quint64>(o.value("fx3d_next").toString().toULongLong(), 1);
     for (const Fx3dEntry &e : l->fx3d) l->fx3dNext = std::max(l->fx3dNext, e.id + 1);
     const auto layerParams = o.value("params").toObject();
-    parametersFromJson(l->parameters(), layerParams, &l->extraParams);
+    pxs::convert::parametersFromJson(l->parameters(), layerParams, &l->extraParams);
     if (l->hasTransport()) {
         // Played or paused: its parameter (a snapshot that rewinds it plays it)
         const QJsonObject params = o.value("params").toObject();
@@ -741,8 +741,8 @@ void Engine::updateDeviceReferences()
     std::set<quint64> ids;
     {
         Lock lock(&m_mutex);
-        for (const auto &interaction : m_interactions) collectDeviceReferences(interaction.toJson(), ids);
-        collectDeviceReferences(m_interactionGraph.toJson(), ids);
+        for (const auto &interaction : m_interactions) collectDeviceReferences(interactionToJson(interaction), ids);
+        collectDeviceReferences(interactionGraphToJson(m_interactionGraph), ids);
         collectDeviceReferences(animationsToJson(), ids);
         for (const auto &preset : m_presets) collectDeviceReferences(presetToJson(preset), ids);
         for (const auto &snapshot : m_snapshots) collectDeviceReferences(snapshotToJson(snapshot, {}), ids);
@@ -816,14 +816,14 @@ QJsonObject Engine::projectToJson(const QString &dir, const QJsonObject &uiState
         for (const auto &[timecode, routes] : m_tcViewports) viewports[QString::number(timecode)] = QJsonArray::fromStringList(routes);
         root["timecode_viewports"] = viewports;
         QJsonArray interactions;
-        for (const Interaction &it : this->interactions()) interactions.append(it.toJson());
+        for (const Interaction &it : this->interactions()) interactions.append(interactionToJson(it));
         root["interactions"] = interactions;
         if (!m_interactionGroups.empty()) {
             QJsonArray groups;
-            for (const InteractionGroup &g : m_interactionGroups) groups.append(g.toJson());
+            for (const InteractionGroup &g : m_interactionGroups) groups.append(interactionGroupToJson(g));
             root["interaction_groups"] = groups;
         }
-        root["interaction_graph"] = m_interactionGraph.toJson();
+        root["interaction_graph"] = interactionGraphToJson(m_interactionGraph);
         // The sequences and their timing profiles: one document (pxs-core's)
         root["sequences"] = QJsonDocument::fromJson(QByteArray::fromStdString(m_sequencer->toJson())).object();
         root["clock"] = m_beatClock.toJson();
@@ -1178,19 +1178,19 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
     {
         std::vector<Interaction> interactions;
         for (const QJsonValue &v : root.value("interactions").toArray()) {
-            Interaction it = Interaction::fromJson(v.toObject());
+            Interaction it = interactionFromJson(v.toObject());
             if (std::any_of(interactions.begin(), interactions.end(), [&](const Interaction &x) { return x.id == it.id; }))
                 it.id = 0; // given one
             interactions.push_back(it);
         }
         std::vector<InteractionGroup> groups;
-        for (const QJsonValue &v : root.value("interaction_groups").toArray()) groups.push_back(InteractionGroup::fromJson(v.toObject()));
+        for (const QJsonValue &v : root.value("interaction_groups").toArray()) groups.push_back(interactionGroupFromJson(v.toObject()));
         setInteractions(interactions, groups);
     }
     if (root.contains("interaction_graph")) {
         InteractionGraph graph;
         QString graphError;
-        if (InteractionGraph::fromJson(root.value("interaction_graph").toObject(), &graph, &graphError))
+        if (interactionGraphFromJson(root.value("interaction_graph").toObject(), &graph, &graphError))
             setInteractionGraph(graph, &graphError);
         if (!graphError.isEmpty()) warnings << QStringLiteral("Interaction graph: ") + graphError;
     }

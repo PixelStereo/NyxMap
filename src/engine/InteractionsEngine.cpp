@@ -1,5 +1,7 @@
 // Engine: the interactions (Interactions.h) — their list, their sources' events, and the chains run each frame.
 #include "EngineInternal.h"
+#include <pxs/core/interaction/describe.h>
+
 #include "InteractionOutput.h"
 #include <pxs/Midi.h>
 #include "EventLog.h"
@@ -18,6 +20,9 @@
 #include <cmath>
 #include <utility>
 
+// One of a filter's four settings (a, b, c, d)
+static double &settingOf(InteractionStage &stage, int which) { return stage.value(which); }
+
 // Each one has a name of its own (its address in OSC, its name in the presets and the snapshots): an empty one is
 // given "Interaction N", one taken gets a number after it
 static void nameInteractions(std::vector<Interaction> &list)
@@ -25,14 +30,14 @@ static void nameInteractions(std::vector<Interaction> &list)
     QSet<QString> taken;
     int next = 1;
     for (Interaction &it : list) {
-        QString base = it.name.trimmed();
+        QString base = qs(it.name).trimmed();
         if (base.isEmpty()) {
             while (taken.contains(QStringLiteral("Interaction %1").arg(next))) ++next;
             base = QStringLiteral("Interaction %1").arg(next);
         }
         QString n = base;
         for (int k = 2; taken.contains(n); ++k) n = QStringLiteral("%1 %2").arg(base).arg(k);
-        it.name = n;
+        it.name = ss(n);
         taken.insert(n);
     }
 }
@@ -40,7 +45,7 @@ static void nameInteractions(std::vector<Interaction> &list)
 void Engine::configureInteractionTarget(Interaction &it, quint64 layer, const QString &path) const
 {
     Lock lk(&m_mutex);
-    m_interactionRunner.configureTarget(it, layer, path);
+    m_interactionRunner.configureTarget(it, layer, ss(path));
 }
 
 InteractionGraph Engine::interactionGraph() const
@@ -53,7 +58,11 @@ bool Engine::setInteractionGraph(const InteractionGraph &graph, QString *error)
 {
     {
         Lock lk(&m_mutex);
-        if (!graph.compile(nullptr, error)) return false;
+        std::string why;
+        if (!graph.compile(nullptr, &why)) {
+            if (error) *error = qs(why);
+            return false;
+        }
         m_interactionGraph = graph;
         m_interactionGraphDirty = true;
     }
@@ -176,7 +185,7 @@ bool Engine::sampleInteractionLevels(std::vector<InteractionLevel> *out) const
 bool Engine::oscAddressClaimed(const QString &address) const
 {
     Lock lk(&m_mutex);
-    return m_interactionRunner.oscAddressClaimed(address);
+    return m_interactionRunner.oscAddressClaimed(ss(address));
 }
 
 void Engine::feedInteraction(const InteractionEvent &e)
@@ -184,7 +193,7 @@ void Engine::feedInteraction(const InteractionEvent &e)
     if (e.source == InteractionSource::Keyboard || e.source == InteractionSource::Midi) {
         const int channel = e.source == InteractionSource::Keyboard ? EventLog::Keyboard : EventLog::MidiIn;
         if (EventLog::instance().wants(channel)) {
-            const QString line = e.describe() + QStringLiteral(" = ") + QString::number(e.value, 'g', 5);
+            const QString line = qs(pxs::core::interaction::describe(e)) + QStringLiteral(" = ") + QString::number(e.value, 'g', 5);
             EventLog::instance().append(channel, line);
             emit eventObserved(EventLog::channelName(channel), line);
         }
@@ -249,9 +258,9 @@ void Engine::updateMidiInputs()
 // at once. Either way, what was moving it (a snapshot's fade, another action's) lets go.
 void Engine::feedControlAction(const QString &path, double value)
 {
-    ChangeFeed::address(QLatin1Char('/') + path.section(QLatin1Char('/'), 0, 1)); // the control and what is under it: its feedback
+    pxs::changeFeed().address(ss(QLatin1Char('/') + path.section(QLatin1Char('/'), 0, 1))); // the control and what is under it: its feedback
     syncInteractionDefinitions();
-    m_interactionRunner.feedControlAction(path, value);
+    m_interactionRunner.feedControlAction(ss(path), value);
 }
 
 void Engine::sendInteractionOsc(const InteractionConsequence &c, double sourceValue)
@@ -261,8 +270,9 @@ void Engine::sendInteractionOsc(const InteractionConsequence &c, double sourceVa
     static const QRegularExpression addressPattern(QStringLiteral("^/[^\\s#*,?\\[\\]{}]+$"));
     if (!SequenceFeedback::parseTarget(qs(c.oscDestination), &host, &port) ||
         !addressPattern.match(qs(c.oscAddress)).hasMatch() || qs(c.oscAddress).contains(QChar::Null)) return;
-    osc::Message message{qs(c.oscAddress), {}, {}};
-    for (const auto argument : c.oscArguments) {
+    QString types;
+    QVariantList arguments;
+    for (const QJsonValue argument : pxs::convert::jsonArrayFromText(c.oscArguments)) {
         QVariant value = argument.toVariant();
         char tag = 'N';
         if (argument.isString()) {
@@ -282,10 +292,10 @@ void Engine::sendInteractionOsc(const InteractionConsequence &c, double sourceVa
         } else if (!argument.isNull()) {
             return;
         }
-        message.types += QLatin1Char(tag);
-        message.args.push_back(value);
+        types += QLatin1Char(tag);
+        arguments.push_back(value);
     }
-    const QByteArray packet = osc::encode(message);
+    const QByteArray packet = oscPacket(oscMessage(qs(c.oscAddress), types, arguments));
     if (packet.size() > 65507) return;
     QMetaObject::invokeMethod(this, [this, host, port, packet, address = qs(c.oscAddress)] {
         const auto send = [this, port, packet, address](const QHostAddress &target) {
@@ -313,9 +323,9 @@ bool Engine::writeInteractionOutput(const QString &path, double value, bool acti
         writeDeviceOutput(output.destination.toULongLong(), output.address, value, action);
     } else if (output.protocol == "osc") {
         InteractionConsequence message;
-        message.oscDestination = output.destination;
-        message.oscAddress = output.address;
-        message.oscArguments = output.arguments;
+        message.oscDestination = ss(output.destination);
+        message.oscAddress = ss(output.address);
+        message.oscArguments = pxs::convert::toJsonText(output.arguments);
         sendInteractionOsc(message, value);
     } else if (output.protocol == "dmx") {
         const auto id = output.destination.toULongLong();
@@ -361,7 +371,7 @@ bool Engine::readNumber(quint64 holder, const QString &path, double *value) cons
 bool Engine::writeValue(quint64 holder, const QString &path, const QVariant &value)
 {
     auto *parameter = findParameter(holder, path);
-    return parameter && (parameter->info().access & ParamInfo::Write) && parameter->setValue(value);
+    return parameter && (parameter->info().access & ParamInfo::Write) && parameter->setValue(pxs::convert::toValue(value));
 }
 
 bool Engine::holderWritable(quint64 holder) const
@@ -418,7 +428,7 @@ void Engine::syncInteractionDefinitions()
     if (std::exchange(m_interactionGraphDirty, false))
         m_interactionRunner.setGraph(m_interactionGraph);
     if (std::exchange(m_interactionOutputsDirty, false))
-        m_interactionRunner.invalidateOutputs(QStringLiteral("output/device/"));
+        m_interactionRunner.invalidateOutputs("output/device/");
     if (std::exchange(m_interactionResetPending, false))
         m_interactionRunner.reset();
 }
@@ -460,18 +470,18 @@ void Engine::makeInteractionParams()
     m_interactionParams.clear();
     using T = Parameter::Type;
     auto graph = std::make_unique<Parameter>(parameter(QStringLiteral("interaction/0/graph"), QStringLiteral("Interactions › Graph"), T::Text));
-    graph->bind([this] { return QVariant(QString::fromUtf8(QJsonDocument(m_interactionGraph.toJson()).toJson(QJsonDocument::Compact))); },
-        [this](const QVariant &value) {
+    graph->bind(qget([this] { return QVariant(QString::fromUtf8(QJsonDocument(interactionGraphToJson(m_interactionGraph)).toJson(QJsonDocument::Compact))); }),
+        qset([this](const QVariant &value) {
             InteractionGraph next;
             const auto document = QJsonDocument::fromJson(value.toString().toUtf8());
-            if (InteractionGraph::fromJson(document.object(), &next)) setInteractionGraph(next);
-        });
+            if (interactionGraphFromJson(document.object(), &next)) setInteractionGraph(next);
+        }));
     m_interactionParams.push_back(std::move(graph));
     for (const Interaction &root : m_interactions) for (int axis = 0; axis < (root.xyInputs.empty() ? 1 : 2); ++axis) {
         const Interaction &it = axis ? root.xyInputs.front() : root;
         const quint64 id = root.id;
         const QString prefix = QStringLiteral("interaction/%1/%2").arg(id).arg(axis ? QStringLiteral("xy/y/") : QString());
-        const QString cat = QStringLiteral("Interactions › %1 › %2").arg(root.name).arg(axis ? QStringLiteral("Y › ") : QString());
+        const QString cat = QStringLiteral("Interactions › %1 › %2").arg(qs(root.name)).arg(axis ? QStringLiteral("Y › ") : QString());
         // Read and written in the interaction of that id (the lock held by the caller); a write tells the interface
         auto find = [this, id, axis]() -> Interaction * {
             for (Interaction &x : m_interactions)
@@ -526,7 +536,7 @@ void Engine::makeInteractionParams()
         // (a Remap's: its In shown in the source's, its Out in the target's)
         double sLo = 0, sHi = 1, tLo = 0, tHi = 1;
         if (it.source == InteractionSource::Internal) {
-            if (const Parameter *p = lookup(it.sourceHolder, it.sourcePath); p && p->isNumber()) {
+            if (const Parameter *p = lookup(it.sourceHolder, qs(it.sourcePath)); p && p->isNumber()) {
                 sLo = p->info().min;
                 sHi = p->info().max;
             }
@@ -537,7 +547,7 @@ void Engine::makeInteractionParams()
                 for (const auto &p : device->second)
                     if (p.path == it.sourcePath) { sLo = p.min; sHi = p.max; break; }
         }
-        if (const Parameter *p = lookup(root.holder, root.xyInputs.empty() ? root.path : root.path + (axis ? "/y" : "/x")); p && p->isNumber()) {
+        if (const Parameter *p = lookup(root.holder, root.xyInputs.empty() ? qs(root.path) : qs(root.path) + (axis ? "/y" : "/x")); p && p->isNumber()) {
                 tLo = p->info().min;
                 tHi = p->info().max;
             }
@@ -545,7 +555,7 @@ void Engine::makeInteractionParams()
         // Only what is in play for this interaction: the settings of its kind of source, its chain (a Mapping's, not an
         // Action's), the alpha of a whole color target
         const bool mapping = !it.isAction();
-        const bool wholeColor = !lookup(root.holder, root.path) && lookup(root.holder, root.path + QStringLiteral("/r"));
+        const bool wholeColor = !lookup(root.holder, qs(root.path)) && lookup(root.holder, qs(root.path) + QStringLiteral("/r"));
         flag(QStringLiteral("enable"), QStringLiteral("On"), true, [](Interaction &x) -> bool & { return x.enabled; });
         if (mapping)
             number(QStringLiteral("master"), QStringLiteral("Master Level"), 0, 1, 1, [](Interaction &x) -> double & { return x.master; })
@@ -556,8 +566,8 @@ void Engine::makeInteractionParams()
                  [](Interaction &x) -> bool & { return x.colorMapAlpha; });
         if (mapping && (it.source == InteractionSource::Midi || it.source == InteractionSource::Osc))
         add(QStringLiteral("takeover"), QStringLiteral("Takeover"), T::Choice)
-            .choices({QStringLiteral("pickup"), QStringLiteral("jump")})
-            .byDefault(QStringLiteral("jump"))
+            .choices({"pickup", "jump"})
+            .byDefault("jump")
             .bind(qget([find] {
                       Interaction *x = find();
                       return x ? QVariant(x->takeover == Takeover::PickUp ? QStringLiteral("pickup") : QStringLiteral("jump")) : QVariant();
@@ -573,7 +583,7 @@ void Engine::makeInteractionParams()
         for (size_t k = 0; mapping && k < it.filters.size(); ++k) {
             const InteractionStage &f = it.filters[k];
             const QString path = QStringLiteral("filters/%1/").arg(k + 1);
-            const QString name = QStringLiteral("Filter %1 %2 › ").arg(k + 1).arg(f.displayName());
+            const QString name = QStringLiteral("Filter %1 %2 › ").arg(k + 1).arg(interactionStageName(f));
             flag(path + QStringLiteral("enable"), name + QStringLiteral("On"), true, [k](Interaction &x) -> bool & {
                 static bool gone = false; // the filters changed meanwhile (the list is made again)
                 return k < x.filters.size() ? x.filters[k].enabled : gone;
@@ -584,7 +594,7 @@ void Engine::makeInteractionParams()
                     ops << mathOpName(MathOp(n));
                 add(path + "operation", name + "Operation", T::Choice)
                     .choices(utf8List(ops))
-                    .byDefault(ops[int(MathOp::Multiply)])
+                    .byDefault(ss(ops[int(MathOp::Multiply)]))
                     .bind(
                         qget([find, k, ops] {
                             auto *x = find();
@@ -605,7 +615,7 @@ void Engine::makeInteractionParams()
                 const double lo = remap ? (which < 2 ? sLo : tLo) : set.min, hi = remap ? (which < 2 ? sHi : tHi) : set.max;
                 Parameter &p = number(path + QChar('a' + which), name + set.name, lo, hi, set.def, [k, which](Interaction &x) -> double & {
                     static double gone = 0;
-                    return k < x.filters.size() ? x.filters[k].setting(which) : gone;
+                    return k < x.filters.size() ? settingOf(x.filters[k], which) : gone;
                 });
                 if (remap && which >= 2) p.animatable(); // its Out: where the target goes (a timeline can move it)
             }
@@ -651,7 +661,7 @@ void Engine::makeInteractionParams()
             QStringList keys;
             for (const auto &key : choiceKeys)
                 keys << key.toLower();
-            add(path, name, T::Choice).choices(utf8List(keys)).byDefault(keys.front()).ramp(Parameter::Ramp::Cut).bind(
+            add(path, name, T::Choice).choices(utf8List(keys)).byDefault(ss(keys.front())).ramp(Parameter::Ramp::Cut).bind(
                 qget([find, get, keys] {
                     Interaction *x = find();
                     return x ? QVariant(keys.value(get(*x))) : QVariant();
@@ -665,15 +675,15 @@ void Engine::makeInteractionParams()
                 }));
         };
         // A value of the show, as text: "<layer id>:<address>" (0: the composition)
-        auto valueRef = [](quint64 layer, const QString &path) { return path.isEmpty() ? QString() : QStringLiteral("%1:%2").arg(layer).arg(path); };
-        auto parseRef = [](const QString &s, quint64 *layer, QString *path) {
+        auto valueRef = [](quint64 layer, const std::string &path) { return path.empty() ? QString() : QStringLiteral("%1:%2").arg(layer).arg(qs(path)); };
+        auto parseRef = [](const QString &s, std::uint64_t *layer, std::string *path) {
             const int colon = s.indexOf(QLatin1Char(':'));
             *layer = colon < 0 ? 0 : s.left(colon).toULongLong();
-            *path = colon < 0 ? QString() : s.mid(colon + 1);
+            *path = colon < 0 ? std::string() : ss(s.mid(colon + 1));
         };
-        text(QStringLiteral("name"), QStringLiteral("Name"), [](const Interaction &x) { return x.name; },
+        text(QStringLiteral("name"), QStringLiteral("Name"), [](const Interaction &x) { return qs(x.name); },
              [](Interaction &x, const QString &v) {
-                 if (!v.trimmed().isEmpty()) x.name = v.trimmed();
+                 if (!v.trimmed().isEmpty()) x.name = ss(v.trimmed());
              });
         choice(
             QStringLiteral("source/kind"), QStringLiteral("Source"),
@@ -681,10 +691,10 @@ void Engine::makeInteractionParams()
              QStringLiteral("audio"), QStringLiteral("device")},
             [](const Interaction &x) { return int(x.source); },
             [](Interaction &x, int k) { x.source = InteractionSource(k); });
-        text(QStringLiteral("source/key"), QStringLiteral("Key"), [](const Interaction &x) { return x.key; },
-             [](Interaction &x, const QString &v) { x.key = v; });
-        text(QStringLiteral("source/midi/input"), QStringLiteral("MIDI Input"), [](const Interaction &x) { return x.midiPort; },
-             [](Interaction &x, const QString &v) { x.midiPort = v; });
+        text(QStringLiteral("source/key"), QStringLiteral("Key"), [](const Interaction &x) { return qs(x.key); },
+             [](Interaction &x, const QString &v) { x.key = ss(v); });
+        text(QStringLiteral("source/midi/input"), QStringLiteral("MIDI Input"), [](const Interaction &x) { return qs(x.midiPort); },
+             [](Interaction &x, const QString &v) { x.midiPort = ss(v); });
         if (it.source == InteractionSource::Midi)
         whole(QStringLiteral("source/midi/channel"), QStringLiteral("MIDI Channel"), 0, 16, 0, [](Interaction &x) -> int & { return x.midiChannel; });
         if (it.source == InteractionSource::Midi)
@@ -694,8 +704,8 @@ void Engine::makeInteractionParams()
                [](Interaction &x, int k) { x.midiMessage = MidiMessageKind(k); });
         if (it.source == InteractionSource::Midi && it.midiMessage != MidiMessageKind::PitchBend)
         whole(QStringLiteral("source/midi/number"), QStringLiteral("MIDI Number"), 0, 127, 0, [](Interaction &x) -> int & { return x.midiNumber; });
-        text(QStringLiteral("source/osc/address"), QStringLiteral("OSC Address"), [](const Interaction &x) { return x.oscAddress; },
-             [](Interaction &x, const QString &v) { x.oscAddress = v; });
+        text(QStringLiteral("source/osc/address"), QStringLiteral("OSC Address"), [](const Interaction &x) { return qs(x.oscAddress); },
+             [](Interaction &x, const QString &v) { x.oscAddress = ss(v); });
         if (it.source == InteractionSource::Osc)
         whole(QStringLiteral("source/osc/argument"), QStringLiteral("OSC Argument"), 0, 63, 0, [](Interaction &x) -> int & { return x.oscArgument; });
         text(QStringLiteral("source/internal"), QStringLiteral("Follows"),
@@ -709,30 +719,30 @@ void Engine::makeInteractionParams()
         number(QStringLiteral("source/audio/low"),QStringLiteral("Audio Low Hz"),20,20000,20,[](Interaction &x)->double &{return x.audioLow;}).limits(20,20000);
         if (it.source == InteractionSource::Audio)
         number(QStringLiteral("source/audio/high"),QStringLiteral("Audio High Hz"),20,20000,20000,[](Interaction &x)->double &{return x.audioHigh;}).limits(20,20000);
-        if (it.source == InteractionSource::Audio && it.audioFeature == Interaction::AudioFeature::Hit)
+        if (it.source == InteractionSource::Audio && it.audioFeature == pxs::core::interaction::AudioFeature::Hit)
         number(QStringLiteral("source/audio/sensitivity"),QStringLiteral("Audio Hit Sensitivity"),0,1,0.5,[](Interaction &x)->double &{return x.audioSensitivity;}).limits(0,1);
-        if (it.source == InteractionSource::Audio && it.audioFeature == Interaction::AudioFeature::Hit)
+        if (it.source == InteractionSource::Audio && it.audioFeature == pxs::core::interaction::AudioFeature::Hit)
         number(QStringLiteral("source/audio/gap"),QStringLiteral("Audio Hit Minimum Gap"),0.04,2,0.08,[](Interaction &x)->double &{return x.audioGap;}).limits(0.04,2);
         if (it.source == InteractionSource::Audio)
         choice(QStringLiteral("source/audio/feature"),QStringLiteral("Audio Measure"),{QStringLiteral("band"),QStringLiteral("level"),QStringLiteral("onset"),QStringLiteral("hit")},
-            [](const Interaction &x){return int(x.audioFeature);},[](Interaction &x,int k){x.audioFeature=Interaction::AudioFeature(k);});
+            [](const Interaction &x){return int(x.audioFeature);},[](Interaction &x,int k){x.audioFeature=pxs::core::interaction::AudioFeature(k);});
         if (it.source == InteractionSource::Audio)
         choice(QStringLiteral("source/audio/input"),QStringLiteral("Audio Source"),{QStringLiteral("program"),QStringLiteral("input")},
             [](const Interaction &x){return x.audioInput?1:0;},[](Interaction &x,int k){x.audioInput=k==1;});
         text(QStringLiteral("target"), QStringLiteral("Target"), [valueRef](const Interaction &x) { return valueRef(x.holder, x.path); },
              [this, parseRef, axis](Interaction &x, const QString &v) {
                  if (axis) return; // the Y chain shares the root target
-                 quint64 layer = 0;
-                 QString path;
+                 std::uint64_t layer = 0;
+                 std::string path;
                  parseRef(v, &layer, &path);
-                 configureInteractionTarget(x, layer, path);
+                 configureInteractionTarget(x, layer, qs(path));
              });
         // Its filters, all of them: their kinds, order, settings and curves, set at once (their settings then fade)
         text(QStringLiteral("filters"), QStringLiteral("Filters"),
-             [](const Interaction &x) { return QString::fromUtf8(QJsonDocument(Interaction::filtersToJson(x.filters)).toJson(QJsonDocument::Compact)); },
+             [](const Interaction &x) { return QString::fromUtf8(QJsonDocument(interactionFiltersToJson(x.filters)).toJson(QJsonDocument::Compact)); },
              [](Interaction &x, const QString &v) {
                  const QJsonDocument d = QJsonDocument::fromJson(v.toUtf8());
-                 if (d.isArray()) x.filters = Interaction::filtersFromJson(QJsonObject{{"filters", d.array()}});
+                 if (d.isArray()) x.filters = interactionFiltersFromJson(QJsonObject{{"filters", d.array()}});
              });
     }
 }
@@ -744,7 +754,7 @@ namespace {
 const QString kFollowName = QStringLiteral("Follow Timecode");
 bool isFollow(const Interaction &it, quint64 media)
 {
-    return it.holder == media && it.path == QLatin1String("time") && it.name == kFollowName && it.source == InteractionSource::Internal &&
+    return it.holder == media && it.path == QLatin1String("time") && it.name == kFollowName.toStdString() && it.source == InteractionSource::Internal &&
            it.sourcePath == QLatin1String("tc/time");
 }
 } // namespace
@@ -761,11 +771,11 @@ std::vector<Interaction> Engine::withTimecodeFollow(std::vector<Interaction> lis
     }
     if (duration <= 0) return list;
     Interaction it = Interaction::made(InteractionSource::Internal);
-    it.name = kFollowName;
+    it.name = ss(kFollowName);
     it.sourceHolder = timecode;
-    it.sourcePath = QStringLiteral("tc/time");
+    it.sourcePath = "tc/time";
     it.holder = media;
-    it.path = QStringLiteral("time");
+    it.path = "time";
     it.takeover = Takeover::Jump;
     // One frame short of the end: at the very end a looping media is back at its start, and the last frame is what is to be held
     const double last = std::max(0.0, duration - 0.04);
