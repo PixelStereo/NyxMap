@@ -15,7 +15,8 @@ def classify(paths, event="pull_request", ref_type="branch", full=False):
     result = {
         "build": code or force,
         "ui": ui or force,
-        "memory": ui or engine or force,
+        # On main, any code change (submodules included): a pull request can only restore a compiler cache from main
+        "memory": ui or engine or force or (event == "push" and code),
         "tsan": engine or force,
         "fuzz": fuzz or force,
         # Allocation lifetime complements ASan, but does not need a second full workspace build on every PR.
