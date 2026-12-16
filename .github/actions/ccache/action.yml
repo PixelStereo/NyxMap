@@ -4,10 +4,20 @@ inputs:
   key:
     description: The job's cache name (one per compiler setup)
     required: true
+  restore-only:
+    description: "'true': the job saves ~/.ccache itself (actions/cache/save, if always()), so that a run cut short keeps what it compiled"
+    default: 'false'
 runs:
   using: composite
   steps:
     - uses: actions/cache@v4
+      if: inputs.restore-only != 'true'
+      with:
+        path: ~/.ccache
+        key: ccache-${{ inputs.key }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.key }}-
+    - uses: actions/cache/restore@v4
+      if: inputs.restore-only == 'true'
       with:
         path: ~/.ccache
         key: ccache-${{ inputs.key }}-${{ github.sha }}

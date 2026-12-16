@@ -8,6 +8,11 @@ class ScopeTest(unittest.TestCase):
         scope = classify(["src/ui/TimelineActivity.cpp"])
         self.assertTrue(scope["build"] and scope["ui"] and scope["memory"])
         self.assertFalse(scope["tsan"] or scope["fuzz"] or scope["valgrind"] or scope["package"])
+    def test_main_keeps_the_asan_cache_warm(self):
+        paths = ["third_party/pxs-qt"]
+        self.assertTrue(classify(paths, "push")["memory"])
+        self.assertFalse(classify(paths)["memory"])
+
     def test_packaging_rebuilds_the_packages(self):
         for path in ("packaging/linux/AppRun", "third_party/pxs-av", "licenses/LGPL-3.0.txt", "THIRD-PARTY-NOTICES.md"):
             self.assertTrue(classify([path])["package"], path)

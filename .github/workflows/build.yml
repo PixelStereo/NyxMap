@@ -303,13 +303,24 @@ jobs:
         uses: ./.github/actions/ccache
         with:
           key: asan
+          restore-only: true
       - name: Build with AddressSanitizer
         timeout-minutes: 15
         run: |
           cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+            -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O1 -g1" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O1 -g1" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address"
-          cmake --build build-asan --target nyxmap_workspace_ui_test -j4
+          cmake --build build-asan --target nyxmap_workspace_ui_test -j"$(nproc)"
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+      - name: Keep the compiler cache, also after a failed or cut run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-asan-${{ github.sha }}-${{ github.run_attempt }}
       - name: Exercise workspace lifetime
         timeout-minutes: 5
         env:
