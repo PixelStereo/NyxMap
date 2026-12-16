@@ -44,9 +44,8 @@
 #include <pxs/devicemanager/Context.h>
 #include <pxs/devicemanager/DmxPage.h>
 #include <pxs/devicemanager/Manager.h>
-#include <pxs/devicemanager/Pages.h>
+#include <pxs/devicemanager/StandardPages.h>
 #include <pxs/devicemanager/TimecodeOutputsPage.h>
-#include <pxs/devicemanager/RailIcons.h>
 #include <pxs/DeviceManagerWindow.h>
 #include "Widgets.h"
 
@@ -456,45 +455,25 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_engine, &Engine::fixturesChanged, this, [this] { refreshFixturePicker(); });
     connect(m_fixtureInspector, &FixtureInspector::projectEdited, this, &MainWindow::markDirty);
     // The Device Manager: the manager of every PixelStereo application, in a window of its own (Window > Device Manager). The history of the
-    // manager is the application's: one undo for everything the user does. Its pages: the addresses (OSC, OSCQuery, MIDI) and the DMX
-    // outputs the devices keep (the engine sends its own DMX, so there is no grid to send by hand). The clocks stay the engine's own
-    // (the Timecode outputs of the Timeline), as the DMX fixtures are the Fixtures tab's
+    // manager is the application's: one undo for everything the user does. Its pages are the toolkit's standard ones: the addresses (OSC,
+    // OSCQuery, MIDI), the DMX outputs the devices keep (the engine sends its own DMX, so there is no grid to send by hand) and where the
+    // timecodes are sent. The clocks stay the engine's own (the Timecode generators), as the DMX fixtures are the Fixtures tab's
     m_deviceContext = std::make_unique<pxs::devicemanager::Context>(m_engine->devices(), QStringLiteral("NyxMap"));
     m_deviceContext->history.setStack(m_undo);
     auto *deviceManager = new pxs::devicemanager::Manager(*m_deviceContext);
     {
-        using pxs::devicemanager::Kind;
-        namespace icons = pxs::devicemanager::railicons;
-        auto &devices = m_engine->devices();
-        const auto count = [&devices](Kind kind) {
-            return [&devices, kind] {
-                int n = 0;
-                for (const auto *d : devices.all()) n += d->kind == kind;
-                return n;
-            };
-        };
-        const auto online = [&devices](Kind kind) {
-            return [&devices, kind] {
-                for (const auto *d : devices.all()) {
-                    if (d->kind != kind) continue;
-                    if (devices.online(d->id)) return true;
-                    for (const auto &p : d->patches)
-                        if (devices.patchOnline(p)) return true;
-                }
-                return false;
-            };
-        };
-        deviceManager->addPage({tr("OSC"), tr("Receivers to send messages to"), icons::osc, new pxs::devicemanager::OscPage(*m_deviceContext), Kind::Osc,
-                                tr("Nothing is sent to an OSC device."), count(Kind::Osc), online(Kind::Osc)});
-        deviceManager->addPage({tr("OSCQuery"), tr("Servers found on the network, their values and controls"), icons::oscquery,
-                                new pxs::devicemanager::OscQueryPage(*m_deviceContext), Kind::OscQuery,
-                                tr("The trees of the servers are not shown, and nothing is written to them."), count(Kind::OscQuery), online(Kind::OscQuery)});
-        deviceManager->addPage({tr("MIDI"), tr("Devices, the ports they are on, and what comes in"), icons::midi,
-                                new pxs::devicemanager::MidiPage(*m_deviceContext), Kind::Midi,
-                                tr("Nothing is sent to MIDI and no input is heard. The ports stay declared."), count(Kind::Midi), online(Kind::Midi)});
-        // The DMX page without a sender: the engine sends its own DMX, so the outputs are the devices' and the grid only shows the network. The two
-        // inputs (Art-Net, sACN) are the machine's, not the project's: kept in the settings, and off until they are switched on
-        auto *dmxPage = new pxs::devicemanager::DmxPage(*m_deviceContext);
+        namespace pages = pxs::devicemanager::pages;
+        deviceManager->addPage(pages::osc(*m_deviceContext));
+        deviceManager->addPage(pages::oscQuery(*m_deviceContext));
+        auto midi = pages::midi(*m_deviceContext);
+        // Muting MIDI does not reach the engine's own MTC
+        midi.mutedText = tr("Nothing is sent to MIDI devices and none is heard; the Timecode generators still send their MTC. "
+                            "The ports stay declared.");
+        deviceManager->addPage(std::move(midi));
+        // The DMX page without a sender. Its two inputs (Art-Net, sACN) are the machine's, not the project's: kept in the settings, and off
+        // until they are switched on
+        auto dmx = pages::dmx(*m_deviceContext);
+        auto *dmxPage = static_cast<pxs::devicemanager::DmxPage *>(dmx.widget);
         {
             QList<pxs::devicemanager::DmxInput> inputs{pxs::devicemanager::DmxInput::fromJson({}, false), pxs::devicemanager::DmxInput::fromJson({}, true)};
             for (auto &in : inputs) in.enabled = false;
@@ -509,18 +488,11 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
                 QSettings().setValue(QStringLiteral("deviceManager/dmxInputs"), QJsonDocument(list).toJson(QJsonDocument::Compact));
             });
         }
-        deviceManager->addPage({tr("DMX"), tr("Art-Net and sACN outputs and inputs, and the network monitor"), icons::dmx, dmxPage, std::nullopt,
-                                QString(), // the engine sends its own DMX: the rail cannot mute it
-                                [&devices] { return int(devices.dmxOutputs().size()); },
-                                [&devices] {
-                                    for (const auto &o : devices.dmxOutputs())
-                                        if (o.enabled) return true;
-                                    return false;
-                                }});
-        // The Timecode page without a clock: the clocks are the Timecode generators' (layers), the page patches where each one is sent (MTC on
-        // MIDI ports, LTC on audio channels) and says which layer drives it
-        auto *timecodePage = new pxs::devicemanager::TimecodeOutputsPage(*m_deviceContext,
+        deviceManager->addPage(std::move(dmx));
+        // The Timecode page without a clock: the clocks are the Timecode generators' (layers), the page says which layer drives each output
+        auto timecode = pages::timecodeOutputs(*m_deviceContext,
             tr("No timecode output yet.\nPress + to make one, then choose it in the Output of a Timecode generator."));
+        auto *timecodePage = static_cast<pxs::devicemanager::TimecodeOutputsPage *>(timecode.widget);
         timecodePage->drivenBy = [this](quint64 output) {
             const int user = m_engine->timecodeOutputUser(output);
             if (user < 0) return QString();
@@ -528,9 +500,8 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
             const Layer *l = m_engine->layer(user);
             return l ? tr("Layer %1").arg(l->name) : QString();
         };
-        deviceManager->addPage({tr("Timecode"), tr("Where the Timecode generators are sent: MTC on MIDI ports, LTC on audio channels"), icons::timecode,
-                                timecodePage, std::nullopt, QString(), // the engine sends its own timecode: the rail cannot mute it
-                                count(Kind::Timecode), [this] { return !m_engine->timecodeOutputs().empty(); }});
+        timecode.active = [this] { return !m_engine->timecodeOutputs().empty(); }; // the engine's outputs light the dot
+        deviceManager->addPage(std::move(timecode));
         deviceManager->showPage(0);
     }
     deviceManager->setObjectName(QStringLiteral("showDevices"));
