@@ -1,5 +1,6 @@
 #pragma once
 #include <pxs/core/sequence/clock_follower.h>
+#include <pxs/core/sequence/library.h>
 #include "PxsNames.h"
 #include <QSurface>
 #include "RealtimeTiming.h"
@@ -544,15 +545,7 @@ public:
     // How the library is arranged: groups (nested), snapshots and presets, in order. Each kind keeps its own numbering: the
     // snapshots' order (their indexes) and the presets' are this tree's, depth first, each among its own kind. A snapshot node
     // has `snapshot` (its id), a preset node `preset` (its id: the two kinds count their ids apart), a group `group` (its id)
-    struct SnapshotNode {
-        quint64 snapshot = 0;
-        quint64 preset = 0;
-        quint64 group = 0;
-        QString name; // a group's
-        bool open = true;
-        std::vector<SnapshotNode> children;
-        bool operator==(const SnapshotNode &o) const;
-    };
+    using SnapshotNode = pxs::core::sequence::LibraryNode<QString>;
     // The library as it is arranged, and rearranged (dragged, grouped): a group without an id gets one; a member missing from
     // it goes at the end, one it does not have is dropped; the snapshots' and the presets' order follow
     std::vector<SnapshotNode> libraryTree() const;
@@ -591,6 +584,7 @@ public:
         QJsonArray timelines;
         int indexOf(quint64 layer, const QString &path) const; // -1: not in it
     };
+    quint64 reservePresetId();
     int presetCount() const;
     std::vector<Preset> presets() const;
     void setPresets(const std::vector<Preset> &all); // as they are (an undo)
