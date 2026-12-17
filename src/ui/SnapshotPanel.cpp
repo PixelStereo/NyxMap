@@ -2,11 +2,12 @@
 #include "SnapshotPanel.h"
 #include "ValueCells.h"
 #include <ColorPicker.h>
-#include "LibraryRail.h"
+#include <pxs/LibraryRail.h>
+#include <pxs/SnapshotView.h>
 #include "FittedTableHeader.h"
 #include "AdaptiveSplitter.h"
 #include "Commands.h"
-#include "LibraryTree.h"
+#include <pxs/LibraryTree.h>
 #include <QKeySequence>
 #include "PresetEditor.h"
 #include "EngineInternal.h"
@@ -506,20 +507,20 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     symbolButton(m_newGroup);
     m_newGroup->setToolTip(QStringLiteral("A new group: drag snapshots and presets (and groups) into it"));
     lv->addLayout(bar);
-    m_list = new LibraryList(SnapshotRole, GroupRole, kNodeMime, {QString::fromLatin1(kSnapshotMime), QString::fromLatin1(kPresetMime)});
+    m_list = new pxs::sequenceview::LibraryList(SnapshotRole, GroupRole, kNodeMime, {QString::fromLatin1(pxs::sequenceview::snapshotMime), QString::fromLatin1(pxs::sequenceview::presetMime)});
     m_list->setPresetRole(PresetRole);
     m_list->carry = [](QMimeData *m, QTreeWidgetItem *it) { // onto a step of a sequence
-        if (const quint64 preset = it->data(0, PresetRole).toULongLong()) m->setData(kPresetMime, QByteArray::number(preset));
-        else m->setData(kSnapshotMime, QByteArray::number(it->data(0, SnapshotRole).toULongLong()));
+        if (const quint64 preset = it->data(0, PresetRole).toULongLong()) m->setData(pxs::sequenceview::presetMime, QByteArray::number(preset));
+        else m->setData(pxs::sequenceview::snapshotMime, QByteArray::number(it->data(0, SnapshotRole).toULongLong()));
         m->setText(it->text(1));
     };
-    m_groups = std::make_shared<LibraryGroups>(m_list, QStringLiteral("Library"), LibraryGroups::Access{
+    m_groups = std::make_shared<pxs::sequenceview::LibraryGroups>(m_list, QStringLiteral("Library"), pxs::sequenceview::LibraryGroups::Access{
         [this] { return m_engine->libraryTree(); },
-        [this](const LibraryGroups::Tree &before, const LibraryGroups::Tree &after, const QString &text) {
-            m_undo->push(new cmd::SetLibraryTree([e = m_engine](const LibraryGroups::Tree &tree) { e->setLibraryTree(tree); }, before, after, text));
+        [this](const pxs::sequenceview::LibraryGroups::Tree &before, const pxs::sequenceview::LibraryGroups::Tree &after, const QString &text) {
+            m_undo->push(new cmd::SetLibraryTree([e = m_engine](const pxs::sequenceview::LibraryGroups::Tree &tree) { e->setLibraryTree(tree); }, before, after, text));
             emit edited();
         },
-        [this](const LibraryGroups::Tree &tree) {
+        [this](const pxs::sequenceview::LibraryGroups::Tree &tree) {
             m_applying = true;
             m_engine->setLibraryTree(tree);
             m_applying = false;
@@ -567,7 +568,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         t->start();
     }
     m_list->setObjectName(QStringLiteral("snapshotList"));
-    bar->insertWidget(0, new LibraryFilter(m_list, QStringLiteral("snapshotFilter"), [this] { refresh(); }), 1);
+    bar->insertWidget(0, new pxs::sequenceview::LibraryFilter(m_list, QStringLiteral("snapshotFilter"), [this] { refresh(); }), 1);
     lv->addWidget(m_list, 1);
     left->setMinimumWidth(220);
     m_modeListStack = new QStackedWidget;
@@ -797,7 +798,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
     m_layerCells = new ValueCells(m_layers, ColValue, [this](QTreeWidgetItem *it) { return snapshotCell(it); });
     m_presetCells = new ValueCells(m_presetValues, ColValue, [this](QTreeWidgetItem *it) { return presetCell(it); });
     for (QTreeWidget *sheet : {m_layers, m_presetValues}) {
-        new ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
+        new pxs::sequenceview::ListKeys(sheet, {[this] { focusDetail(); }, {}, {}, {}, {}});
         sheet->installEventFilter(this); // Shift+Return, Esc: the timing panel
         // A cell without a widget; one with a field is watched itself (watchTimingCell)
         connect(sheet, &QTreeWidget::itemPressed, this, [this, sheet](QTreeWidgetItem *it, int column) {
@@ -893,7 +894,7 @@ SnapshotPanel::SnapshotPanel(Engine *engine, QUndoStack *undo, QWidget *parent)
         }, Qt::QueuedConnection);
     });
     connect(m_newGroup, &QPushButton::clicked, this, [this] { m_groups->newGroup(); });
-    new ListKeys(m_list, {[this] {
+    new pxs::sequenceview::ListKeys(m_list, {[this] {
                               if (QTreeWidgetItem *it = m_list->currentItem())
                                   m_list->editItem(it, it->data(0, GroupRole).toULongLong() ? 0 : 1);
                           },
@@ -1075,13 +1076,13 @@ void SnapshotPanel::refresh()
                     it->setText(2, QStringLiteral("%1 s").arg(p.fade, 0, 'f', 1));
                     it->setData(0, PresetRole, p.id);
                     it->setData(1, MetaRole, QStringLiteral("preset · %1 s · %2 values").arg(p.fade, 0, 'g', 4).arg(p.values.size()));
-                    it->setData(1, UsesRole, LibraryRail::usesOf(m_engine, LibraryRail::Presets, p.id));
+                    it->setData(1, UsesRole, QVariant::fromValue<qulonglong>(pxs::sequenceview::LibraryRail::usesOf(m_engine->sequencer(), pxs::sequenceview::LibraryRail::Presets, p.id)));
                     it->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter);
                     it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
                     it->setToolTip(1, QStringLiteral("Preset: %1 value(s)").arg(p.values.size()));
                     it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
                 } else if (!node.snapshot) {
-                    LibraryGroups::styleGroup(it, node, GroupRole, QStringLiteral("snapshots and presets"));
+                    pxs::sequenceview::LibraryGroups::styleGroup(it, node, GroupRole, QStringLiteral("snapshots and presets"));
                     add(node.children, it);
                     it->setExpanded(node.open);
                 } else {
@@ -1094,7 +1095,7 @@ void SnapshotPanel::refresh()
                     it->setText(2, QStringLiteral("%1 s").arg(m.fade, 0, 'f', 1));
                     it->setData(0, SnapshotRole, m.id);
                     it->setData(1, MetaRole, QStringLiteral("%1 s · %2 values").arg(m.fade, 0, 'g', 4).arg(m_engine->stepTiming(m, StepFade()).rows.size()));
-                    it->setData(1, UsesRole, LibraryRail::usesOf(m_engine, LibraryRail::Snapshots, m.id));
+                    it->setData(1, UsesRole, QVariant::fromValue<qulonglong>(pxs::sequenceview::LibraryRail::usesOf(m_engine->sequencer(), pxs::sequenceview::LibraryRail::Snapshots, m.id)));
                     it->setTextAlignment(0, Qt::AlignRight | Qt::AlignVCenter);
                     it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
                     it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
@@ -1526,7 +1527,7 @@ void SnapshotPanel::refreshStatus()
         m_statusLabel->setStyleSheet(QStringLiteral("font-size:11px; font-weight:600; color:#4cd964;"));
     }
     const quint64 id = preset ? m_engine->preset(index).id : m_engine->snapshot(index).id;
-    const int uses = LibraryRail::usesOf(m_engine, preset ? LibraryRail::Presets : LibraryRail::Snapshots, id);
+    const auto uses = pxs::sequenceview::LibraryRail::usesOf(m_engine->sequencer(), preset ? pxs::sequenceview::LibraryRail::Presets : pxs::sequenceview::LibraryRail::Snapshots, id);
     m_usageLabel->setVisible(uses > 0);
     m_usageLabel->setText(uses == 1 ? QStringLiteral("· used in 1 step: a change here applies to it")
                                     : QStringLiteral("· used in %1 steps: a change here applies to all of them").arg(uses));
@@ -1540,23 +1541,14 @@ QDialog *SnapshotPanel::showComparison(bool otherPreset, quint64 otherId)
     if (index < 0 || otherIndex < 0) return nullptr;
     const QString nameA = mine ? m_engine->preset(index).name : m_engine->snapshot(index).name;
     const QString nameB = otherPreset ? m_engine->preset(otherIndex).name : m_engine->snapshot(otherIndex).name;
-    int count = 0;
-    auto *table = contentDifferenceTable(m_engine, contentAsPreset(m_engine, mine, mine ? m_engine->preset(index).id : m_engine->snapshot(index).id),
-                                         contentAsPreset(m_engine, otherPreset, otherId), nameA, nameB, &count);
-    auto *dialog = new QDialog(this);
-    dialog->setObjectName(QStringLiteral("comparisonDialog"));
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("%1  ↔  %2").arg(nameA, nameB));
-    auto *layout = new QVBoxLayout(dialog);
-    auto *summary = new QLabel(count == 0 ? QStringLiteral("No difference in the values.")
-                                          : QStringLiteral("%1 value(s) differ. A dash: the value is not in it.").arg(count));
-    summary->setObjectName(QStringLiteral("comparisonSummary"));
-    layout->addWidget(summary);
-    table->setParent(dialog);
-    layout->addWidget(table, 1);
-    dialog->resize(640, 420);
-    dialog->show();
-    return dialog;
+    const auto first = contentAsPreset(m_engine, mine, mine ? m_engine->preset(index).id : m_engine->snapshot(index).id);
+    const auto second = contentAsPreset(m_engine, otherPreset, otherId);
+    std::vector<pxs::sequenceview::ValueDifference> rows;
+    for (const auto &d : StoredContent::differences(first, second))
+        rows.push_back({contentValueName(m_engine, d.layer, d.path),
+                        d.inFirst ? std::optional(contentValueText(d.first)) : std::nullopt,
+                        d.inSecond ? std::optional(contentValueText(d.second)) : std::nullopt});
+    return pxs::sequenceview::showDifference(nameA, nameB, rows, this);
 }
 
 // The values selected in a preset take the show's: each its live value
@@ -2767,28 +2759,6 @@ int contentLiveDifferences(Engine *engine, bool preset, quint64 id)
     return count;
 }
 
-QTableWidget *contentDifferenceTable(Engine *engine, const Engine::Preset &first, const Engine::Preset &second,
-                                     const QString &nameFirst, const QString &nameSecond, int *count)
-{
-    const auto differences = StoredContent::differences(first, second);
-    if (count) *count = int(differences.size());
-    auto *table = new QTableWidget(int(differences.size()), 3);
-    table->setObjectName(QStringLiteral("comparisonTable"));
-    table->setHorizontalHeaderLabels({QStringLiteral("Value"), nameFirst, nameSecond});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->verticalHeader()->hide();
-    table->horizontalHeader()->setStretchLastSection(true);
-    table->setColumnWidth(0, 260);
-    for (int row = 0; row < int(differences.size()); ++row) {
-        const StoredContent::Difference &d = differences[size_t(row)];
-        table->setItem(row, 0, new QTableWidgetItem(contentValueName(engine, d.layer, d.path)));
-        table->setItem(row, 1, new QTableWidgetItem(d.inFirst ? presetValueText(d.first) : QStringLiteral("—")));
-        table->setItem(row, 2, new QTableWidgetItem(d.inSecond ? presetValueText(d.second) : QStringLiteral("—")));
-    }
-    return table;
-}
-
 QWidget *SnapshotPanel::buildPresetView()
 {
     auto *w = new QWidget;
@@ -3050,15 +3020,15 @@ void SnapshotPanel::selectPreset(quint64 id)
 // The ×N of the rows, read again in place (the rows, their selection and a rename under way stay as they are)
 void SnapshotPanel::refreshUses()
 {
-    auto walk = [this](QTreeWidget *list, int role, LibraryRail::Kind kind) {
+    auto walk = [this](QTreeWidget *list, int role, pxs::sequenceview::LibraryRail::Kind kind) {
         for (QTreeWidgetItemIterator it(list); *it; ++it)
             if (const quint64 id = (*it)->data(0, role).toULongLong())
-                (*it)->setData(1, UsesRole, LibraryRail::usesOf(m_engine, kind, id));
+                (*it)->setData(1, UsesRole, QVariant::fromValue<qulonglong>(pxs::sequenceview::LibraryRail::usesOf(m_engine->sequencer(), kind, id)));
         list->viewport()->update();
     };
     if (m_list) {
-        walk(m_list, SnapshotRole, LibraryRail::Snapshots);
-        walk(m_list, PresetRole, LibraryRail::Presets);
+        walk(m_list, SnapshotRole, pxs::sequenceview::LibraryRail::Snapshots);
+        walk(m_list, PresetRole, pxs::sequenceview::LibraryRail::Presets);
     }
 }
 
@@ -3656,7 +3626,7 @@ void SnapshotPanel::convertToPreset(int index, const std::vector<StoredContent::
             return false;
         };
         replace(placed);
-        m_undo->push(new cmd::SetLibraryTree([e = m_engine](const LibraryGroups::Tree &tree) { e->setLibraryTree(tree); },
+        m_undo->push(new cmd::SetLibraryTree([e = m_engine](const pxs::sequenceview::LibraryGroups::Tree &tree) { e->setLibraryTree(tree); },
                                              m_engine->libraryTree(), placed, QStringLiteral("Place")));
     }
     m_undo->endMacro();

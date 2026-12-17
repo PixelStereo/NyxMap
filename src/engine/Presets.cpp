@@ -8,12 +8,6 @@
 // ---------------------------------------------------------------------------
 // The snapshots' tree
 
-bool Engine::SnapshotNode::operator==(const SnapshotNode &o) const
-{
-    return snapshot == o.snapshot && preset == o.preset && group == o.group && name == o.name && open == o.open &&
-           children == o.children;
-}
-
 namespace {
 using Node = Engine::SnapshotNode;
 bool isGroup(const Node &n) { return !n.snapshot && !n.preset; }
@@ -203,6 +197,12 @@ Engine::Preset Engine::preset(int i) const
 {
     Lock lk(&m_mutex);
     return i >= 0 && i < int(m_presets.size()) ? resolveMedia(m_presets[size_t(i)]) : Preset();
+}
+
+quint64 Engine::reservePresetId()
+{
+    Lock lk(&m_mutex);
+    return m_nextPresetId++;
 }
 
 int Engine::indexOfPreset(quint64 id) const

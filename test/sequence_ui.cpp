@@ -161,6 +161,30 @@ int main(int argc, char **argv)
                   convertedPreset.indexOf(0, "opacity") >= 0 && engine.indexOfSnapshot(secondSnapshot) >= 0,
               "the snapshot cue becomes a delta preset and the library snapshot is preserved");
 
+        const int snapshotsBeforeCapture = engine.snapshotCount();
+        const auto cuesBeforeCapture = current().steps.size();
+        QMenu captureMenu;
+        editor.fillStepMenu(&captureMenu, 0);
+        const auto captureActions = captureMenu.actions();
+        const auto capture = std::find_if(captureActions.cbegin(), captureActions.cend(),
+            [](const QAction *action) { return action->text() == "New Snapshot Step"; });
+        check(capture != captureActions.cend(), "Capture Snapshot Cue is available");
+        if (capture != captureActions.cend()) {
+            (*capture)->trigger();
+            const auto created = current();
+            check(engine.snapshotCount() == snapshotsBeforeCapture + 1 && created.steps.size() == cuesBeforeCapture + 1,
+                  "Capture adds the snapshot and its cue");
+            if (created.steps.size() == cuesBeforeCapture + 1) {
+                const auto capturedId = created.steps[1].snapshot;
+                undo.undo();
+                check(current().steps.size() == cuesBeforeCapture && engine.indexOfSnapshot(capturedId) < 0,
+                      "One undo removes the cue and the captured snapshot");
+                undo.redo();
+                check(current().steps[1].snapshot == capturedId && engine.indexOfSnapshot(capturedId) >= 0,
+                      "Redo restores the same snapshot reference and cue");
+            }
+        }
+
         // One snapshot, two steps: each step fades it in its own time
         Engine::Snapshot faded = initial;
         faded.fade = 2;

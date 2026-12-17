@@ -1,6 +1,6 @@
 #pragma once
 #include "AnimEditor.h"
-#include "LibraryTree.h"
+#include <pxs/LibraryTree.h>
 
 #include <memory>
 #include <QWidget>
@@ -12,10 +12,9 @@ class QUndoStack;
 class QMenu;
 
 // A timeline dragged from the list of the timelines carries its id (onto a step of a sequence)
-inline constexpr const char *kTimelineMime = "application/x-nyxmap-timeline";
 
 // The list of the timelines, in their groups; a timeline dragged from it carries its id
-class TimelineList : public LibraryList
+class TimelineList : public pxs::sequenceview::LibraryList
 {
 public:
     enum Roles { TimelineRole = Qt::UserRole, GroupRole = Qt::UserRole + 1 };
@@ -82,7 +81,7 @@ private:
     QWidget *m_listPanel;
     TimelineList *m_list;
     QPushButton *m_add, *m_dup, *m_del, *m_group, *m_go, *m_overview;
-    std::unique_ptr<LibraryGroups> m_groups;
+    std::unique_ptr<pxs::sequenceview::LibraryGroups> m_groups;
     TimelineEditor *m_editor;
     QStackedWidget *m_workspace;
     TimelineActivity *m_activity;

@@ -1,4 +1,5 @@
 #include "StoredContent.h"
+#include <pxs/core/sequence/simplify.h>
 #include "EngineInternal.h"
 #include <QJsonDocument>
 #include <algorithm>
@@ -312,17 +313,17 @@ bool sameStored(const QJsonValue &a, const QJsonValue &b)
 } // namespace
 std::vector<StoredContent::Difference> StoredContent::differences(const Engine::Preset &first, const Engine::Preset &second)
 {
+    namespace cue = pxs::core::sequence;
+    const auto changes = cue::differences(first.values, second.values,
+        [](const auto &value) { return cue::ContentKey{value.layer, value.path.toStdString()}; },
+        [](const auto &a, const auto &b) { return sameStored(a.value, b.value); });
     std::vector<Difference> out;
-    for (const auto &v : first.values) {
-        const int k = second.indexOf(v.layer, v.path);
-        if (k < 0)
-            out.push_back({v.layer, v.path, true, false, v.value, {}});
-        else if (!sameStored(v.value, second.values[size_t(k)].value))
-            out.push_back({v.layer, v.path, true, true, v.value, second.values[size_t(k)].value});
+    out.reserve(changes.size());
+    for (const auto &change : changes) {
+        const auto &key = change.first ? *change.first : *change.second;
+        out.push_back({key.layer, key.path, change.first != nullptr, change.second != nullptr,
+                       change.first ? change.first->value : QJsonValue(), change.second ? change.second->value : QJsonValue()});
     }
-    for (const auto &v : second.values)
-        if (first.indexOf(v.layer, v.path) < 0)
-            out.push_back({v.layer, v.path, false, true, {}, v.value});
     return out;
 }
 Engine::Snapshot StoredContent::fromPreset(const Engine::Preset &preset)
@@ -479,51 +480,59 @@ Engine::Preset StoredContent::toPreset(const Engine::Snapshot &snapshot)
         }
     return out;
 }
+void StoredContent::fold(Engine::Preset &state, const Engine::Preset &next)
+{
+    for (auto category = next.categories.constBegin(); category != next.categories.constEnd(); ++category) {
+        const int parts = category.key().section(':', 1).toInt();
+        if (!(parts & (Engine::PartSource | Engine::PartEffects)) ||
+            state.categories.value(category.key()) == category.value()) continue;
+        const quint64 layer = category.key().section(':', 0, 0).toULongLong();
+        std::erase_if(state.values, [layer, parts](const auto &value) {
+            return value.layer == layer && (Engine::partOf(value.path) & parts);
+        });
+    }
+    merge(state, next);
+}
+
 bool StoredContent::simplify(Engine::Preset &preset, const Engine::Preset &previous)
 {
-    std::vector<PresetSelection> redundant;
+    namespace cue = pxs::core::sequence;
     QSet<quint64> rebuilt;
-    for (auto it = preset.categories.begin(); it != preset.categories.end(); ++it) {
-        const auto old = previous.categories.constFind(it.key());
-        if (old != previous.categories.constEnd() && old.value() == it.value()) {
-            redundant.push_back({0, "@category/" + it.key()});
-        } else if (it.key().section(':', 1).toInt() & (Engine::PartSource | Engine::PartEffects)) {
+    for (auto it = preset.categories.constBegin(); it != preset.categories.constEnd(); ++it) {
+        if (previous.categories.value(it.key()) != it.value() &&
+            (it.key().section(':', 1).toInt() & (Engine::PartSource | Engine::PartEffects)))
             rebuilt.insert(it.key().section(':', 0, 0).toULongLong());
+    }
+    const auto entries = [](const Engine::Preset &stored, const QSet<quint64> &blocked) {
+        cue::Content out;
+        const auto add = [&](quint64 layer, const QString &path, const QJsonValue &value, bool repeatable = false) {
+            out[{layer, path.toStdString()}] = {QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact).toStdString(), repeatable};
+        };
+        for (const auto &value : stored.values) {
+            const bool transport = (value.path == "rewind" && value.value.toBool()) || value.path == "position"
+                || value.path.startsWith("clock/") || value.path.endsWith("/trigger");
+            add(value.layer, value.path, value.value, blocked.contains(value.layer) || transport);
         }
-    }
-    for (const auto &value : preset.values) {
-        // Transport commands can have an effect each time they are recalled.
-        if (rebuilt.contains(value.layer) || (value.path == "rewind" && value.value.toBool()) || value.path == "position" ||
-            value.path.startsWith("clock/") || value.path.endsWith("/trigger"))
-            continue;
-        const int i = previous.indexOf(value.layer, value.path);
-        if (i >= 0 && previous.values[size_t(i)].value == value.value)
-            redundant.push_back({value.layer, value.path});
-    }
-    for (auto it = preset.geometry.begin(); it != preset.geometry.end(); ++it)
-        if (previous.geometry.contains(it.key()) && previous.geometry.value(it.key()) == it.value())
-            redundant.push_back({0, "@geometry/" + it.key()});
-    if (!preset.views.isEmpty() && preset.views == previous.views)
-        redundant.push_back({0, QStringLiteral("@views")});
-    for (const auto &animation : preset.animations) {
-        if (animation.tracks.empty()) continue;
-        const auto &track = animation.tracks.front();
-        if (rebuilt.contains(track.holder)) continue;
-        for (const auto &old : previous.animations)
-            if (!old.tracks.empty() && old.tracks.front().holder == track.holder &&
-                old.tracks.front().path == track.path && layerAnimToJson(old) == layerAnimToJson(animation)) {
-                redundant.push_back({track.holder, "@animation/" + qs(track.path)});
-                break;
-            }
-    }
-    for (const auto &interaction : preset.interactions)
-        for (const auto &old : previous.interactions)
-            if (old.id == interaction.id && interactionToJson(old) == interactionToJson(interaction)) {
-                redundant.push_back({0, QStringLiteral("@interaction/%1").arg(interaction.id)});
-                break;
-            }
-    if (redundant.empty()) return false;
-    remove(preset, redundant);
+        for (auto it = stored.categories.constBegin(); it != stored.categories.constEnd(); ++it)
+            add(0, "@category/" + it.key(), it.value());
+        for (auto it = stored.geometry.constBegin(); it != stored.geometry.constEnd(); ++it)
+            add(0, "@geometry/" + it.key(), it.value());
+        if (!stored.views.isEmpty()) add(0, QStringLiteral("@views"), stored.views);
+        for (const auto &animation : stored.animations) {
+            if (animation.tracks.empty()) continue;
+            const auto &track = animation.tracks.front();
+            add(track.holder, "@animation/" + qs(track.path), layerAnimToJson(animation), blocked.contains(track.holder));
+        }
+        for (const auto &interaction : stored.interactions)
+            add(0, QStringLiteral("@interaction/%1").arg(interaction.id), interactionToJson(interaction));
+        return out;
+    };
+    const auto redundant = cue::redundantContent(entries(preset, rebuilt), entries(previous, {}));
+    std::vector<PresetSelection> removeEntries;
+    removeEntries.reserve(redundant.size());
+    for (const auto &entry : redundant) removeEntries.push_back({entry.owner, QString::fromStdString(entry.path)});
+    if (removeEntries.empty()) return false;
+    remove(preset, removeEntries);
     return true;
 }
 QByteArray StoredContent::encode(const Engine::Snapshot &fragment)
