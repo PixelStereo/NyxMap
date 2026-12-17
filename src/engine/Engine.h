@@ -1,4 +1,5 @@
 #pragma once
+#include <pxs/core/sequence/clock_follower.h>
 #include "PxsNames.h"
 #include <QSurface>
 #include "RealtimeTiming.h"
@@ -1486,14 +1487,7 @@ private:
     // The sequences that follow a clock (Sequencer: a step's timecode): each frame, their clock read, the steps it
     // passed given their GO (render thread, lock held). Made again when the sequences change, each one keeping where
     // its clock was.
-    struct SequenceClock {
-        quint64 sequence = 0, layer = 0;
-        QString param;
-        std::vector<std::pair<double, quint64>> cues; // (timecode, step's runtime id), by timecode
-        double last = std::numeric_limits<double>::quiet_NaN(); // the clock at the last frame (none yet)
-        bool muted = false;
-    };
-    std::vector<SequenceClock> m_sequenceClocks;
+    pxs::core::sequence::ClockFollower m_sequenceClocks;
     quint64 m_sequenceClocksRevision = ~0ULL;
     void followSequenceClocks();
     quint64 m_showParamsKey = 0;
