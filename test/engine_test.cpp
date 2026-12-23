@@ -6735,29 +6735,29 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         CHECK(it.takeover == Takeover::PickUp && Interaction::made(InteractionSource::Keyboard).takeover == Takeover::Jump);
         pxs::core::interaction::Processor pr;
         CHECK(!pr.step(it, 0.016));
-        pr.input(it, 7.5);
+        pr.input(7.5);
         CHECK(near(*pr.step(it, 0.016), 7.5)); // no filter: the value as it comes (no range of its own)
         it.filters = {InteractionStage::remap(0.2, 0.8, 0, 1)};
-        pr.input(it, 0.5);
+        pr.input(0.5);
         CHECK(near(*pr.step(it, 0.016), 0.5));
-        pr.input(it, 0.95);
+        pr.input(0.95);
         CHECK(near(*pr.step(it, 0.016), 1.0)); // beyond the range: held at its end
         it.filters = {InteractionStage::remap(0, 1, 100, 300)};
-        pr.input(it, 0.25);
+        pr.input(0.25);
         CHECK(near(*pr.step(it, 0.016), 150)); // into the target's units
         it.filters = {InteractionStage::remap(0, 1, 1, 0)};
-        pr.input(it, 0.25);
+        pr.input(0.25);
         CHECK(near(*pr.step(it, 0.016), 0.75)); // either way round
         it.filters.clear();
         it.master = 0.5;
-        pr.input(it, 0.8);
+        pr.input(0.8);
         CHECK(near(*pr.step(it, 0.016), 0.4));
         it.master = 1;
         InteractionStage inverted = InteractionStage::made(InteractionFilter::Curve); // an inverted curve
         inverted.curve[0].v = 1;
         inverted.curve[1].v = 0;
         it.filters = {inverted};
-        pr.input(it, 0.25);
+        pr.input(0.25);
         CHECK(near(*pr.step(it, 0.016), 0.75));
         it.filters.clear();
         // Toggle: up past its threshold flips
@@ -6765,7 +6765,7 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         pxs::core::interaction::Processor tg;
         std::vector<double> outs;
         for (double x : {1.0, 0.0, 1.0, 0.0, 0.3, 1.0}) {
-            tg.input(it, x);
+            tg.input(x);
             outs.push_back(*tg.step(it, 0.016));
         }
         CHECK(outs == std::vector<double>({1, 1, 0, 0, 0, 1}));
@@ -6778,9 +6778,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             s.b = b;
             x.filters = {s};
             pxs::core::interaction::Processor q;
-            q.input(x, 0);
+            q.input(0);
             for (int k = 0; k < 120; ++k) q.step(x, 1.0 / 60); // at rest for two seconds
-            q.input(x, 1);
+            q.input(1);
             double y = 0, top = 0;
             for (double t = 0; t < seconds; t += 1.0 / 60) {
                 y = *q.step(x, 1.0 / 60);

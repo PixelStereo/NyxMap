@@ -85,12 +85,12 @@ int main(int argc, char **argv)
         Interaction config;
         config.filters = {average};
         pxs::core::interaction::Processor reference;
-        reference.input(config, .1);
+        reference.input(.1);
         reference.step(config, 0);
         e.setLayerAnim(smoothId, "opacity", &smooth);
         for (int tick = 1; tick <= 4; ++tick) {
             const double raw = smooth.tracks.front().valueAt(tick * .1, tick * .1);
-            reference.input(config, raw);
+            reference.input(raw);
             const double expected = reference.step(config, .1).value();
             e.advanceFades(.1);
             check(e.animParamValue(smoothId, "opacity", &value) && near(value, expected),

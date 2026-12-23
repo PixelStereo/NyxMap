@@ -33,7 +33,7 @@ int runInteractionFilterTests(Engine &e)
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = filters;
         pxs::core::interaction::Processor p;
-        p.input(it, x);
+        p.input(x);
         return *p.step(it, 1.0 / 60);
     };
 
@@ -74,7 +74,7 @@ int runInteractionFilterTests(Engine &e)
         it.filters = {stage(InteractionFilter::Threshold, 0.5, 0.2)};
         pxs::core::interaction::Processor p;
         auto at = [&](double x) {
-            p.input(it, x);
+            p.input(x);
             return *p.step(it, 1.0 / 60);
         };
         check(at(0.3) == 0 && at(0.55) == 0 && at(0.65) == 1 && at(0.45) == 1 && at(0.35) == 0, "threshold with a margin");
@@ -84,9 +84,9 @@ int runInteractionFilterTests(Engine &e)
         Interaction it = Interaction::made(InteractionSource::Osc);
         it.filters = {stage(InteractionFilter::Delay, 0.5)};
         pxs::core::interaction::Processor p;
-        p.input(it, 0.2);
+        p.input(0.2);
         p.step(it, 1.0 / 60);
-        p.input(it, 0.9);
+        p.input(0.9);
         double y = 0;
         for (int k = 0; k < 15; ++k) y = *p.step(it, 1.0 / 60); // 0.25 s
         check(near(y, 0.2), "still the value of before");
@@ -100,7 +100,7 @@ int runInteractionFilterTests(Engine &e)
         pxs::core::interaction::Processor p;
         double y = 0;
         for (int k = 0; k <= 30; ++k) { // 0 → 0.25 in half a second: half the full scale
-            p.input(it, 0.25 * k / 30.0);
+            p.input(0.25 * k / 30.0);
             y = *p.step(it, 1.0 / 60);
         }
         check(near(y, 0.5, 0.02), "half the full range per second");
@@ -144,7 +144,7 @@ int runInteractionFilterTests(Engine &e)
             double y = 0;
             const int steps = std::max(1, int(seconds * 60));
             for (int k = 0; k < steps; ++k) {
-                p.input(it, x);
+                p.input(x);
                 y = *p.step(it, 1.0 / 60);
             }
             return y;
@@ -208,7 +208,7 @@ int runInteractionFilterTests(Engine &e)
         off.enabled = false;
         it.filters = {InteractionStage::remap(0, 16, 0, 1), stage(InteractionFilter::Math, 10, 0, MathOp::Multiply), off};
         pxs::core::interaction::Processor p;
-        p.input(it, 4);
+        p.input(4);
         p.step(it, 1.0 / 60);
         const auto &outs = p.stageOutputs();
         check(outs.size() == 3 && near(outs[0], 0.25) && near(outs[1], 2.5) && near(outs[2], 2.5), "each filter's output");
@@ -219,7 +219,7 @@ int runInteractionFilterTests(Engine &e)
         pxs::core::interaction::Processor p;
         std::vector<double> outs;
         for (double x : {0.0, 1.0, 0.0, 1.0, 0.0}) {
-            p.input(it, x);
+            p.input(x);
             outs.push_back(*p.step(it, 1.0 / 60));
         }
         check(outs == std::vector<double>({0, 1, 1, 0, 0}), "toggle: each press the other state");
