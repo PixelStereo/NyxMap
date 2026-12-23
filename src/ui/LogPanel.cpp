@@ -70,7 +70,6 @@ void LogPanel::refresh()
     if (added && atEnd) m_view->scrollToBottom();
     const EventLog::Counters c = m_log->counters();
     QStringList info;
-    if (c.merged) info << QStringLiteral("%1 repeats merged").arg(c.merged);
     if (c.discarded) info << QStringLiteral("%1 over the rate, not kept").arg(c.discarded);
     if (c.overwritten) info << QStringLiteral("%1 older lines out").arg(c.overwritten);
     m_status->setText(info.join(QStringLiteral(" · ")));

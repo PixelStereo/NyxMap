@@ -14,7 +14,7 @@ public:
     int columnCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : 3; }
     QVariant data(const QModelIndex &index, int role) const override;
     QVariant headerData(int section, Qt::Orientation o, int role) const override;
-    // The ring's lines now (oldest first): rows removed, changed and added to match. True: rows were added
+    // The ring's lines now (oldest first): rows removed and added to match. True: rows were added
     bool update(const std::vector<EventLog::Entry> &now);
 
 private:

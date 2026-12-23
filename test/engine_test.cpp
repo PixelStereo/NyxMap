@@ -1711,14 +1711,27 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
     }
     // 4c. The Logs panel's events (audit P1): bounded in lines and in cost, whatever the traffic
     {
-        EventLog log(8, 5); // 8 lines, 5 new lines a second
         const qint64 t0 = 1000000;
-        // A fader sending its value: one line, its repeats counted, the last value shown
-        for (int k = 0; k < 100; ++k) log.append(EventLog::OscIn, QStringLiteral("/fader/1  %1").arg(k), t0 + k);
-        std::vector<EventLog::Entry> l = log.entries();
-        CHECK(l.size() == 1 && l[0].repeats == 100 && l[0].message == "/fader/1  99" && l[0].time == t0 + 99);
-        CHECK(log.counters().received == 100 && log.counters().merged == 99);
-        // Another address, another channel: new lines; the same address a second later: a new line too
+        // A fader sending its value: a line for each message, with its value, in order
+        EventLog fader(200, 500);
+        for (int k = 0; k < 100; ++k) fader.append(EventLog::OscIn, QStringLiteral("/fader/1  %1").arg(k), t0 + k);
+        std::vector<EventLog::Entry> l = fader.entries();
+        CHECK(l.size() == 100 && fader.counters().received == 100 && fader.counters().discarded == 0);
+        bool each = true;
+        for (size_t k = 0; k < l.size(); ++k)
+            each = each && l[k].message == QStringLiteral("/fader/1  %1").arg(k) && l[k].time == t0 + qint64(k) &&
+                   l[k].seq == l[0].seq + k;
+        CHECK(each);
+        // The very same message at the same time: a line each too, on every channel
+        fader.clear();
+        for (int c = 0; c < EventLog::ChannelCount; ++c)
+            for (int k = 0; k < 2; ++k) fader.append(c, "/same = 1", t0);
+        l = fader.entries();
+        CHECK(l.size() == 2 * EventLog::ChannelCount);
+        for (size_t k = 0; k < l.size(); ++k) CHECK(l[k].channel == int(k / 2) && l[k].message == "/same = 1");
+        // Few lines, few a second: the bounds below
+        EventLog log(8, 5); // 8 lines, 5 new lines a second
+        log.append(EventLog::OscIn, "/fader/1  99", t0 + 99);
         log.append(EventLog::OscIn, "/fader/2  1", t0 + 200);
         log.append(EventLog::MidiIn, "/fader/2  1", t0 + 201);
         log.append(EventLog::OscIn, "/fader/1  5", t0 + 1300);
@@ -1731,13 +1744,12 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         l = log.entries();
         CHECK(l.size() == 8 && log.counters().overwritten == 5 && l.back().message == "/later/4");
         for (size_t k = 1; k < l.size(); ++k) CHECK(l[k].seq == l[k - 1].seq + 1);
-        CHECK(EventLog::keyOf("/a/b  1, 2") == "/a/b" && EventLog::keyOf("MIDI · ch 1 · CC 7 = 0.5") == "MIDI · ch 1 · CC 7");
         // A hidden channel: not recorded
         log.setWanted(EventLog::Keyboard, false);
         const quint64 g = log.generation();
         log.append(EventLog::Keyboard, "Key Space = 1", t0 + 3000);
         CHECK(!log.wants(EventLog::Keyboard) && log.generation() == g);
-        // The panel's rows follow the ring by sequence number: added, merged, removed, cleared
+        // The panel's rows follow the ring by sequence number: added, removed, cleared
         LogModel model;
         CHECK(model.update(log.entries()) && model.rowCount() == 8);
         int inserted = 0, removed = 0, changed = 0, resets = 0;
@@ -1745,12 +1757,12 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         QObject::connect(&model, &QAbstractItemModel::rowsRemoved, [&](const QModelIndex &, int a, int b) { removed += b - a + 1; });
         QObject::connect(&model, &QAbstractItemModel::dataChanged, [&] { ++changed; });
         QObject::connect(&model, &QAbstractItemModel::modelReset, [&] { ++resets; });
-        log.append(EventLog::OscOut, "/later/4  again", t0 + 2600); // merged into the last line
-        CHECK(!model.update(log.entries()) && changed == 1 && inserted == 0 && removed == 0);
-        CHECK(model.data(model.index(7, 2), Qt::DisplayRole).toString().contains(QStringLiteral("×2")));
+        log.append(EventLog::OscOut, "/later/4", t0 + 3600); // the last line's message again: a row of its own
+        CHECK(model.update(log.entries()) && inserted == 1 && removed == 1 && model.rowCount() == 8);
+        for (int row : {6, 7}) CHECK(model.data(model.index(row, 2), Qt::DisplayRole).toString() == "/later/4");
         log.append(EventLog::OscIn, "/new/1", t0 + 4000);
         log.append(EventLog::OscIn, "/new/2", t0 + 4000);
-        CHECK(model.update(log.entries()) && inserted == 2 && removed == 2 && resets == 0 && model.rowCount() == 8);
+        CHECK(model.update(log.entries()) && inserted == 3 && removed == 3 && changed == 0 && resets == 0 && model.rowCount() == 8);
         CHECK(model.data(model.index(7, 2), Qt::DisplayRole).toString() == "/new/2");
         log.clear();
         model.update(log.entries());
@@ -1764,17 +1776,17 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
             });
         for (std::thread &t : writers) t.join();
         const EventLog::Counters c = shared.counters();
-        CHECK(c.received == 20000 && shared.entries().size() <= 64 && c.received == c.merged + c.discarded + c.overwritten + shared.entries().size());
+        CHECK(c.received == 20000 && shared.entries().size() <= 64 && c.received == c.discarded + c.overwritten + shared.entries().size());
         // OSC in: recorded where it is received, and not at all when its channel is hidden
         EventLog &app = EventLog::instance();
         app.clear();
         OscServer srv(&e);
-        srv.handleMessage(oscMessage("/nowhere", "f", {0.5}));
-        CHECK(app.entries().size() == 1 && app.entries()[0].message == "/nowhere  0.5" &&
-              app.entries()[0].channel == EventLog::OscIn);
+        for (int k = 0; k < 2; ++k) srv.handleMessage(oscMessage("/nowhere", "f", {0.5}));
+        CHECK(app.entries().size() == 2);
+        for (const EventLog::Entry &line : app.entries()) CHECK(line.message == "/nowhere  0.5" && line.channel == EventLog::OscIn);
         app.setWanted(EventLog::OscIn, false);
         srv.handleMessage(oscMessage("/nowhere/else", "f", {0.5}));
-        CHECK(app.entries().size() == 1);
+        CHECK(app.entries().size() == 2);
         app.setWanted(EventLog::OscIn, true);
         app.clear();
     }
