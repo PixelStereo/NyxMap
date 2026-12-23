@@ -1200,7 +1200,7 @@ bool Engine::loadProject(const QString &path, QJsonObject *uiState, QString *err
             std::function<void(const std::vector<SnapshotNode> &)> bump = [&](const std::vector<SnapshotNode> &nodes) {
                 for (const SnapshotNode &n : nodes)
                     if (!n.snapshot) {
-                        m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, n.group + 1);
+                        m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, quint64(n.group) + 1);
                         bump(n.children);
                     }
             };

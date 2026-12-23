@@ -8,12 +8,6 @@
 // ---------------------------------------------------------------------------
 // The snapshots' tree
 
-bool Engine::SnapshotNode::operator==(const SnapshotNode &o) const
-{
-    return snapshot == o.snapshot && preset == o.preset && group == o.group && name == o.name && open == o.open &&
-           children == o.children;
-}
-
 namespace {
 using Node = Engine::SnapshotNode;
 bool isGroup(const Node &n) { return !n.snapshot && !n.preset; }
@@ -89,7 +83,7 @@ void Engine::setTimelineTree(const std::vector<SnapshotNode> &tree)
         std::function<void(const std::vector<SnapshotNode> &)> walk = [&](const std::vector<SnapshotNode> &nodes) {
             for (const SnapshotNode &n : nodes)
                 if (!n.snapshot) {
-                    m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, n.group + 1);
+                    m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, quint64(n.group) + 1);
                     walk(n.children);
                 }
         };
@@ -128,7 +122,7 @@ void Engine::normalizeLibraryTree()
             } else {
                 if (!it->group || groups.contains(it->group)) it->group = m_nextSnapshotGroupId++;
                 groups.insert(it->group);
-                m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, it->group + 1);
+                m_nextSnapshotGroupId = std::max(m_nextSnapshotGroupId, quint64(it->group) + 1);
                 clean(it->children);
             }
             ++it;

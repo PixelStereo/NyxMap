@@ -20,6 +20,7 @@ endif()
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Widgets Network)
 # Shared Pixel Stereo code (the OSC codec), pinned as a submodule
 set(PXS_BUILD_TESTS OFF)
+set(PXS_CORE_BUILD_AUDIO ON) # the audio devices of the timecode and of the live inputs
 option(PXS_CORE_BUILD_RTMIDI "Build the bundled native MIDI backend" ON)
 option(NYXMAP_DECKLINK "DeckLink capture and playout (Blackmagic Desktop Video)" ON)
 set(PXS_AV_DECKLINK ${NYXMAP_DECKLINK})
@@ -229,6 +230,7 @@ nyxmap_submodule(ufbx ufbx.c)
 nyxmap_submodule(cgltf cgltf.h)
 target_include_directories(nyxmap_engine PRIVATE "${CMAKE_SOURCE_DIR}/third_party/ufbx" "${CMAKE_SOURCE_DIR}/third_party/cgltf")
 target_include_directories(nyxmap_engine PRIVATE "${PXS_CORE_DIR}/third_party/miniaudio")
+target_link_libraries(nyxmap_engine PRIVATE pxs-core::audio)
 target_compile_definitions(nyxmap_engine PRIVATE MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION MA_NO_ENGINE
   MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH)
 if(MSVC)
@@ -366,7 +368,7 @@ qt_add_shaders(nyxmap_ui "nyxmap_ui_shaders"
   BASE src/ui/shaders
   FILES src/ui/shaders/uidraw.vert src/ui/shaders/uidraw_tex.frag src/ui/shaders/uidraw_color.frag)
 target_include_directories(nyxmap_ui PUBLIC src src/ui PRIVATE "${CMAKE_BINARY_DIR}/generated") # NyxMapVersion.h
-target_link_libraries(nyxmap_ui PUBLIC nyxmap_engine Qt6::Widgets pxs::theme pxs::widgets pxs::devicemanager pxs::filterview pxs::effectsview pxs::curveview pxs::timelineview pxs::devicesview)
+target_link_libraries(nyxmap_ui PUBLIC nyxmap_engine Qt6::Widgets pxs::theme pxs::widgets pxs::devicemanager pxs::filterview pxs::effectsview pxs::curveview pxs::sequenceview pxs::timelineview pxs::devicesview)
 target_compile_options(nyxmap_ui PRIVATE ${NYXMAP_WARNINGS})
 if(APPLE)
   target_link_libraries(nyxmap_ui PUBLIC "-framework AppKit")

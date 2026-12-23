@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Engine.h"
+#include "LibraryTree.h"
 #include "StoredContent.h"
 
 class QUndoStack;
@@ -182,8 +183,8 @@ private:
 
     Engine *m_engine;
     QUndoStack *m_undo;
-    class LibraryList *m_list;
-    std::shared_ptr<class LibraryGroups> m_groups, m_presetGroups;
+    LibraryList *m_list;
+    std::shared_ptr<LibraryGroups> m_groups, m_presetGroups;
     bool m_wasRunning = false, m_presetWasRunning = false;
     QTreeWidget *m_layers;
     QPushButton *m_go, *m_update, *m_delete, *m_store, *m_newGroup;
@@ -192,7 +193,7 @@ private:
     void installRowButtons(); // PLAY and Update, painted in each row of the list
     class QStackedWidget *m_modeListStack = nullptr; // snap/preset lists share the same left slot
     class QStackedWidget *m_middle;                  // the snapshot's contents, or the preset's
-    class LibraryList *m_presets;
+    LibraryList *m_presets;
     QTreeWidget *m_presetValues;
     ValueCells *m_layerCells = nullptr, *m_presetCells = nullptr;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;

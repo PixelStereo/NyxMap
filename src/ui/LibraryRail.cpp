@@ -146,30 +146,13 @@ protected:
     }
 };
 
-void countSteps(const std::vector<Sequencer::Step> &steps, const std::function<bool(const Sequencer::Step &)> &uses, int *n)
-{
-    for (const Sequencer::Step &s : steps) {
-        if (uses(s)) ++*n;
-        countSteps(s.actions, uses, n);
-    }
-}
 } // namespace
 
 int LibraryRail::usesOf(const Engine *engine, Kind kind, quint64 id)
 {
-    int n = 0;
-    const auto uses = [&](const Sequencer::Step &s) {
-        switch (kind) {
-        case Snapshots: return s.snapshot == id && !s.timeline && !s.preset;
-        case Presets: return s.preset == id;
-        case Timelines: return s.timeline == id;
-        case Profiles: return s.fade.profile == id;
-        }
-        return false;
-    };
-    const Sequencer &sequencer = engine->sequencer();
-    for (int i = 0; i < sequencer.count(); ++i) countSteps(sequencer.sequence(i).steps, uses, &n);
-    return n;
+    using namespace pxs::core::sequence;
+    const AssetKind kinds[] = {AssetKind::Snapshot, AssetKind::Preset, AssetKind::Timeline, AssetKind::Profile};
+    return int(countAssetUses(engine->sequencer().document().sequences, {kinds[int(kind)], id}));
 }
 
 LibraryRail::LibraryRail(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(engine)
