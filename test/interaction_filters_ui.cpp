@@ -113,7 +113,8 @@ int main(int argc, char **argv)
         QMouseEvent doubleClick(QEvent::MouseButtonDblClick, at, card->mapToGlobal(at),
                                 Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(card, &doubleClick);
-        settle();
+        settle(); // the dialog
+        settle(); // the card made again with its name
         const auto *label = panel.findChild<QLabel *>("filterName0");
         check(filters()[0].enabled && filters()[0].name == "Invert signal" && label && label->text().contains("Invert signal (Math)"),
               "renaming shows both purpose and type");

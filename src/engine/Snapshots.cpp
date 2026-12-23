@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QThreadPool>
 #include <functional>
+#include <pxs/core/timeline/timeline.h>
 #include <set>
 
 // A step's mode on a copy of the content (Engine::applyStepFade)
@@ -42,23 +43,6 @@ EasingCurve easingCurveFromKey(const QString &k)
     const int i = Engine::easingKeys().indexOf(k);
     return i < 0 ? EasingCurve::EaseInOut : EasingCurve(i); // in-out by default
 }
-
-// Easing function: applies curve type to normalized time [0..1]
-static double applyEasing(double t, EasingCurve curve)
-{
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    switch (curve) {
-    case EasingCurve::Linear: return t;
-    case EasingCurve::EaseIn: return t * t; // quadratic
-    case EasingCurve::EaseOut: return t * (2 - t);
-    case EasingCurve::EaseInOut: return t * t * (3 - 2 * t); // smoothstep
-    case EasingCurve::EaseInCubic: return t * t * t;
-    case EasingCurve::EaseOutCubic: return 1 - (1 - t) * (1 - t) * (1 - t);
-    }
-    return t;
-}
-
 
 // The key of a snapshot's "timing" (or "easing") that gives a value of a layer its time (its easing): its own address,
 // or the address of a group it is in ("position" for "position/x", "fx/blur" for all of that effect's values); empty
@@ -155,7 +139,7 @@ static double progress(double elapsed, double duration, EasingCurve curve = Easi
 {
     if (duration <= 0) return 1.0;
     const double t = std::min(1.0, elapsed / duration);
-    return applyEasing(t, curve);
+    return pxs::core::timeline::ease(t, int(curve)); // the same six, in the same order
 }
 
 // Where a track is `elapsed` seconds in: its target once its time is over (an angle: as stored, not a turn more)
@@ -1653,7 +1637,7 @@ void Engine::stepTypewriters(double dt)
         if (t.typeDur <= 0) continue;
         t.typeElapsed += std::max(0.0, dt);
         if (t.typeElapsed >= t.typeDur) t.stopTyping();
-        else t.typeProgress = applyEasing(t.typeElapsed / t.typeDur, EasingCurve(t.typeCurve));
+        else t.typeProgress = pxs::core::timeline::ease(t.typeElapsed / t.typeDur, int(t.typeCurve));
     }
 }
 
