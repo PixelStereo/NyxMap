@@ -1,5 +1,5 @@
 // The inputs of a timecode clock (TimecodeIo.h):
-//  - LTC: an audio input decoded (miniaudio);
+//  - LTC: an audio input decoded (pxs-core's audio);
 //  - MTC: a MIDI input decoded (RtMidi, Midi.h);
 //  - ATC: the timecode an NDI source's frames carry, or a DeckLink input's (RP188 / VITC).
 // And the audio devices of the timecode, inputs and outputs (tcaudio::Device), used by the LTC outputs too.
@@ -8,7 +8,7 @@
 #include <pxs/Midi.h>
 #include "NetVideo.h"
 
-#include <miniaudio.h>
+#include <pxs/core/audio/audio.h>
 
 #include <atomic>
 #include <cmath>
@@ -18,79 +18,7 @@
 // Audio devices
 // ---------------------------------------------------------------------------
 struct tcaudio::Device::Impl {
-    ma_context ctx{};
-    ma_device dev{};
-    bool ctxOk = false, devOk = false;
-    QString name;
-    Capture capture;
-    Playback playback;
-
-    static void callback(ma_device *dev, void *output, const void *input, ma_uint32 frames)
-    {
-        auto *self = static_cast<Impl *>(dev->pUserData);
-        if (self->capture) self->capture(static_cast<const float *>(input), int(frames));
-        if (self->playback) self->playback(static_cast<float *>(output), int(frames), int(dev->playback.channels));
-    }
-
-    bool open(ma_device_type type, const QString &want, QString *err)
-    {
-        if (ma_context_init(nullptr, 0, nullptr, &ctx) != MA_SUCCESS) {
-            if (err) *err = QStringLiteral("no audio system");
-            return false;
-        }
-        ctxOk = true;
-        ma_device_id id{};
-        bool haveId = false;
-        if (!want.isEmpty()) {
-            ma_device_info *play = nullptr, *cap = nullptr;
-            ma_uint32 nPlay = 0, nCap = 0;
-            if (ma_context_get_devices(&ctx, &play, &nPlay, &cap, &nCap) == MA_SUCCESS) {
-                const bool isCapture = type == ma_device_type_capture;
-                ma_device_info *list = isCapture ? cap : play;
-                const ma_uint32 n = isCapture ? nCap : nPlay;
-                for (ma_uint32 i = 0; i < n && !haveId; ++i)
-                    if (QString::fromUtf8(list[i].name) == want) {
-                        id = list[i].id;
-                        haveId = true;
-                    }
-            }
-            if (!haveId) {
-                if (err) *err = QStringLiteral("\"%1\" not found").arg(want);
-                return false;
-            }
-        }
-        ma_device_config cfg = ma_device_config_init(type);
-        cfg.sampleRate = tcaudio::kRate;
-        cfg.dataCallback = &Impl::callback;
-        cfg.pUserData = this;
-        if (type == ma_device_type_capture) {
-            cfg.capture.format = ma_format_f32;
-            cfg.capture.channels = 1; // the first channel (or a mix down)
-            cfg.capture.pDeviceID = haveId ? &id : nullptr;
-        } else {
-            cfg.playback.format = ma_format_f32;
-            cfg.playback.channels = 0; // the device's own: each LTC on its channel, none mixed into another
-            cfg.playback.pDeviceID = haveId ? &id : nullptr;
-            cfg.noClip = MA_TRUE;
-        }
-        if (ma_device_init(&ctx, &cfg, &dev) != MA_SUCCESS) {
-            if (err) *err = QStringLiteral("cannot open %1").arg(want.isEmpty() ? QStringLiteral("the default device") : want);
-            return false;
-        }
-        devOk = true;
-        name = QString::fromUtf8(type == ma_device_type_capture ? dev.capture.name : dev.playback.name);
-        if (ma_device_start(&dev) != MA_SUCCESS) {
-            if (err) *err = QStringLiteral("cannot start %1").arg(name);
-            return false;
-        }
-        return true;
-    }
-
-    ~Impl()
-    {
-        if (devOk) ma_device_uninit(&dev); // waits for its callback
-        if (ctxOk) ma_context_uninit(&ctx);
-    }
+    std::unique_ptr<pxs::core::audio::Stream> stream; // pxs-core's; gone once its callback has returned
 };
 
 tcaudio::Device::Device() : d(std::make_unique<Impl>()) {}
@@ -98,18 +26,24 @@ tcaudio::Device::~Device() = default;
 
 bool tcaudio::Device::openCapture(const QString &name, Capture cb, QString *err)
 {
-    d->capture = std::move(cb);
-    return d->open(ma_device_type_capture, name, err);
+    std::string error;
+    // One channel: the first one (or a mix down)
+    d->stream = pxs::core::audio::openInput({ss(name), kRate, 1}, [cb = std::move(cb)](const float *mono, int frames, int) { cb(mono, frames); }, &error);
+    if (!d->stream && err) *err = qs(error);
+    return bool(d->stream);
 }
 
 bool tcaudio::Device::openPlayback(const QString &name, Playback cb, QString *err)
 {
-    d->playback = std::move(cb);
-    return d->open(ma_device_type_playback, name, err);
+    std::string error;
+    d->stream = pxs::core::audio::openOutput({ss(name), kRate, 0}, std::move(cb), &error); // 0, the device's own channels: each LTC on its own
+    if (!d->stream && err) *err = qs(error);
+    return bool(d->stream);
 }
 
-QString tcaudio::Device::name() const { return d->name; }
-int tcaudio::Device::channels() const { return d->devOk ? int(d->dev.playback.channels) : 0; }
+QString tcaudio::Device::name() const { return d->stream ? qs(d->stream->deviceName()) : QString(); }
+int tcaudio::Device::channels() const { return d->stream ? d->stream->channels() : 0; }
+bool tcaudio::Device::connected() { return d->stream && d->stream->connected(); }
 
 // ---------------------------------------------------------------------------
 // Inputs

@@ -27,4 +27,5 @@ bool Device::openPlayback(const QString &, Playback, QString *err)
 }
 QString Device::name() const { return {}; }
 int Device::channels() const { return 0; }
+bool Device::connected() { return false; }
 } // namespace tcaudio

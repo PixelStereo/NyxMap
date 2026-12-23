@@ -19,7 +19,7 @@ private:
     std::unique_ptr<Impl> d;
 };
 
-// An audio device opened for the timecode (miniaudio, 48 kHz, 32-bit float): LTC read from an input's first channel,
+// An audio device opened for the timecode (pxs-core's, 48 kHz, 32-bit float): LTC read from an input's first channel,
 // or written to channels of an output. Its callback runs on the device's thread.
 namespace tcaudio {
 
@@ -35,6 +35,7 @@ public:
     bool openPlayback(const QString &name, Playback cb, QString *err) override; // with the device's own channels
     QString name() const override;
     int channels() const override;
+    bool connected() override; // false once the device asked for is unplugged: the router opens it again when it is back
 
 private:
     struct Impl;
