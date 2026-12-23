@@ -39,14 +39,6 @@ void EventLog::setWanted(int channel, bool on)
     else m_wanted.fetch_and(~(1u << channel), std::memory_order_relaxed);
 }
 
-QString EventLog::keyOf(const QString &message)
-{
-    int cut = message.indexOf(QLatin1String("  "));
-    const int eq = message.indexOf(QLatin1String(" = "));
-    if (cut < 0 || (eq >= 0 && eq < cut)) cut = eq;
-    return cut < 0 ? message : message.left(cut);
-}
-
 void EventLog::append(const QString &channel, const QString &message, qint64 nowMs)
 {
     append(channelOf(channel), message, nowMs);
@@ -56,7 +48,7 @@ void EventLog::append(int channel, const QString &message, qint64 nowMs)
 {
     if (channel < 0 || channel >= ChannelCount || !wants(channel)) return;
     if (nowMs < 0) nowMs = QDateTime::currentMSecsSinceEpoch();
-    journal.append(channel, message, nowMs, [](const QString &a, const QString &b) { return keyOf(a) == keyOf(b); });
+    journal.append(channel, message, nowMs, [](const QString &, const QString &) { return false; }); // every message is its own line
 }
 
 void EventLog::clear() { journal.clear(); }

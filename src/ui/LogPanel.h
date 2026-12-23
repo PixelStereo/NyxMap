@@ -1,8 +1,8 @@
 #pragma once
 // The Logs panel: the events of EventLog (OSC, MIDI, keyboard), shown at most 10 times a second whatever the traffic.
-// Its rows are a model over the ring, updated by sequence number (added at the end, removed at the start, the last
-// one changed when a repeat merged into it): no row rebuilt, no allocation per message. It follows the end only while
-// the view is at the end: an operator reading older lines is not pulled down.
+// Its rows are a model over the ring, updated by sequence number (added at the end, removed at the start): no row
+// rebuilt, no allocation per message. It follows the end only while the view is at the end: an operator reading older
+// lines is not pulled down.
 #include <QHash>
 #include <QTimer>
 #include <QWidget>
