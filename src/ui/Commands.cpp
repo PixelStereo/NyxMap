@@ -653,7 +653,8 @@ void editPresets(QUndoStack *undo, Engine *e, const QString &text, const std::fu
     std::vector<Engine::Preset> after = before;
     fn(after);
     if (samePresets(before, after)) return;
-    undo->push(new SetPresets(e, before, after, text, mergeKey));
+    if (undo) undo->push(new SetPresets(e, before, after, text, mergeKey));
+    else e->setPresets(after);
 }
 
 SetFixturePatch::SetFixturePatch(Engine *e, FixturePatch before, FixturePatch after, const QString &text, const QString &mergeKey)

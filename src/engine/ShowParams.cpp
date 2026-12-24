@@ -373,43 +373,17 @@ void Engine::followSequenceClocks()
     const auto view = sequences();
     if (view->revision != m_sequenceClocksRevision) {
         m_sequenceClocksRevision = view->revision;
-        std::vector<SequenceClock> clocks;
-        for (const SequencesView::Item &item : view->items) {
-            const Sequencer::Sequence &s = item.sequence;
-            if (s.clockParam.empty()) continue;
-            SequenceClock c{item.id, s.clockLayer, qs(s.clockParam), {}};
-            c.muted = s.editMode;
-            for (const Sequencer::Step &st : s.steps)
-                if (st.at >= 0) c.cues.emplace_back(st.at, st.runtimeId);
-            std::stable_sort(c.cues.begin(), c.cues.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-            for (const SequenceClock &old : m_sequenceClocks) // where its clock was, when it is the same clock
-                if (old.sequence == c.sequence && old.layer == c.layer && old.param == c.param && old.muted == c.muted)
-                    c.last = old.last;
-            if (!c.cues.empty()) clocks.push_back(std::move(c));
-        }
-        m_sequenceClocks = std::move(clocks);
+        std::vector<Sequencer::Sequence> sequences;
+        sequences.reserve(view->items.size());
+        for (const SequencesView::Item &item : view->items) sequences.push_back(item.sequence);
+        m_sequenceClocks.setSequences(sequences);
     }
-    for (SequenceClock &c : m_sequenceClocks) {
-        const Parameter *p = findParameter(c.layer, c.param);
-        const double t = p ? p->asNumber() : std::numeric_limits<double>::quiet_NaN();
-        if (!std::isfinite(t)) continue;
-        const double last = std::exchange(c.last, t);
-        if (c.muted)
-            continue;
-        if (!std::isfinite(last) || t == last) continue; // its first reading, or standing still
-        // Stopped (Stop all, the emergency Escape): its clock is read, so that it goes on from where it is, but no step is
-        // fired. A step's action takes the show out of the stop (resumeAfterStop): one fired by a clock that jumped as it was
-        // stopped (a soundtrack that rewinds, a loop) would start everything again
-        if (m_emergencyHeld) continue;
-        if (t > last && t - last <= 1.0) {
-            for (const auto &[at, step] : c.cues)
-                if (at > last && at <= t) onSequencer([id = c.sequence, step = step](auto &seq) { seq.cueById(id, step); });
-            continue;
-        }
-        const auto landed = std::upper_bound(c.cues.begin(), c.cues.end(), t, [](double v, const auto &q) { return v < q.first; });
-        if (landed != c.cues.begin())
-            onSequencer([id = c.sequence, step = std::prev(landed)->second](auto &seq) { seq.cueById(id, step); });
-    }
+    m_sequenceClocks.advance([this](auto layer, const std::string &path) {
+        const Parameter *parameter = findParameter(layer, qs(path));
+        return parameter ? parameter->asNumber() : std::numeric_limits<double>::quiet_NaN();
+    }, [this](auto sequence, auto step) {
+        onSequencer([sequence, step](auto &seq) { seq.cueById(sequence, step); });
+    }, m_emergencyHeld);
 }
 
 bool Engine::isShowParam(const QString &path)

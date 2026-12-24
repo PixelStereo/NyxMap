@@ -345,7 +345,6 @@ set(UI_SOURCES
   src/ui/SnapshotPanel.cpp
   src/ui/ValueCells.cpp
   src/ui/SequencePanel.cpp
-  src/ui/LibraryRail.cpp
   src/ui/MiddleDragPan.cpp
   src/ui/StepInspector.cpp
   src/ui/TimelineActivity.cpp

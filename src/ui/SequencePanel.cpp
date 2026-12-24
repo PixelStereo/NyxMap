@@ -1,3 +1,9 @@
+#include <pxs/SequenceView.h>
+#include <pxs/SnapshotView.h>
+#include <pxs/core/sequence/simplify.h>
+#include <pxs/StepClipboard.h>
+#include <pxs/core/sequence/edit.h>
+
 #include "Commands.h"
 #include "Naming.h"
 #include "SequencePanel.h"
@@ -33,8 +39,8 @@
 #include <QMap>
 #include <QPushButton>
 #include <QSet>
-#include "LibraryTree.h"
-#include "LibraryRail.h"
+#include <pxs/LibraryTree.h>
+#include <pxs/LibraryRail.h>
 #include <QFrame>
 #include <QGridLayout>
 #include <QKeyEvent>
@@ -123,28 +129,8 @@ static const QColor kPreWait(224, 180, 58);  // waiting before the snapshot
 static const QColor kPostWait(86, 156, 230); // waiting before the next step's GO
 
 // Seconds as the cue list shows them: 2.5 · 1:05.0
-// A step's timecode as shown: minutes, seconds and hundredths ("1:02.35"); none: empty
-static QString timecodeText(double t)
-{
-    if (t < 0) return QString();
-    const int m = int(t / 60);
-    return QStringLiteral("%1:%2").arg(m).arg(t - m * 60, 5, 'f', 2, QLatin1Char('0'));
-}
-
-// A timecode as typed: seconds ("12.35"), minutes:seconds ("1:02.35"), hours:minutes:seconds; empty: none (-1)
-static double parseTimecode(const QString &text)
-{
-    const QStringList parts = text.trimmed().split(QLatin1Char(':'));
-    if (text.trimmed().isEmpty() || parts.size() > 3) return -1;
-    double t = 0;
-    for (const QString &part : parts) {
-        bool ok = false;
-        const double v = QString(part).replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&ok);
-        if (!ok || v < 0) return -1;
-        t = t * 60 + v;
-    }
-    return t;
-}
+using pxs::sequenceview::timecodeText;
+using pxs::sequenceview::parseTimecode;
 
 static QString seconds(double t)
 {
@@ -224,44 +210,6 @@ static RunPhases phasesOf(const Sequencer::Run &r)
     return ph;
 }
 
-// ---------------------------------------------------------------------------
-// RecallProgressBar
-// ---------------------------------------------------------------------------
-RecallProgressBar::RecallProgressBar(Engine *engine, QWidget *parent) : QWidget(parent), m_engine(engine)
-{
-    setFixedHeight(5);
-    auto *t = new QTimer(this);
-    t->setInterval(33);
-    connect(t, &QTimer::timeout, this, &RecallProgressBar::poll);
-    t->start();
-}
-
-void RecallProgressBar::poll()
-{
-    const Engine::RecallProgress r = m_engine->recallProgress();
-    const double f = r.snapshot || r.preset ? r.fraction() : 0.0;
-    const bool running = r.running();
-    if (std::abs(f - m_fraction) < 1e-4 && running == m_running) return;
-    m_fraction = f;
-    m_running = running;
-    const int mi = m_engine->indexOfSnapshot(r.snapshot), pi = m_engine->indexOfPreset(r.preset);
-    setToolTip(mi >= 0 ? QStringLiteral("%1. %2 — %3 / %4 s").arg(mi + 1).arg(m_engine->snapshot(mi).name)
-                             .arg(std::min(r.elapsed, r.total), 0, 'f', 1).arg(r.total, 0, 'f', 1)
-               : pi >= 0 ? QStringLiteral("Preset %1. %2 — %3 / %4 s").arg(pi + 1).arg(m_engine->preset(pi).name)
-                             .arg(std::min(r.elapsed, r.total), 0, 'f', 1).arg(r.total, 0, 'f', 1)
-                         : QString());
-    update();
-}
-
-void RecallProgressBar::paintEvent(QPaintEvent *)
-{
-    QPainter p(this);
-    p.fillRect(rect(), QColor(40, 40, 44));
-    if (m_fraction <= 0) return;
-    QColor c = m_running ? kLive : QColor(kLive.red(), kLive.green(), kLive.blue(), 90); // done: dimmed
-    p.fillRect(QRectF(0, 0, width() * m_fraction, height()), c);
-}
-
 static const QColor kUpcoming(232, 76, 61); // the step GO plays: its frame
 
 // ---------------------------------------------------------------------------
@@ -269,38 +217,14 @@ static const QColor kUpcoming(232, 76, 61); // the step GO plays: its frame
 // ---------------------------------------------------------------------------
 
 // The steps of a group played one GO at a time, the one at `step` being of it
-static void folderRange(const Sequencer::Sequence &s, int step, int *first, int *last)
+static void folderRange(const Sequencer::Sequence &sequence, int step, int *first, int *last)
 {
-    const quint64 folder = s.steps[size_t(step)].folder;
-    *first = *last = step;
-    while (*first > 0 && s.steps[size_t(*first - 1)].folder == folder) --*first;
-    while (*last + 1 < int(s.steps.size()) && s.steps[size_t(*last + 1)].folder == folder) ++*last;
+    const auto range = pxs::core::sequence::folderRange(sequence, step);
+    *first = range.first;
+    *last = range.second;
 }
-static quint64 newFolderId(const Sequencer::Sequence &s)
-{
-    quint64 id = 0;
-    for (const Sequencer::Step &st : s.steps) id = std::max<quint64>(id, st.folder);
-    for (quint64 closed : s.closedFolders) id = std::max(id, closed);
-    return id + 1;
-}
-// Those split by a move are two groups; the fold of those gone is forgotten
-static void normalizeFolders(Sequencer::Sequence &s)
-{
-    std::set<quint64> seen;
-    quint64 previous = 0, renamed = 0, next = newFolderId(s);
-    for (Sequencer::Step &st : s.steps) {
-        const quint64 was = st.folder;
-        if (was && was == previous) st.folder = renamed;
-        else if (was && seen.count(was)) st.folder = renamed = next++;
-        else renamed = was;
-        previous = was;
-        if (was) seen.insert(was);
-    }
-    std::vector<std::uint64_t> closed;
-    for (quint64 id : s.closedFolders)
-        if (seen.count(id)) closed.push_back(id);
-    s.closedFolders = closed;
-}
+using pxs::core::sequence::newFolderId;
+using pxs::core::sequence::normalizeFolders;
 
 constexpr Qt::ItemFlags kRowFlags = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled;
 enum StepCol { ColNum, ColSnapshot, ColPre, ColAction, ColPost, ColQuantize, ColNext, ColDescription, ColAt, ColTime, ColFade, ColCount };
@@ -864,7 +788,35 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     auto *outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    m_rail = new LibraryRail(engine);
+    m_rail = new pxs::sequenceview::LibraryRail(engine->sequencer(), [engine](auto kind) {
+        using Rail = pxs::sequenceview::LibraryRail;
+        std::vector<Rail::Item> rows;
+        if (kind == Rail::Snapshots) {
+            for (int i = 0; i < engine->snapshotCount(); ++i) {
+                const auto snapshot = engine->snapshot(i);
+                rows.push_back({snapshot.id, snapshot.name, {}, snapshot.thumbnail});
+            }
+        } else if (kind == Rail::Presets) {
+            for (const auto &preset : engine->presets()) rows.push_back({preset.id, preset.name, {}, {}});
+        } else if (kind == Rail::Timelines) {
+            for (int i = 0; i < engine->animationCount(); ++i) {
+                const auto animation = engine->animation(i);
+                const auto length = animation.length();
+                const auto duration = std::isfinite(length) ? QStringLiteral("%1 s").arg(length, 0, 'g', 4) : QStringLiteral("∞");
+                rows.push_back({animation.id, qs(animation.name), duration + QStringLiteral(" · timeline"), {}});
+            }
+        }
+        return rows;
+    }, [engine](auto kind) -> size_t {
+        using Rail = pxs::sequenceview::LibraryRail;
+        if (kind == Rail::Snapshots) return size_t(engine->snapshotCount());
+        if (kind == Rail::Presets) return size_t(engine->presetCount());
+        if (kind == Rail::Timelines) return size_t(engine->animationCount());
+        return engine->sequencer().profiles().size();
+    });
+    connect(engine, &Engine::snapshotsChanged, m_rail, &pxs::sequenceview::LibraryRail::refresh);
+    connect(engine, &Engine::presetsChanged, m_rail, &pxs::sequenceview::LibraryRail::refresh);
+    connect(engine, &Engine::animationsChanged, m_rail, &pxs::sequenceview::LibraryRail::refresh);
     outer->addWidget(m_rail);
     auto *right = new QVBoxLayout;
     right->setContentsMargins(9, 9, 9, 9);
@@ -1032,7 +984,14 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_status->setWordWrap(true);
     m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     goStatus->addWidget(m_status);
-    goStatus->addWidget(new RecallProgressBar(m_engine));
+    goStatus->addWidget(new pxs::sequenceview::RecallProgressBar([engine = m_engine] {
+        const auto progress = engine->recallProgress();
+        const int snapshot = engine->indexOfSnapshot(progress.snapshot), preset = engine->indexOfPreset(progress.preset);
+        QString name;
+        if (snapshot >= 0) name = QStringLiteral("%1. %2").arg(snapshot + 1).arg(engine->snapshot(snapshot).name);
+        else if (preset >= 0) name = QStringLiteral("Preset %1. %2").arg(preset + 1).arg(engine->preset(preset).name);
+        return pxs::sequenceview::RecallStatus{name, progress.elapsed, progress.total, progress.running()};
+    }));
     goStatus->addStretch();
     m_steps = new QTableWidget(0, ColCount);
     m_steps->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -1102,7 +1061,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
     m_steps->setToolTip(QStringLiteral("Double-click a number or ⌘Return: play that step · double-click or Return: edit a cell · double-click a "
                                        "timeline step: its action · Delete: delete · ⌘D: duplicate · ⌘G: group the selected steps\n"
                                        "Right-click: choose a snapshot, preset, timeline or sequence"));
-    new ListKeys(m_steps, {[this] {
+    new pxs::sequenceview::ListKeys(m_steps, {[this] {
                                const int row = m_steps->currentRow();
                                if (row < 0) return;
                                if (actionOfRow(row) == kHeaderRow) return toggleFolder(row);
@@ -1337,8 +1296,8 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         });
     }
 
-    connect(m_rail, &LibraryRail::addStepRequested, this, &SequenceWindow::addFromRail);
-    connect(m_rail, &LibraryRail::newProfileRequested, this, [this] {
+    connect(m_rail, &pxs::sequenceview::LibraryRail::addStepRequested, this, &SequenceWindow::addFromRail);
+    connect(m_rail, &pxs::sequenceview::LibraryRail::newProfileRequested, this, [this] {
         auto list = m_engine->sequencer().profiles();
         Sequencer::TimingProfile profile;
         for (const auto &p : list) profile.id = std::max(profile.id, p.id);
@@ -1347,7 +1306,7 @@ SequenceWindow::SequenceWindow(Engine *engine, QWidget *parent, QUndoStack *undo
         profile.fade.seconds = 3;
         list.push_back(profile);
         setProfiles(list, QStringLiteral("New Timing Profile"));
-        m_rail->setKind(LibraryRail::Profiles);
+        m_rail->setKind(pxs::sequenceview::LibraryRail::Profiles);
         emit edited();
     });
     connect(&m_engine->sequencer(), &Sequencer::changed, this, &SequenceWindow::refresh);
@@ -1391,7 +1350,7 @@ void SequenceWindow::resizeEvent(QResizeEvent *e)
 {
     QWidget::resizeEvent(e);
     if (!m_rail || !m_stepsColumn) return;
-    const int need = LibraryRail::kWidth + m_stepsColumn->minimumSize().width() + m_stepsColumn->contentsMargins().left() + m_stepsColumn->contentsMargins().right();
+    const int need = pxs::sequenceview::LibraryRail::kWidth + m_stepsColumn->minimumSize().width() + m_stepsColumn->contentsMargins().left() + m_stepsColumn->contentsMargins().right();
     const bool room = width() >= need;
     if (room != m_rail->isVisibleTo(this)) m_rail->setVisible(room);
     relayoutToolbar();
@@ -1400,7 +1359,7 @@ void SequenceWindow::resizeEvent(QResizeEvent *e)
 // A row of the library double-clicked: a step with it after the current one; a profile: given to the selected steps
 void SequenceWindow::addFromRail(int kind, quint64 id)
 {
-    if (kind == LibraryRail::Profiles) {
+    if (kind == pxs::sequenceview::LibraryRail::Profiles) {
         QList<int> rows;
         for (const QModelIndex &i : m_steps->selectionModel()->selectedRows()) rows << i.row();
         if (rows.isEmpty() && m_steps->currentRow() >= 0) rows << m_steps->currentRow();
@@ -1410,9 +1369,9 @@ void SequenceWindow::addFromRail(int kind, quint64 id)
     const int row = m_steps->currentRow();
     const int at = row >= 0 && stepOfRow(row) >= 0 ? stepOfRow(row) + 1 : -1;
     switch (kind) {
-    case LibraryRail::Snapshots: addStep(at, id); break;
-    case LibraryRail::Presets: addStep(at, 0, 0, id); break;
-    case LibraryRail::Timelines: addStep(at, 0, id); break;
+    case pxs::sequenceview::LibraryRail::Snapshots: addStep(at, id); break;
+    case pxs::sequenceview::LibraryRail::Presets: addStep(at, 0, 0, id); break;
+    case pxs::sequenceview::LibraryRail::Timelines: addStep(at, 0, id); break;
     }
 }
 
@@ -1443,7 +1402,7 @@ void SequenceWindow::relayoutToolbar()
     const int fixed = m_sequences->sizeHint().width() + 3 * 34 + 8 * 6;
     int flags = 0;
     for (QWidget *w : {static_cast<QWidget *>(m_loop), static_cast<QWidget *>(m_tracking), static_cast<QWidget *>(m_beats)}) flags += w->sizeHint().width() + 10;
-    const int room = width() - (m_rail && m_rail->isVisibleTo(this) ? LibraryRail::kWidth : 0) - 40;
+    const int room = width() - (m_rail && m_rail->isVisibleTo(this) ? pxs::sequenceview::LibraryRail::kWidth : 0) - 40;
     const bool wide = room >= fixed + flags + m_clockBar->sizeHint().width() + m_editMode->sizeHint().width() + 40;
     // Under the flags, the clock and Edit mode share a line only if they fit on it: a wider font must not widen the panel
     const bool together = width() - 40 >= m_clockBar->sizeHint().width() + m_editMode->sizeHint().width() + 12;
@@ -1544,55 +1503,24 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
     menu->addAction(QStringLiteral("New Snapshot Step"), this, [this, row] { newSnapshotStep(row); })
         ->setToolTip(QStringLiteral("Stores a snapshot of the show as it is now, and a step recalling it after this one"));
     menu->addSeparator();
-    QMenu *mem = menu->addMenu(row >= 0 ? QStringLiteral("Snapshot of this step") : QStringLiteral("New step with snapshot"));
-    for (int i = 0; i < m_engine->snapshotCount(); ++i) {
-        const Engine::Snapshot m = m_engine->snapshot(i);
-        mem->addAction(QStringLiteral("%1  %2").arg(i + 1).arg(m.name), this, [this, row, id = m.id] {
-            if (row >= 0) setStepSnapshot(row, id);
-            else addStep(-1, id);
-        });
-    }
-    mem->setEnabled(!mem->isEmpty());
-    QMenu *tl = menu->addMenu(row >= 0 ? QStringLiteral("Timeline of this step") : QStringLiteral("New step with timeline"));
-    for (int i = 0; i < m_engine->animationCount(); ++i) {
-        const Engine::Animation a = m_engine->animation(i);
-        tl->addAction(qs(a.name), this, [this, row, id = a.id] {
-            if (row >= 0) setStepTimeline(row, id);
-            else addStep(-1, 0, id);
-        });
-    }
-    tl->setEnabled(!tl->isEmpty());
-    auto *presets = menu->addMenu(row >= 0 ? QStringLiteral("Preset of this step") : QStringLiteral("New step with preset"));
-    for (const auto &preset : m_engine->presets())
-        presets->addAction(preset.name, this, [this, row, id = preset.id] {
-            if (row >= 0) setStepLibraryTarget(row, id, 0); else addStep(-1, 0, 0, id);
-        });
-    presets->setEnabled(!presets->isEmpty());
-    auto *sequences = menu->addMenu(row >= 0 ? QStringLiteral("Play sequence") : QStringLiteral("New step playing sequence"));
-    const auto &sq = m_engine->sequencer();
-    const quint64 caller = sq.sequenceId(sq.current());
-    for (int i = 0; i < sq.count(); ++i) {
-        if (i == sq.current()) continue;
-        const auto sequence = sq.sequence(i);
-        const quint64 id = sq.sequenceId(i);
-        QSet<quint64> visited;
-        std::function<bool(quint64)> callsBack = [&](quint64 target) {
-            if (target == caller) return true;
-            if (!target || visited.contains(target)) return false;
-            visited.insert(target);
-            for (const auto &step : sq.sequence(sq.indexOfSequence(target)).steps)
-                if (callsBack(step.sequence)) return true;
-            return false;
-        };
-        auto *action = sequences->addAction(qs(sequence.name), this, [this, row, id] {
-            if (row >= 0) setStepLibraryTarget(row, 0, id); else addStep(-1, 0, 0, 0, id);
-        });
-        const bool cycle = callsBack(id);
-        action->setEnabled(!sequence.steps.empty() && !cycle);
-        action->setToolTip(cycle ? QStringLiteral("Would create a circular sequence call")
-            : QStringLiteral("Starts from the first step, using this sequence's own waits and continuation"));
-    }
-    sequences->setEnabled(!sequences->isEmpty());
+    m_rail->addCueMenus(*menu, row >= 0, this, [this, row](pxs::core::sequence::Asset asset) {
+        using pxs::core::sequence::AssetKind;
+        switch (asset.kind) {
+        case AssetKind::Snapshot:
+            if (row >= 0) setStepSnapshot(row, asset.id); else addStep(-1, asset.id);
+            break;
+        case AssetKind::Timeline:
+            if (row >= 0) setStepTimeline(row, asset.id); else addStep(-1, 0, asset.id);
+            break;
+        case AssetKind::Preset:
+            if (row >= 0) setStepLibraryTarget(row, asset.id, 0); else addStep(-1, 0, 0, asset.id);
+            break;
+        case AssetKind::Sequence:
+            if (row >= 0) setStepLibraryTarget(row, 0, asset.id); else addStep(-1, 0, 0, 0, asset.id);
+            break;
+        case AssetKind::Profile: break;
+        }
+    });
     const Sequencer::Sequence cs = m_engine->sequencer().sequence(m_engine->sequencer().current());
     Sequencer::Sequence shown = cs;
     if (const Sequencer::Step *st = stepAt(shown, row); st && st->timeline)
@@ -1608,18 +1536,15 @@ void SequenceWindow::fillStepMenu(QMenu *menu, int row)
             }
         });
     if (const auto *step = stepAt(shown, row); step && (step->snapshot || step->preset)) {
-        auto *simplify = menu->addAction(QStringLiteral("Simplify Against Previous Cue"), this,
-                                         [this, row] { simplifyStep(row); });
-        const int index = stepOfRow(row);
-        simplify->setEnabled(actionOfRow(row) < 0 && index > 0 &&
-                             (cs.steps[size_t(index - 1)].snapshot || cs.steps[size_t(index - 1)].preset));
+        pxs::sequenceview::addSimplifyCueAction(*menu, cs, actionOfRow(row) < 0 ? stepOfRow(row) : -1,
+                                               this, [this, row] { simplifyStep(row); });
     }
     menu->addSeparator();
     menu->addAction(QStringLiteral("Insert empty step before"), this, [this, row] { row < 0 ? addStep(-1, 0) : insertStep(row, true); });
     menu->addAction(QStringLiteral("Insert empty step after"), this,
                     [this, row] { row < 0 ? addStep(-1, 0) : insertStep(row, false); });
     menu->addAction(QStringLiteral("Paste steps after"), this, &SequenceWindow::pasteSteps)
-        ->setEnabled(QApplication::clipboard()->mimeData() && QApplication::clipboard()->mimeData()->hasFormat("application/x-nyxmap-sequence-steps"));
+        ->setEnabled(QApplication::clipboard()->mimeData() && QApplication::clipboard()->mimeData()->hasFormat(pxs::sequenceview::stepsMime));
     if (row >= 0) {
         menu->addAction(QStringLiteral("Copy steps"), this, [this] { copySteps(); });
         menu->addAction(QStringLiteral("Cut steps"), this, [this] { copySteps(true); });
@@ -2174,12 +2099,8 @@ bool SequenceWindow::makeLocalCopy()
         if (index < 0) return false;
         Engine::Preset copy = m_engine->preset(index);
         QStringList taken;
-        quint64 id = 0;
-        for (const Engine::Preset &p : m_engine->presets()) {
-            taken << p.name;
-            id = std::max(id, p.id);
-        }
-        copy.id = ++id;
+        for (const Engine::Preset &p : m_engine->presets()) taken << p.name;
+        copy.id = m_engine->reservePresetId();
         copy.name = numberedName(copy.name, taken);
         m_undo->beginMacro(QStringLiteral("Copy for this Step"));
         cmd::editPresets(m_undo, m_engine, QStringLiteral("Copy Preset"), [&](std::vector<Engine::Preset> &all) { all.push_back(copy); });
@@ -2210,8 +2131,7 @@ void SequenceWindow::setStepSnapshot(int row, quint64 snapshot)
     Sequencer::Sequence s = m_engine->sequencer().sequence(cur);
     Sequencer::Step *st = targetAt(s, row);
     if (!st) return;
-    st->snapshot = snapshot;
-    st->timeline = st->preset = st->sequence = 0;
+    pxs::core::sequence::setAsset(*st, {pxs::core::sequence::AssetKind::Snapshot, snapshot});
     applySequence(cur, s);
     emit edited();
 }
@@ -2222,9 +2142,7 @@ void SequenceWindow::setStepTimeline(int row, quint64 timeline)
     Sequencer::Sequence s = m_engine->sequencer().sequence(cur);
     Sequencer::Step *st = targetAt(s, row);
     if (!st) return;
-    if (!st->timeline) st->action = pxtime::Action::Play; // a step that recalled a snapshot: Play
-    st->timeline = timeline;
-    st->snapshot = st->preset = st->sequence = 0;
+    pxs::core::sequence::setAsset(*st, {pxs::core::sequence::AssetKind::Timeline, timeline});
     applySequence(cur, s);
     emit edited();
 }
@@ -2235,9 +2153,9 @@ void SequenceWindow::setStepLibraryTarget(int row, quint64 preset, quint64 seque
     auto s = m_engine->sequencer().sequence(cur);
     Sequencer::Step *st = targetAt(s, row);
     if (!st) return;
-    st->snapshot = st->timeline = 0;
-    st->preset = preset;
-    st->sequence = sequence;
+    using pxs::core::sequence::AssetKind;
+    pxs::core::sequence::setAsset(*st, sequence ? pxs::core::sequence::Asset{AssetKind::Sequence, sequence}
+                                                : pxs::core::sequence::Asset{AssetKind::Preset, preset});
     applySequence(cur, s);
     emit edited();
 }
@@ -2269,11 +2187,20 @@ void SequenceWindow::insertStep(int row, bool before, quint64 snapshot)
 
 void SequenceWindow::newSnapshotStep(int row)
 {
-    const int index = m_engine->addSnapshot(m_engine->captureSnapshot());
-    if (index < 0) return;
-    const quint64 id = m_engine->snapshot(index).id;
-    if (row < 0) addStep(-1, id);
-    else insertStep(row, false, id);
+    const auto &seq = m_engine->sequencer();
+    if (seq.current() < 0) return;
+    if (actionOfRow(row) >= 0 && seq.sequence(seq.current()).steps[size_t(stepOfRow(row))].actions.size() >= 64) return;
+    if (m_undo) m_undo->beginMacro(QStringLiteral("Capture Snapshot Cue"));
+    quint64 id = 0;
+    cmd::editSnapshotLibrary(m_undo, m_engine, QStringLiteral("Capture Snapshot"), [this, &id] {
+        const int index = m_engine->addSnapshot(m_engine->captureSnapshot());
+        if (index >= 0) id = m_engine->snapshot(index).id;
+    });
+    if (id) {
+        if (row < 0) addStep(-1, id);
+        else insertStep(row, false, id);
+    }
+    if (m_undo) m_undo->endMacro();
 }
 
 void SequenceWindow::toggleFolder(int row)
@@ -2293,24 +2220,7 @@ void SequenceWindow::setGroupOneGoEach(int step)
 {
     const int index = m_engine->sequencer().current();
     auto sequence = m_engine->sequencer().sequence(index);
-    if (step < 0 || step >= int(sequence.steps.size()) || sequence.steps[size_t(step)].actions.empty()) return;
-    const auto group = sequence.steps[size_t(step)];
-    const quint64 folder = newFolderId(sequence);
-    auto steps = group.actions;
-    for (auto &st : steps) {
-        st.runtimeId = 0;
-        st.next = Sequencer::Continue::Wait;
-        st.folder = folder;
-    }
-    steps.front().runtimeId = group.runtimeId;
-    steps.front().preWait += group.preWait;
-    steps.front().at = group.at;
-    steps.front().quantize = group.quantize;
-    if (!group.description.empty()) steps.front().description = group.description;
-    steps.back().postWait += group.postWait;
-    steps.back().next = group.next;
-    sequence.steps.erase(sequence.steps.begin() + step);
-    sequence.steps.insert(sequence.steps.begin() + step, steps.begin(), steps.end());
+    if (!pxs::core::sequence::splitGroup(sequence, step, newFolderId(sequence))) return;
     applySequence(index, sequence, QStringLiteral("Group Mode"));
     m_steps->setCurrentCell(rowOf(step, kHeaderRow), ColSnapshot);
     emit edited();
@@ -2654,24 +2564,24 @@ bool SequenceWindow::eventFilter(QObject *o, QEvent *e)
     }
     if (e->type() == QEvent::DragEnter || e->type() == QEvent::DragMove) {
         auto *d = static_cast<QDragMoveEvent *>(e);
-        if (!d->mimeData()->hasFormat(kSnapshotMime) && !d->mimeData()->hasFormat(kTimelineMime) && !d->mimeData()->hasFormat(kPresetMime)
-            && !d->mimeData()->hasFormat(kProfileMime))
+        if (!d->mimeData()->hasFormat(pxs::sequenceview::snapshotMime) && !d->mimeData()->hasFormat(pxs::sequenceview::timelineMime) && !d->mimeData()->hasFormat(pxs::sequenceview::presetMime)
+            && !d->mimeData()->hasFormat(pxs::sequenceview::profileMime))
             return false;
         d->acceptProposedAction();
         return true;
     }
-    if (e->type() == QEvent::Drop && static_cast<QDropEvent *>(e)->mimeData()->hasFormat(kPresetMime)) {
+    if (e->type() == QEvent::Drop && static_cast<QDropEvent *>(e)->mimeData()->hasFormat(pxs::sequenceview::presetMime)) {
         auto *d = static_cast<QDropEvent *>(e);
-        const quint64 id = d->mimeData()->data(kPresetMime).toULongLong();
+        const quint64 id = d->mimeData()->data(pxs::sequenceview::presetMime).toULongLong();
         const int row = m_steps->rowAt(d->position().toPoint().y());
         if (row >= 0) setStepLibraryTarget(row, id, 0);
         else addStep(-1, 0, 0, id);
         d->acceptProposedAction();
         return true;
     }
-    if (e->type() == QEvent::Drop && static_cast<QDropEvent *>(e)->mimeData()->hasFormat(kProfileMime)) {
+    if (e->type() == QEvent::Drop && static_cast<QDropEvent *>(e)->mimeData()->hasFormat(pxs::sequenceview::profileMime)) {
         auto *d = static_cast<QDropEvent *>(e);
-        const quint64 id = d->mimeData()->data(kProfileMime).toULongLong();
+        const quint64 id = d->mimeData()->data(pxs::sequenceview::profileMime).toULongLong();
         const int row = m_steps->rowAt(d->position().toPoint().y());
         QList<int> rows;
         if (row >= 0) { // on a selected step: all the selected ones; else that step
@@ -2685,9 +2595,9 @@ bool SequenceWindow::eventFilter(QObject *o, QEvent *e)
     }
     if (e->type() == QEvent::Drop) {
         auto *d = static_cast<QDropEvent *>(e);
-        const bool timeline = d->mimeData()->hasFormat(kTimelineMime);
-        if (!d->mimeData()->hasFormat(kSnapshotMime) && !timeline) return false;
-        const quint64 id = d->mimeData()->data(timeline ? kTimelineMime : kSnapshotMime).toULongLong();
+        const bool timeline = d->mimeData()->hasFormat(pxs::sequenceview::timelineMime);
+        if (!d->mimeData()->hasFormat(pxs::sequenceview::snapshotMime) && !timeline) return false;
+        const quint64 id = d->mimeData()->data(timeline ? pxs::sequenceview::timelineMime : pxs::sequenceview::snapshotMime).toULongLong();
         const int row = m_steps->rowAt(d->position().toPoint().y());
         if (row >= 0) timeline ? setStepTimeline(row, id) : setStepSnapshot(row, id);
         else timeline ? addStep(-1, 0, id) : addStep(-1, id);
@@ -2755,156 +2665,47 @@ void SequenceWindow::refreshTransport()
     }
 }
 
-namespace {
-constexpr auto kStepsMime = "application/x-nyxmap-sequence-steps";
-class SequenceDefinitionEdit : public QUndoCommand {
-    Engine *engine;
-    quint64 id;
-    Sequencer::Sequence before, after;
-    bool first = true;
-
-public:
-    SequenceDefinitionEdit(Engine *e, quint64 owner, Sequencer::Sequence b, Sequencer::Sequence a, const QString &text)
-        : engine(e), id(owner), before(std::move(b)), after(std::move(a))
-    {
-        setText(text);
-    }
-    void undo() override { engine->sequencer().setSequence(engine->sequencer().indexOfSequence(id), before); }
-    void redo() override
-    {
-        if (first)
-            first = false;
-        else
-            engine->sequencer().setSequence(engine->sequencer().indexOfSequence(id), after);
-    }
-};
-class ProfilesEdit : public QUndoCommand {
-    Engine *engine;
-    std::vector<Sequencer::TimingProfile> before, after;
-    bool first = true;
-
-public:
-    ProfilesEdit(Engine *e, std::vector<Sequencer::TimingProfile> b, std::vector<Sequencer::TimingProfile> a, const QString &text)
-        : engine(e), before(std::move(b)), after(std::move(a))
-    {
-        setText(text);
-    }
-    void undo() override { engine->sequencer().setProfiles(before); }
-    void redo() override
-    {
-        if (first)
-            first = false;
-        else
-            engine->sequencer().setProfiles(after);
-    }
-};
-class SimplifyCueEdit : public QUndoCommand {
-    Engine *engine;
-    quint64 sequenceId;
-    Sequencer::Sequence before, after;
-    std::vector<Engine::Preset> oldPresets, newPresets;
-
-public:
-    SimplifyCueEdit(Engine *e, quint64 id, Sequencer::Sequence original, Sequencer::Sequence simplified,
-                    std::vector<Engine::Preset> oldList, std::vector<Engine::Preset> newList)
-        : QUndoCommand(QStringLiteral("Simplify Cue")), engine(e), sequenceId(id),
-          before(std::move(original)), after(std::move(simplified)),
-          oldPresets(std::move(oldList)), newPresets(std::move(newList))
-    {}
-    void undo() override
-    {
-        auto &seq = engine->sequencer();
-        seq.setSequence(seq.indexOfSequence(sequenceId), before);
-        engine->setPresets(oldPresets);
-    }
-    void redo() override
-    {
-        engine->setPresets(newPresets);
-        auto &seq = engine->sequencer();
-        seq.setSequence(seq.indexOfSequence(sequenceId), after);
-    }
-};
-} // namespace
 void SequenceWindow::simplifyStep(int row)
 {
+    namespace model = pxs::core::sequence;
     auto &seq = m_engine->sequencer();
     const int index = seq.current(), stepIndex = stepOfRow(row);
-    const auto before = seq.sequence(index);
-    auto after = before;
-    auto *step = stepAt(after, row);
-    if (!step || actionOfRow(row) >= 0 || stepIndex <= 0 || (!step->snapshot && !step->preset))
-        return;
-
-    auto stored = [this](const Sequencer::Step &cue) {
-        if (cue.preset)
-            return m_engine->preset(m_engine->indexOfPreset(cue.preset));
+    auto sequence = seq.sequence(index);
+    if (actionOfRow(row) >= 0 || stepIndex <= 0 || stepIndex >= int(sequence.steps.size())) return;
+    auto &step = sequence.steps[size_t(stepIndex)];
+    const auto read = [this](const Sequencer::Step &cue) -> std::optional<Engine::Preset> {
+        if (cue.preset) {
+            auto preset = m_engine->preset(m_engine->indexOfPreset(cue.preset));
+            return preset.id ? std::optional(std::move(preset)) : std::nullopt;
+        }
         const auto snapshot = m_engine->snapshot(m_engine->indexOfSnapshot(cue.snapshot));
+        if (!snapshot.id) return std::nullopt;
         auto preset = StoredContent::toPreset(snapshot);
-        preset.id = snapshot.id;
         preset.name = snapshot.name;
         return preset;
     };
-    auto simplified = stored(*step);
-    if (!stored(before.steps[size_t(stepIndex - 1)]).id || !simplified.id)
-        return;
+    auto candidate = read(step);
+    const auto previous = model::predecessor<Engine::Preset>(sequence, size_t(stepIndex), read,
+        [](auto &state, const auto &next) { StoredContent::fold(state, next); });
+    if (!candidate || !previous) return;
+    const bool removed = StoredContent::simplify(*candidate, *previous);
+    if (step.preset && !removed) return;
 
-    // Fold the stored cues in playback order. A timeline, sub-sequence or
-    // simultaneous group makes the resulting parameter values unknown.
-    Engine::Preset previous;
-    for (int i = 0; i < stepIndex; ++i) {
-        const auto &cue = before.steps[size_t(i)];
-        if (cue.timeline || cue.sequence || !cue.actions.empty()) {
-            previous = {};
-            continue;
-        }
-        const auto next = stored(cue);
-        for (auto category = next.categories.constBegin(); category != next.categories.constEnd(); ++category) {
-            const int parts = category.key().section(':', 1).toInt();
-            if (!(parts & (Engine::PartSource | Engine::PartEffects)) ||
-                previous.categories.value(category.key()) == category.value())
-                continue;
-            const quint64 layer = category.key().section(':', 0, 0).toULongLong();
-            auto &values = previous.values;
-            values.erase(std::remove_if(values.begin(), values.end(), [layer, parts](const auto &value) {
-                return value.layer == layer && (Engine::partOf(value.path) & parts);
-            }), values.end());
-        }
-        StoredContent::merge(previous, next);
+    const bool replace = step.preset && model::countAssetUses(seq.document().sequences,
+        {model::AssetKind::Preset, step.preset}) == 1;
+    const int presetIndex = replace ? m_engine->indexOfPreset(step.preset) : -1;
+    if (presetIndex < 0) {
+        candidate->id = m_engine->reservePresetId();
+        candidate->name += QStringLiteral(" · Simplified");
+        model::setAsset(step, {model::AssetKind::Preset, candidate->id});
     }
-
-    const bool removed = StoredContent::simplify(simplified, previous);
-    if (step->preset && !removed) return;
-
-    auto oldList = m_engine->presets();
-    auto newList = oldList;
-    int references = 0;
-    if (step->preset) {
-        const quint64 id = step->preset;
-        for (int i = 0; i < seq.count(); ++i)
-            for (const auto &cue : seq.sequence(i).steps) {
-                references += cue.preset == id;
-                for (const auto &action : cue.actions) references += action.preset == id;
-            }
-    }
-    if (step->preset && references == 1) {
-        newList[size_t(m_engine->indexOfPreset(step->preset))] = simplified;
-    } else {
-        // A delta depends on its predecessor. Leave any other use of the original intact.
-        simplified.id = 0;
-        simplified.name += QStringLiteral(" · Simplified");
-        const int added = m_engine->addPreset(simplified);
-        simplified = m_engine->preset(added);
-        newList.push_back(simplified);
-        step->snapshot = 0;
-        step->preset = simplified.id;
-    }
-    auto *edit = new SimplifyCueEdit(m_engine, seq.sequenceId(index), before, after, oldList, newList);
-    if (m_undo)
-        m_undo->push(edit);
-    else {
-        edit->redo();
-        delete edit;
-    }
+    if (m_undo) m_undo->beginMacro(QStringLiteral("Simplify Cue"));
+    cmd::editPresets(m_undo, m_engine, QStringLiteral("Store Simplified Preset"), [&](auto &presets) {
+        if (presetIndex < 0) presets.push_back(*candidate);
+        else presets[size_t(presetIndex)] = *candidate;
+    });
+    if (presetIndex < 0) applySequence(index, sequence, QStringLiteral("Use Simplified Preset"));
+    if (m_undo) m_undo->endMacro();
     emit edited();
 }
 
@@ -2913,7 +2714,7 @@ void SequenceWindow::setProfiles(const std::vector<Sequencer::TimingProfile> &af
     auto &sequencer = m_engine->sequencer();
     const auto before = sequencer.profiles();
     sequencer.setProfiles(after);
-    if (m_undo) m_undo->push(new ProfilesEdit(m_engine, before, after, text));
+    if (m_undo) m_undo->push(new pxs::sequenceview::SetProfiles(sequencer, before, after, text, true));
     emit edited();
 }
 
@@ -2926,7 +2727,7 @@ void SequenceWindow::applySequence(int index, const Sequencer::Sequence &sequenc
     const auto before = sequencer.sequence(index);
     sequencer.setSequence(index, sequence);
     if (m_undo)
-        m_undo->push(new SequenceDefinitionEdit(m_engine, id, before, sequencer.sequence(index), text));
+        m_undo->push(new pxs::sequenceview::SetSequence(sequencer, index, before, sequencer.sequence(index), text, true));
 }
 QList<int> SequenceWindow::selectedSteps() const
 {
@@ -2941,39 +2742,26 @@ QList<int> SequenceWindow::selectedSteps() const
 void SequenceWindow::copySteps(bool cut)
 {
     auto sequence = m_engine->sequencer().sequence(m_engine->sequencer().current());
-    QJsonArray steps;
+    std::vector<Sequencer::Step> steps;
     const auto rows = selectedSteps();
     for (int row : rows) {
-        if (actionOfRow(row) >= 0 && rows.contains(rowOf(stepOfRow(row)))) continue; // comes with its group
+        if (actionOfRow(row) >= 0 && rows.contains(rowOf(stepOfRow(row)))) continue;
         if (actionOfRow(row) == kHeaderRow) {
             int first, last;
             folderRange(sequence, stepOfRow(row), &first, &last);
-            for (int k = first; k <= last; ++k) steps.append(pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(sequence.steps[size_t(k)])));
+            steps.insert(steps.end(), sequence.steps.begin() + first, sequence.steps.begin() + last + 1);
             continue;
         }
-        if (const Sequencer::Step *st = stepAt(sequence, row)) steps.append(pxs::convert::jsonObjectFromText(pxs::core::sequence::toJson(*st)));
+        if (const auto *step = stepAt(sequence, row)) steps.push_back(*step);
     }
-    if (steps.isEmpty())
-        return;
-    auto *mime = new QMimeData;
-    const auto bytes = QJsonDocument(QJsonObject{{"version", 1}, {"steps", steps}}).toJson(QJsonDocument::Compact);
-    mime->setData(kStepsMime, bytes);
-    mime->setText(QString::fromUtf8(bytes));
-    QApplication::clipboard()->setMimeData(mime);
+    if (!pxs::sequenceview::copySteps(steps)) return;
     if (cut)
         removeSteps();
 }
 void SequenceWindow::pasteSteps()
 {
-    const auto bytes = QApplication::clipboard()->mimeData()->data(kStepsMime);
-    if (bytes.size() > 4 * 1024 * 1024)
-        return;
-    const auto object = QJsonDocument::fromJson(bytes).object();
-    if (object.value("version").toInt() != 1 || !object.value("steps").isArray())
-        return;
-    const auto steps = object.value("steps").toArray();
-    if (steps.isEmpty() || steps.size() > 1024)
-        return;
+    auto pasted = pxs::sequenceview::readSteps();
+    if (pasted.empty()) return;
     const int index = m_engine->sequencer().current();
     if (index < 0)
         return;
@@ -2984,12 +2772,6 @@ void SequenceWindow::pasteSteps()
         int first, last;
         folderRange(sequence, stepOfRow(row), &first, &last);
         at = last + 1;
-    }
-    std::vector<Sequencer::Step> pasted;
-    for (const auto &value : steps) {
-        if (!value.isObject())
-            return;
-        if (auto step = pxs::core::sequence::stepFromJson(pxs::convert::toJsonText(value.toObject()))) pasted.push_back(std::move(*step));
     }
     const quint64 pastedFolder = actionOfRow(row) == -1 && stepOfRow(row) >= 0 ? sequence.steps[size_t(stepOfRow(row))].folder : 0;
     for (auto &st : pasted) st.folder = pastedFolder; // in the group it is pasted in, or none
@@ -3029,21 +2811,15 @@ void SequenceWindow::duplicateSteps()
             int first, last;
             folderRange(sequence, stepOfRow(row), &first, &last);
             const quint64 folder = newFolderId(sequence);
-            for (int k = first; k <= last; ++k) {
-                auto copy = sequence.steps[size_t(k)];
-                copy.runtimeId = 0;
-                copy.at = -1;
-                copy.folder = folder;
-                copies.push_back(copy);
-            }
+            auto group = pxs::core::sequence::duplicateSteps(std::span(sequence.steps).subspan(
+                size_t(first), size_t(last - first + 1)));
+            for (auto &step : group) step.folder = folder;
+            copies.insert(copies.end(), group.begin(), group.end());
             lastStep = last;
             continue;
         }
         if (const Sequencer::Step *st = stepAt(sequence, row)) {
-            auto copy = *st;
-            copy.runtimeId = 0;
-            copy.at = -1;
-            copies.push_back(copy);
+            copies.push_back(pxs::core::sequence::duplicateSteps(std::span(st, 1)).front());
             lastStep = stepOfRow(row);
         }
     }
@@ -3093,36 +2869,8 @@ void SequenceWindow::groupRange(QList<int> rows, bool leaveFolder)
 {
     const int index = m_engine->sequencer().current();
     auto sequence = m_engine->sequencer().sequence(index);
-    // A group replaces a contiguous cue range; silently moving unrelated cues would alter the show.
-    if (rows.back() - rows.front() + 1 != rows.size())
-        return;
-    auto group = sequence.steps[size_t(rows.front())];
-    group.open = true;
-    if (leaveFolder) group.folder = 0;
-    group.snapshot = group.timeline = group.preset = group.sequence = 0;
-    group.actions.clear();
-    for (int row : rows) {
-        auto step = sequence.steps[size_t(row)];
-        if (step.actions.empty())
-            group.actions.push_back(step);
-        else
-            group.actions.insert(group.actions.end(), step.actions.begin(), step.actions.end());
-    }
-    if (group.actions.size() > 64)
-        return;
-    for (auto &action : group.actions) { // each keeps its waits, but for what the group itself takes on
-        action.runtimeId = 0;
-        action.next = Sequencer::Continue::Wait;
-        action.at = -1;
-        action.folder = 0;
-    }
-    group.actions.front().preWait = 0;
-    group.actions.front().description.clear();
-    group.actions.back().postWait = 0;
-    group.postWait = sequence.steps[size_t(rows.back())].postWait;
-    group.next = sequence.steps[size_t(rows.back())].next;
-    sequence.steps.erase(sequence.steps.begin() + rows.front(), sequence.steps.begin() + rows.back() + 1);
-    sequence.steps.insert(sequence.steps.begin() + rows.front(), group);
+    if (rows.isEmpty() || rows.back() - rows.front() + 1 != rows.size()
+        || !pxs::core::sequence::groupTogether(sequence, rows.front(), rows.back(), leaveFolder)) return;
     applySequence(index, sequence, QStringLiteral("Create Group"));
     m_steps->setCurrentCell(rowOf(rows.front()), ColSnapshot);
     emit edited();
@@ -3141,25 +2889,7 @@ void SequenceWindow::ungroupStep()
         emit edited();
         return;
     }
-    if (row < 0 || row >= int(sequence.steps.size()))
-        return;
-    const auto group = sequence.steps[size_t(row)];
-    if (group.actions.empty())
-        return;
-    auto actions = group.actions;
-    for (auto &action : actions) {
-        action.runtimeId = 0;
-        action.next = Sequencer::Continue::AutoFollow;
-        action.folder = group.folder;
-    }
-    actions.front().runtimeId = group.runtimeId;
-    actions.front().preWait += group.preWait;
-    actions.front().at = group.at;
-    if (!group.description.empty()) actions.front().description = group.description;
-    actions.back().postWait += group.postWait;
-    actions.back().next = group.next;
-    sequence.steps.erase(sequence.steps.begin() + row);
-    sequence.steps.insert(sequence.steps.begin() + row, actions.begin(), actions.end());
+    if (!pxs::core::sequence::splitGroup(sequence, row)) return;
     applySequence(index, sequence, QStringLiteral("Ungroup"));
     m_steps->setCurrentCell(rowOf(row), ColSnapshot);
     emit edited();

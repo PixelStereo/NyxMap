@@ -15,27 +15,7 @@ class QCheckBox;
 class QToolButton;
 class QTimer;
 class QMenu;
-class LibraryRail;
-
-// Where the snapshot recalled last is in its fade: a thin bar filling over its time (green while it runs), with the
-// snapshot's name and the seconds as tooltip. Follows the engine by itself.
-class RecallProgressBar : public QWidget
-{
-    Q_OBJECT
-public:
-    explicit RecallProgressBar(Engine *engine, QWidget *parent = nullptr);
-    QSize sizeHint() const override { return QSize(100, 5); }
-    QSize minimumSizeHint() const override { return QSize(10, 5); }
-
-protected:
-    void paintEvent(QPaintEvent *) override;
-
-private:
-    void poll();
-    Engine *m_engine;
-    double m_fraction = 1;
-    bool m_running = false;
-};
+namespace pxs::sequenceview { class LibraryRail; }
 
 // SequenceWindow: the panel of a sequence's steps, to edit everything: the sequences (new, duplicate, delete, rename,
 // loop), their steps and groups of steps (+, delete, move, dragged in and out, a snapshot or a timeline dragged onto a
@@ -84,7 +64,7 @@ public:
     // in one undo step
     std::vector<CurrentStep> selectedFadeSteps() const;
     QUndoStack *undoStack() const { return m_undo; }
-    LibraryRail *rail() const { return m_rail; } // the library on the left of the steps
+    pxs::sequenceview::LibraryRail *rail() const { return m_rail; } // the library on the left of the steps
     void setProfiles(const std::vector<Sequencer::TimingProfile> &after, const QString &text); // the timing profiles: one undo step
     void changeSelectedFades(const std::function<void(StepFade &, const CurrentStep &)> &change);
     bool showStep(int sequence, int step, int action = -1); // that step of that sequence, selected in the list
@@ -108,7 +88,7 @@ protected:
 
 private:
     QPoint m_clickPos; // where the last click on the steps was (the viewport's own coordinates), for what a double-click asks of the side or line
-    LibraryRail *m_rail = nullptr;
+    pxs::sequenceview::LibraryRail *m_rail = nullptr;
     class QVBoxLayout *m_stepsColumn = nullptr;
     void addFromRail(int kind, quint64 id);
     void giveProfile(const QList<int> &rows, quint64 profile);

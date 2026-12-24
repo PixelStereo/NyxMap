@@ -1,5 +1,5 @@
 #include "Engine.h"
-#include "LibraryRail.h"
+#include <pxs/LibraryRail.h>
 #include "SnapshotPanel.h"
 #include <QApplication>
 #include <QFrame>
@@ -22,7 +22,8 @@ int main(int argc, char **argv)
     const auto layer = engine.layerId(row);
     QUndoStack undo;
     SnapshotPanel panel(&engine, &undo);
-    LibraryRail rail(&engine);
+    using pxs::sequenceview::LibraryRail;
+    LibraryRail rail(engine.sequencer(), [](auto) { return std::vector<LibraryRail::Item>{}; });
     rail.setLibrary(panel.listPanel());
     rail.resize(LibraryRail::kWidth, 600);
     rail.show();
