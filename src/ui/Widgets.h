@@ -189,40 +189,6 @@ QIcon playModeIcon(int mode); // PlayMode: OneShot, Loop, PingPong, Stop
 
 // Part of the source picture used by a layer: preview of the whole picture with a rectangle whose sides are dragged
 // (they stay straight); dragging inside moves the rectangle. Numeric fields in % below.
-// A 2D slider: a square in which a dot is dragged, X to the right and Y upward, both within one range. Double-click: back to its default.
-class XyPad : public QWidget
-{
-    Q_OBJECT
-public:
-    explicit XyPad(QWidget *parent = nullptr);
-    void setRange(double lo, double hi);
-    void setDefault(double v) { m_default = v; }
-    void setDecimals(int d) { m_decimals = d; update(); }
-    void setValue(double x, double y); // not while being dragged
-    double x() const { return m_x; }
-    double y() const { return m_y; }
-    bool isDragging() const { return m_dragging; }
-    QSize sizeHint() const override { return QSize(180, 150); }
-    QSize minimumSizeHint() const override { return QSize(90, 90); }
-
-signals:
-    void valueEdited(double x, double y); // continuous while dragging
-
-protected:
-    void paintEvent(QPaintEvent *) override;
-    void mousePressEvent(QMouseEvent *e) override;
-    void mouseMoveEvent(QMouseEvent *e) override;
-    void mouseReleaseEvent(QMouseEvent *e) override;
-    void mouseDoubleClickEvent(QMouseEvent *e) override;
-
-private:
-    QRectF area() const;
-    void drag(QPointF pos);
-    double m_lo = 0, m_hi = 1, m_default = 0, m_x = 0, m_y = 0;
-    int m_decimals = 2;
-    bool m_dragging = false;
-};
-
 class RoiEditor : public QWidget
 {
     Q_OBJECT

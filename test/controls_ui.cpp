@@ -15,7 +15,10 @@
 #include <QSettings>
 #include <QToolButton>
 #include <QUndoStack>
+#include <algorithm>
 #include <cstdio>
+#include <pxs/SurfaceWidget.h>
+#include <pxs/ui/multi.h>
 
 int runControlsUiTests(Engine &engine)
 {
@@ -141,6 +144,47 @@ int runControlsUiTests(Engine &engine)
         engine.setControlsJson(before);
         pump();
         check(engine.controls().size() == 5 && std::abs(engine.controls().front().value - 0.6) < 1e-9, "restored with its value");
+    }
+    // The played controls are pxs-core's: the hand reaches the engine, and a value from elsewhere is shown even after a click gave the focus
+    {
+        const QJsonArray before = engine.controlsJson();
+        for (const auto kind : {ShowControl::Kind::Pad, ShowControl::Kind::Multi, ShowControl::Kind::Points})
+            panel.findChild<QAction *>(QStringLiteral("controlsAdd%1").arg(int(kind)))->trigger();
+        pump();
+        const auto all = engine.controls();
+        const auto of = [&](size_t fromEnd) { return all[all.size() - fromEnd]; };
+        const auto widget = [&](const ShowControl &c) { return panel.findChild<pxs::coreui::SurfaceWidget *>(QStringLiteral("control_%1").arg(qs(c.key))); };
+        const auto now = [&](const ShowControl &c) {
+            const auto list = engine.controls();
+            return *std::find_if(list.begin(), list.end(), [&](const ShowControl &x) { return x.id == c.id; });
+        };
+        const auto click = [](QWidget *w, QPointF at) {
+            QMouseEvent press(QEvent::MouseButtonPress, at, w->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(w, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, at, w->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(w, &release);
+            w->setFocus();
+        };
+        auto *pad = widget(of(3)), *bars = widget(of(2)), *points = widget(of(1));
+        check(pad && bars && points, "a pad, bars and points");
+        if (pad && bars && points) {
+            click(pad, QPointF(pad->width() - 1, pad->height() - 1));
+            check(now(of(3)).value == of(3).max && now(of(3)).value2 == of(3).min, "the pad's corner is X at its end, Y at its start");
+            click(bars, QPointF(2, 1));
+            check(now(of(2)).multi.front() > 0.9 * of(2).max, "a bar goes where it is pressed");
+            click(points, QPointF(1, 1));
+            const auto placed = now(of(1)).points;
+            check(std::any_of(placed.begin(), placed.end(), [&](const auto &q) { return q[0] < 0.1 && q[1] > 0.9; }), "the nearest point comes to the hand");
+            engine.setControlPoint(of(3).id, 0.25, 0.75);
+            panel.refreshValues();
+            const auto &shown = static_cast<pxs::coreui::ControlWidget<pxs::ui::XYPad> *>(pad)->control();
+            check(std::abs(shown.x.value() - 0.25) < 1e-6 && std::abs(shown.y.value() - 0.75) < 1e-6, "a value from outside is shown");
+        }
+        if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) {
+            for (auto *w : {pad, bars, points}) if (w) w->grab().save(QString::fromLocal8Bit(shots) + "/" + w->objectName() + ".png");
+        }
+        engine.setControlsJson(before);
+        pump();
     }
     // With a browser, the panel shows the remote's page (here a stand-in view) and the rows stay one click away; without, nothing changes
     {
