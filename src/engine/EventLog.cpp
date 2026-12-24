@@ -48,7 +48,7 @@ void EventLog::append(int channel, const QString &message, qint64 nowMs)
 {
     if (channel < 0 || channel >= ChannelCount || !wants(channel)) return;
     if (nowMs < 0) nowMs = QDateTime::currentMSecsSinceEpoch();
-    journal.append(channel, message, nowMs, [](const QString &, const QString &) { return false; }); // every message is its own line
+    journal.append(channel, message, nowMs);
 }
 
 void EventLog::clear() { journal.clear(); }

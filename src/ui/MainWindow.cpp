@@ -32,7 +32,7 @@
 #include "LogPanel.h"
 #include "SnapshotPanel.h"
 #include "StepInspector.h"
-#include "LibraryRail.h"
+#include <pxs/LibraryRail.h>
 #include "SequencePanel.h"
 #include "SequenceFeedback.h"
 #include "TimelinePanel.h"
@@ -702,7 +702,7 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(m_snapshots, &SnapshotPanel::valueSelected, inspector, &StepInspector::showValue);
     connect(inspector, &StepInspector::valuesRequested, m_snapshots, &SnapshotPanel::revealValue); // a line of the timing: its values
     connect(inspector, &StepInspector::contentRequested, this, [this](bool preset, quint64 id) { // a step: to the values of what it recalls
-        m_seqWindow->rail()->setKind(LibraryRail::Snapshots); // the library, in the rail
+        m_seqWindow->rail()->setKind(pxs::sequenceview::LibraryRail::Snapshots); // the library, in the rail
         m_snapshots->selectContent(preset, id);
     });
     connect(inspector, &StepInspector::contentEditRequested, m_snapshots, &SnapshotPanel::selectContent); // a step's Edit view: its content, in the sheet
@@ -711,9 +711,9 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     connect(inspector, &StepInspector::updateRequested, m_snapshots, &SnapshotPanel::updateContent);
     // A row of the library double-clicked: a step with it, after the one the list is on
     connect(m_snapshots, &SnapshotPanel::contentActivated, this, [this](bool preset, quint64 id) {
-        emit m_seqWindow->rail()->addStepRequested(preset ? int(LibraryRail::Presets) : int(LibraryRail::Snapshots), id);
+        emit m_seqWindow->rail()->addStepRequested(preset ? int(pxs::sequenceview::LibraryRail::Presets) : int(pxs::sequenceview::LibraryRail::Snapshots), id);
     });
-    connect(m_seqWindow->rail(), &LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
+    connect(m_seqWindow->rail(), &pxs::sequenceview::LibraryRail::profilePicked, inspector, &StepInspector::showProfile);
     workspaceLayout->addWidget(bottomRow, 1);
     enum { kSequencesTab, kTimelinesTab };
     // Each tab keeps the proportions of its list and its inspector

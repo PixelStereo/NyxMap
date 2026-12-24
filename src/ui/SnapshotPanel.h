@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "Engine.h"
-#include "LibraryTree.h"
+#include <pxs/LibraryTree.h>
 #include "StoredContent.h"
 
 class QUndoStack;
@@ -43,11 +43,9 @@ struct ContentRow {
     bool differs = false;
 };
 std::vector<ContentRow> contentRows(Engine *engine, const Engine::Preset &a, const Engine::Preset &b);
-QTableWidget *contentDifferenceTable(Engine *engine, const Engine::Preset &first, const Engine::Preset &second,
-                                     const QString &nameFirst, const QString &nameSecond, int *count = nullptr);
+
 
 // Drag and drop of a snapshot (onto a step of a sequence): its id, as text
-inline constexpr const char *kSnapshotMime = "application/x-nyxmap-snapshot";
 
 // One editable (or informative) value stored in a snapshot, found by its path inside the layer's JSON.
 struct MemField {
@@ -183,8 +181,8 @@ private:
 
     Engine *m_engine;
     QUndoStack *m_undo;
-    LibraryList *m_list;
-    std::shared_ptr<LibraryGroups> m_groups, m_presetGroups;
+    pxs::sequenceview::LibraryList *m_list;
+    std::shared_ptr<pxs::sequenceview::LibraryGroups> m_groups, m_presetGroups;
     bool m_wasRunning = false, m_presetWasRunning = false;
     QTreeWidget *m_layers;
     QPushButton *m_go, *m_update, *m_delete, *m_store, *m_newGroup;
@@ -193,7 +191,7 @@ private:
     void installRowButtons(); // PLAY and Update, painted in each row of the list
     class QStackedWidget *m_modeListStack = nullptr; // snap/preset lists share the same left slot
     class QStackedWidget *m_middle;                  // the snapshot's contents, or the preset's
-    LibraryList *m_presets;
+    pxs::sequenceview::LibraryList *m_presets;
     QTreeWidget *m_presetValues;
     ValueCells *m_layerCells = nullptr, *m_presetCells = nullptr;
     QPushButton *m_presetEdit, *m_presetNew, *m_presetGo, *m_presetUpdate, *m_presetDelete;

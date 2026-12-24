@@ -199,6 +199,12 @@ Engine::Preset Engine::preset(int i) const
     return i >= 0 && i < int(m_presets.size()) ? resolveMedia(m_presets[size_t(i)]) : Preset();
 }
 
+quint64 Engine::reservePresetId()
+{
+    Lock lk(&m_mutex);
+    return m_nextPresetId++;
+}
+
 int Engine::indexOfPreset(quint64 id) const
 {
     Lock lk(&m_mutex);

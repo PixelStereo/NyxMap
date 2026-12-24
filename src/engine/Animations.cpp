@@ -79,18 +79,8 @@ void Engine::setAnimation(int i, const Animation &a)
         x.repeat = old.repeat;
         x.setLoop(a.loop, a.repeat); // a new loop mode: from where it is, without a jump
         x.clock = std::min(x.clock, x.length());
-        for (pxanim::Track &t : x.tracks) {
-            pxanim::sortKeys(t);
-            t.captured = std::numeric_limits<double>::quiet_NaN();
-            t.capturedRgb = pxanim::Track().capturedRgb;
-            for (const pxanim::Track &o : old.tracks)
-                if (o.holder == t.holder && o.path == t.path && o.color == t.color) {
-                    t.captured = o.captured;
-                    t.capturedRgb = o.capturedRgb;
-                    if (t.isPoint() && o.isPoint()) for (int c = 0; c < 2; ++c)
-                        t.axes[size_t(c)].captured = o.axes[size_t(c)].captured;
-                }
-        }
+        for (pxanim::Track &t : x.tracks) pxanim::sortKeys(t);
+        pxanim::keepCaptured(x.tracks, old.tracks);
     }
     emit animationsChanged();
 }

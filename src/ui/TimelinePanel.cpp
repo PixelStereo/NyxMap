@@ -2,6 +2,7 @@
 #include "InteractionOutput.h"
 #include "Naming.h"
 #include "TimelinePanel.h"
+#include <pxs/LibraryRail.h>
 #include "ShowMenus.h"
 #include "FittedTableHeader.h"
 #include "Commands.h"
@@ -151,10 +152,10 @@ void TimelineWindow::fillValueMenu(QMenu *menu, Engine *engine, QUndoStack *undo
 // TimelineList
 
 TimelineList::TimelineList()
-    : LibraryList(TimelineRole, GroupRole, "application/x-nyxmap-timeline-node", {QString::fromLatin1(kTimelineMime)})
+    : pxs::sequenceview::LibraryList(TimelineRole, GroupRole, "application/x-nyxmap-timeline-node", {QString::fromLatin1(pxs::sequenceview::timelineMime)})
 {
     carry = [](QMimeData *m, QTreeWidgetItem *it) { // onto a step of a sequence
-        m->setData(kTimelineMime, QByteArray::number(it->data(0, TimelineRole).toULongLong()));
+        m->setData(pxs::sequenceview::timelineMime, QByteArray::number(it->data(0, TimelineRole).toULongLong()));
         m->setText(it->text(1));
     };
 }
@@ -559,18 +560,18 @@ TimelineWindow::TimelineWindow(Engine *engine, QUndoStack *undo, QWidget *parent
     m_list->setToolTip(QStringLiteral("Drag a timeline onto a step of a sequence (Play by default: the step can also pause, stop, rewind, "
                                       "seek or change its loop), or into a group\n"
                                       "Double-click or Return: rename · ⌘Return: play · Delete: delete · ⌘D: duplicate · ⌘G: new group"));
-    left->addWidget(new LibraryFilter(m_list, QStringLiteral("timelineFilter"), [this] { refreshList(); }));
+    left->addWidget(new pxs::sequenceview::LibraryFilter(m_list, QStringLiteral("timelineFilter"), [this] { refreshList(); }));
     left->addWidget(m_list, 1);
-    new ListKeys(m_list, {[this] {
+    new pxs::sequenceview::ListKeys(m_list, {[this] {
                               if (QTreeWidgetItem *it = m_list->currentItem())
                                   m_list->editItem(it, it->data(0, TimelineList::GroupRole).toULongLong() ? 0 : 1);
                           },
                           [this] { m_go->click(); }, [this] { m_del->click(); }, [this] { m_dup->click(); },
                           [this] { m_group->click(); }});
-    m_groups = std::make_unique<LibraryGroups>(m_list, QStringLiteral("Timelines"), LibraryGroups::Access{
+    m_groups = std::make_unique<pxs::sequenceview::LibraryGroups>(m_list, QStringLiteral("Timelines"), pxs::sequenceview::LibraryGroups::Access{
         [this] { return m_engine->timelineTree(); },
-        [this](const LibraryGroups::Tree &before, const LibraryGroups::Tree &after, const QString &text) {
-            auto set = [e = m_engine](const LibraryGroups::Tree &tree) { e->setTimelineTree(tree); };
+        [this](const pxs::sequenceview::LibraryGroups::Tree &before, const pxs::sequenceview::LibraryGroups::Tree &after, const QString &text) {
+            auto set = [e = m_engine](const pxs::sequenceview::LibraryGroups::Tree &tree) { e->setTimelineTree(tree); };
             if (m_undo) {
                 m_undo->push(new cmd::SetLibraryTree(set, before, after, text));
             } else {
@@ -578,7 +579,7 @@ TimelineWindow::TimelineWindow(Engine *engine, QUndoStack *undo, QWidget *parent
             }
             emit edited();
         },
-        [this](const LibraryGroups::Tree &tree) { // a group folded: the list and the editor stay
+        [this](const pxs::sequenceview::LibraryGroups::Tree &tree) { // a group folded: the list and the editor stay
             m_renaming = true;
             m_engine->setTimelineTree(tree);
             m_renaming = false;
@@ -747,7 +748,7 @@ void TimelineWindow::refreshList()
             for (const Engine::SnapshotNode &node : nodes) {
                 QTreeWidgetItem *it = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(m_list);
                 if (!node.snapshot) {
-                    LibraryGroups::styleGroup(it, node, TimelineList::GroupRole, QStringLiteral("timelines"));
+                    pxs::sequenceview::LibraryGroups::styleGroup(it, node, TimelineList::GroupRole, QStringLiteral("timelines"));
                     add(node.children, it);
                     it->setExpanded(node.open);
                     if (node.group == keptGroup) current = it;

@@ -25,6 +25,7 @@ void merge(Engine::Snapshot &, const Engine::Snapshot &, const Engine::Snapshot 
 Engine::Preset select(const Engine::Preset &, const std::vector<PresetSelection> &);
 void remove(Engine::Preset &, const std::vector<PresetSelection> &);
 void merge(Engine::Preset &, const Engine::Preset &);
+void fold(Engine::Preset &, const Engine::Preset &); // clears values invalidated by source or effect replacement
 // Where two contents (as presets: a snapshot goes through toPreset) differ in their values: one that only one of them holds, or
 // holds at another value
 struct Difference {
