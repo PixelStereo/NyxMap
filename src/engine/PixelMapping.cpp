@@ -187,8 +187,48 @@ void Engine::preparePixelMapping()
         m_fixturePointsComp = m_compSize;
         m_fixturePoints = fixtureSamplePoints(m_fixtures, m_compSize);
         ++m_fixturePointsRevision;
-        m_dmx.setOutputs(m_dmxOutputs);
+        followDmxOutputs();
     }
+}
+
+// The sender takes the settings, then the levels: what an output was sending is not sent with other settings (another show's
+// output has the same id). The levels of the outputs that stay as they are go on.
+void Engine::followDmxOutputs()
+{
+    if (m_dmxOutputsSent == m_dmxOutputs) return;
+    const auto dropStale = [this](DmxFrame &frame) {
+        bool dropped = false;
+        for (auto it = frame.begin(); it != frame.end();) {
+            const DmxOutput *was = findOutput(m_dmxOutputsSent, it->first.first), *is = findOutput(m_dmxOutputs, it->first.first);
+            const bool stays = was && is && *was == *is;
+            dropped = dropped || !stays;
+            it = stays ? std::next(it) : frame.erase(it);
+        }
+        return dropped;
+    };
+    {
+        std::lock_guard<std::mutex> lk(m_dmxMutex);
+        dropStale(m_dmxOwnedLast);
+        if (dropStale(m_dmxLast)) submitDmx();
+    }
+    m_dmxOutputsSent = m_dmxOutputs;
+    m_dmx.setOutputs(m_dmxOutputs);
+}
+
+void Engine::submitDmx()
+{
+    // An output that sends partial frames gets each universe up to its last channel that is ours
+    DmxFrame toSend = m_dmxLast;
+    for (auto &[key, data] : toSend) {
+        const DmxOutput *out = findOutput(m_dmxOutputs, key.first);
+        if (!out || out->transmission != pxs::dmx::Transmission::Partial) continue;
+        const auto mine = m_dmxOwnedLast.find(key);
+        size_t used = 0;
+        if (mine != m_dmxOwnedLast.end())
+            for (used = mine->second.size(); used > 0 && !mine->second[used - 1];) --used;
+        data.resize(std::max<size_t>(2, used));
+    }
+    m_dmx.submit(std::move(toSend), m_dmxOwnedLast);
 }
 
 void Engine::stepPixelMapping()
@@ -263,20 +303,9 @@ void Engine::stepPixelMapping()
         }
         std::lock_guard<std::mutex> lk(m_dmxMutex);
         if (frame != m_dmxLast || owned != m_dmxOwnedLast) {
-            // An output that sends partial frames gets each universe up to its last channel that is ours
-            DmxFrame toSend = frame;
-            for (auto &[key, data] : toSend) {
-                const DmxOutput *out = findOutput(m_dmxOutputs, key.first);
-                if (!out || out->transmission != pxs::dmx::Transmission::Partial) continue;
-                const auto mine = owned.find(key);
-                size_t used = 0;
-                if (mine != owned.end())
-                    for (used = mine->second.size(); used > 0 && !mine->second[used - 1];) --used;
-                data.resize(std::max<size_t>(2, used));
-            }
-            m_dmx.submit(std::move(toSend), owned);
             m_dmxLast = std::move(frame);
             m_dmxOwnedLast = std::move(owned);
+            submitDmx();
         }
     }
     m_mappingColors.clear();
