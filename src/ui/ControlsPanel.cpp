@@ -11,6 +11,8 @@
 #include "PresetEditor.h"
 #include "TimelinePanel.h"
 #include "Widgets.h"
+#include <pxs/SurfaceWidget.h>
+#include <pxs/ui/multi.h>
 #include <array>
 #include <QSpinBox>
 #include <functional>
@@ -95,142 +97,51 @@ int decimalsFor(double step)
 } // namespace
 
 
-// A row of bars to take in the hand: a Multi-slider's numbers, each a bar, dragged across (the same gesture as the remote's)
-class MultiBars : public QWidget
+// The played controls are pxs-core's widgets, the same as the remote's
+using Pad = pxs::coreui::ControlWidget<pxs::ui::XYPad>;
+using PointsPad = pxs::coreui::ControlWidget<pxs::ui::PointsPad>;
+using MultiBars = pxs::coreui::ControlWidget<pxs::ui::MultiSlider>;
+
+template <typename T, typename F> static T *played(const ShowControl &c, QSize hint, int minimumHeight, F edited)
 {
-public:
-    std::function<void(const std::vector<double> &)> edited;
-    explicit MultiBars(QWidget *parent = nullptr) : QWidget(parent)
-    {
-        setMinimumHeight(80);
-        setMouseTracking(false);
-    }
-    void setRange(double lo, double hi) { m_lo = lo; m_hi = hi; update(); }
-    void setValues(const std::vector<double> &v)
-    {
-        if (m_down) return;
-        m_v = v;
-        update();
-    }
+    auto *w = new T;
+    w->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
+    w->setSizeHint(hint);
+    w->setMinimumSize(90, minimumHeight);
+    w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    w->setWheelEnabled(false); // the list scrolls
+    w->control().onEdit = [w, edited](pxs::ui::Edit e) {
+        if (e == pxs::ui::Edit::Update || e == pxs::ui::Edit::Cancel) edited(w->control());
+    };
+    return w;
+}
 
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(rect(), QColor(37, 37, 43));
-        const int n = int(m_v.size());
-        if (!n) return;
-        const double w = double(width()) / n, span = m_hi - m_lo;
-        for (int i = 0; i < n; ++i) {
-            const double f = span > 0 ? std::clamp((m_v[size_t(i)] - m_lo) / span, 0.0, 1.0) : 0.0;
-            const QRectF bar(i * w + 2, height() * (1 - f), w - 4, height() * f);
-            p.fillRect(bar, QColor(41, 199, 224, 90));
-            p.fillRect(QRectF(bar.left(), bar.top(), bar.width(), 3), QColor(41, 199, 224));
-        }
-    }
-    void mousePressEvent(QMouseEvent *e) override
-    {
-        if (e->button() != Qt::LeftButton) return e->ignore();
-        m_down = true;
-        set(e->position());
-    }
-    void mouseMoveEvent(QMouseEvent *e) override { if (m_down) set(e->position()); }
-    void mouseReleaseEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton) m_down = false; }
-
-private:
-    void set(QPointF at)
-    {
-        const int n = int(m_v.size());
-        if (!n) return;
-        const int i = std::clamp(int(at.x() / (double(width()) / n)), 0, n - 1);
-        m_v[size_t(i)] = m_lo + (m_hi - m_lo) * std::clamp(1 - at.y() / height(), 0.0, 1.0);
-        update();
-        if (edited) edited(m_v);
-    }
-    std::vector<double> m_v;
-    double m_lo = 0, m_hi = 1;
-    bool m_down = false;
-};
-
-
-// A pad with several points to take in the hand: a drag moves the point nearest to where it starts
-class PointsPad : public QWidget
+static void reflect(Pad *pad, const ShowControl &c)
 {
-public:
-    std::function<void(const std::vector<double> &)> edited; // x1, y1, x2, y2…
-    explicit PointsPad(QWidget *parent = nullptr) : QWidget(parent)
-    {
-        setMinimumSize(120, 120);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    }
-    QSize sizeHint() const override { return QSize(180, 180); }
-    void setRange(double lo, double hi) { m_lo = lo; m_hi = hi; update(); }
-    void setPoints(const std::vector<std::array<double, 2>> &p)
-    {
-        if (m_grab >= 0) return;
-        m_p = p;
-        update();
-    }
+    if (pad->control().isEditing()) return;
+    pad->control().x.setValue(c.value);
+    pad->control().y.setValue(c.value2);
+    pad->update();
+}
 
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(rect(), QColor(37, 37, 43));
-        p.setPen(QColor(60, 60, 70));
-        p.drawLine(width() / 2, 0, width() / 2, height());
-        p.drawLine(0, height() / 2, width(), height() / 2);
-        for (size_t i = 0; i < m_p.size(); ++i) {
-            const QPointF c = toWidget(m_p[i]);
-            const QColor color = QColor::fromHsvF(std::fmod(0.52 + 0.17 * double(i), 1.0), 0.7, 0.95);
-            p.setPen(QPen(color, 3));
-            p.setBrush(QColor(242, 242, 245));
-            p.drawEllipse(c, 9, 9);
-            p.setPen(QColor(20, 20, 24));
-            p.drawText(QRectF(c.x() - 9, c.y() - 9, 18, 18), Qt::AlignCenter, QString::number(i + 1));
-        }
+static void reflect(PointsPad *pad, const ShowControl &c)
+{
+    auto &balls = pad->control().balls;
+    if (balls.size() != c.points.size() && !pad->control().isEditing()) balls.resize(c.points.size());
+    for (size_t i = 0; i < std::min(balls.size(), c.points.size()); ++i) {
+        balls[i].minX = balls[i].minY = c.min;
+        balls[i].maxX = balls[i].maxY = c.max;
+        pad->control().set(i, c.points[i][0], c.points[i][1]);
     }
-    void mousePressEvent(QMouseEvent *e) override
-    {
-        if (e->button() != Qt::LeftButton) return e->ignore();
-        double best = 1e18;
-        m_grab = -1;
-        for (size_t i = 0; i < m_p.size(); ++i) {
-            const QPointF d = toWidget(m_p[i]) - e->position();
-            const double q = d.x() * d.x() + d.y() * d.y();
-            if (q < best) {
-                best = q;
-                m_grab = int(i);
-            }
-        }
-        move(e->position());
-    }
-    void mouseMoveEvent(QMouseEvent *e) override { if (m_grab >= 0) move(e->position()); }
-    void mouseReleaseEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton) m_grab = -1; }
+    pad->update();
+}
 
-private:
-    QPointF toWidget(const std::array<double, 2> &q) const
-    {
-        const double span = m_hi - m_lo;
-        return QPointF(span > 0 ? (q[0] - m_lo) / span * width() : 0, span > 0 ? (1 - (q[1] - m_lo) / span) * height() : 0);
-    }
-    void move(QPointF at)
-    {
-        if (m_grab < 0 || m_grab >= int(m_p.size())) return;
-        m_p[size_t(m_grab)] = {m_lo + (m_hi - m_lo) * std::clamp(at.x() / width(), 0.0, 1.0), m_lo + (m_hi - m_lo) * std::clamp(1 - at.y() / height(), 0.0, 1.0)};
-        update();
-        if (edited) {
-            std::vector<double> flat;
-            for (const auto &q : m_p) flat.push_back(q[0]), flat.push_back(q[1]);
-            edited(flat);
-        }
-    }
-    std::vector<std::array<double, 2>> m_p;
-    double m_lo = 0, m_hi = 1;
-    int m_grab = -1;
-};
+static void reflect(MultiBars *bars, const ShowControl &c)
+{
+    if (bars->control().isEditing()) return;
+    bars->control().values = c.multi;
+    bars->update();
+}
 
 ControlsPanel::ControlsPanel(Engine *engine, QUndoStack *undo, QWidget *parent) : QWidget(parent), m_engine(engine), m_undo(undo)
 {
@@ -724,21 +635,22 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
     switch (c.kind) {
     case ShowControl::Kind::Group: break; // a frame: makeGroup
     case ShowControl::Kind::Points: {
-        auto *pad = new PointsPad;
-        pad->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
-        pad->setRange(c.min, c.max);
-        pad->setPoints(c.points);
-        pad->edited = [this, id](const std::vector<double> &v) { m_engine->setControlPoints(id, v); };
+        auto *pad = played<PointsPad>(c, {180, 180}, 120, [this, id](const pxs::ui::PointsPad &p) {
+            std::vector<double> flat;
+            for (const auto &b : p.balls) flat.push_back(b.x), flat.push_back(b.y);
+            m_engine->setControlPoints(id, flat);
+        });
+        reflect(pad, c);
         field = pad;
         h->addWidget(pad, 1);
         break;
     }
     case ShowControl::Kind::Multi: {
-        auto *bars = new MultiBars;
-        bars->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
-        bars->setRange(c.min, c.max);
-        bars->setValues(c.multi);
-        bars->edited = [this, id](const std::vector<double> &v) { m_engine->setControlMulti(id, v); };
+        auto *bars = played<MultiBars>(c, {180, 80}, 80, [this, id](const pxs::ui::MultiSlider &m) { m_engine->setControlMulti(id, m.values); });
+        bars->control().min = c.min;
+        bars->control().max = c.max;
+        bars->control().step = c.step;
+        reflect(bars, c);
         field = bars;
         h->addWidget(bars, 1);
         break;
@@ -757,13 +669,16 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
         break;
     }
     case ShowControl::Kind::Pad: {
-        auto *pad = new XyPad;
-        pad->setObjectName(QStringLiteral("control_%1").arg(qs(c.key)));
-        pad->setRange(c.min, c.max);
-        pad->setDefault(c.def);
-        pad->setDecimals(decimalsFor(c.step));
-        pad->setValue(c.value, c.value2);
-        connect(pad, &XyPad::valueEdited, this, [this, id](double x, double y) { m_engine->setControlPoint(id, x, y); });
+        auto *pad = played<Pad>(c, {180, 150}, 110, [this, id](const pxs::ui::XYPad &p) { m_engine->setControlPoint(id, p.x.value(), p.y.value()); });
+        pad->control().label = "X, Y"; // its row shows the two numbers
+        for (auto *axis : {&pad->control().x, &pad->control().y}) {
+            axis->setRange(c.min, c.max);
+            axis->decimals = decimalsFor(c.step);
+            axis->rounded = false;
+            axis->defaultValue = std::clamp(c.def, axis->range.min, axis->range.max);
+        }
+        pad->setToolTip(QStringLiteral("Drag: X across, Y upward · double-click: back to the default"));
+        reflect(pad, c);
         field = pad;
         h->addWidget(pad, 1);
         break;
@@ -887,18 +802,19 @@ void ControlsPanel::refreshValues()
     const std::vector<ShowControl> controls = m_engine->controls();
     m_filling = true;
     for (const Row &row : m_rows) {
-        if (!row.field || row.field->hasFocus()) continue;
+        // a field being typed in keeps its text; the played ones keep the focus, and know when they are held
+        if (!row.field || (row.field->hasFocus() && !dynamic_cast<pxs::coreui::SurfaceWidget *>(row.field.data()))) continue;
         const auto it = std::find_if(controls.begin(), controls.end(), [&](const ShowControl &c) { return c.id == row.id; });
         if (it == controls.end()) continue;
         const ShowControl &c = *it;
         if (auto *pts = dynamic_cast<PointsPad *>(row.field.data())) {
-            pts->setPoints(c.points);
+            reflect(pts, c);
         } else if (auto *bars = dynamic_cast<MultiBars *>(row.field.data())) {
-            bars->setValues(c.multi);
+            reflect(bars, c);
         } else if (auto *curve = dynamic_cast<AdsrCurve *>(row.field.data())) {
             curve->setValues({c.adsr[0], c.adsr[1], c.adsr[2], c.adsr[3]});
-        } else if (auto *pad = qobject_cast<XyPad *>(row.field.data())) {
-            if (!pad->isDragging()) pad->setValue(c.value, c.value2);
+        } else if (auto *pad = dynamic_cast<Pad *>(row.field.data())) {
+            reflect(pad, c);
         } else if (auto *s = qobject_cast<SliderField *>(row.field.data())) {
             if (!s->isDragging()) {
                 const QSignalBlocker b(s);
