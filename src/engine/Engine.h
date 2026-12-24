@@ -1560,9 +1560,12 @@ private:
     Publishing m_publishing;
     // Pixel mapping (Fixtures.h, PixelMapping.cpp)
     void preparePixelMapping(); // render thread, lock held, before the composition is drawn
+    void followDmxOutputs();
+    void submitDmx(); // m_dmxLast; m_dmxMutex held
     void stepPixelMapping(); // render thread, lock held, after the composition is drawn
     FixturePatch m_fixtures;                 // (m_mutex)
     std::vector<DmxOutput> m_dmxOutputs;     // (m_mutex) the DMX outputs the devices keep, copied when they change
+    std::vector<DmxOutput> m_dmxOutputsSent; // and as the sender last took them
     quint64 m_fixturesVersion = 1;           // (m_mutex) changes with it
     void followLineFixtures(); // the strips on a Line generator's line: their paths where it is now (lock held)
     quint64 m_fixturesFollowed = 0;          // render thread: the version the points and the sender follow

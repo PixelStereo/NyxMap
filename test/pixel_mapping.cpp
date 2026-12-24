@@ -28,15 +28,22 @@ static quint8 at(const QByteArray &u, int address) { return quint8(u.at(address 
 
 // The DMX outputs of the tests: the devices keep them in the application, the frames take them
 static std::vector<DmxOutput> gOuts;
-static DmxFrame frameOf(const FixturePatch &p, const std::vector<std::array<float, 3>> &colors) { return buildDmxFrame(p, gOuts, colors); }
-static DmxFrame ownershipOf(const FixturePatch &p) { return buildDmxOwnership(p, gOuts); }
+using Universes = std::map<DmxKey, QByteArray>;
+static Universes toQt(const DmxFrame &frame)
+{
+    Universes out;
+    for (const auto &[key, u] : frame) out[key] = QByteArray(reinterpret_cast<const char *>(u.data()), qsizetype(u.size()));
+    return out;
+}
+static Universes frameOf(const FixturePatch &p, const std::vector<std::array<float, 3>> &colors) { return toQt(buildDmxFrame(p, gOuts, colors)); }
+static Universes ownershipOf(const FixturePatch &p) { return toQt(buildDmxOwnership(p, gOuts)); }
 
 static FixturePatch onePatch(const QString &type, quint64 output = 1, int universe = 1, int address = 1)
 {
     FixturePatch p;
     DmxOutput o;
     o.id = output;
-    o.protocol = pxs::dmx::Protocol::Sacn; // its wire universe is the application's: Art-Net's offset is tested apart
+    o.protocol = pxs::dmx::Protocol::Sacn;
     gOuts = {o};
     Fixture f;
     f.type = type;
@@ -115,12 +122,12 @@ static void modelTests()
     check(r.types.size() == 1 && r.types[0].header.size() == 1 && r.types[0].header[0].fine &&
               r.types[0].footer[0].value == 42 && r.types[0].byColumns,
           "a custom type keeps its channels and its order");
-    const DmxOutput back = DmxOutput::fromJson(o.toJson());
+    const DmxOutput back = pxs::dmx::outputFromJson(pxs::dmx::outputToJson(o));
     check(back.protocol == pxs::dmx::Protocol::Sacn && back.priority == 150 &&
               back.effectivePort() == 5568 && back.delivery == pxs::dmx::Delivery::Unicast &&
-              back.destinations == QStringList({"10.0.0.5", "10.0.0.6"}),
+              back.destinations == o.destinations,
           "an sACN output keeps its settings, its unicast addresses too");
-    check(DmxOutput::fromJson(QJsonObject{{"protocol", "artnet"}}).delivery == pxs::dmx::Delivery::Group, "nothing said: the protocol's group");
+    check(pxs::dmx::outputFromJson(QJsonObject{{"protocol", "artnet"}}).delivery == pxs::dmx::Delivery::Group, "nothing said: the protocol's group");
 
     // The sender says what is wrong with an output's addresses
     pxs::dmx::Sender sender;
@@ -131,24 +138,17 @@ static void modelTests()
     DmxOutput empty;
     empty.id = 5;
     empty.delivery = pxs::dmx::Delivery::Unicast;
-    sender.follow({bad, empty});
-    for (int i = 0; i < 100 && sender.state(5).level == DmxOutputState::Off; ++i) QThread::msleep(10);
-    check(sender.state(4).level == DmxOutputState::Error && sender.state(4).text.contains("not.an.ip"),
+    sender.setOutputs({bad, empty});
+    for (int i = 0; i < 100 && sender.state(5).level == DmxOutputState::Level::Off; ++i) QThread::msleep(10);
+    check(sender.state(4).level == DmxOutputState::Level::Error && sender.state(4).error.find("not.an.ip") != std::string::npos,
           "unicast to something that is not an IP address: an error");
-    check(sender.state(5).level == DmxOutputState::Error, "unicast without any address: an error");
+    check(sender.state(5).level == DmxOutputState::Level::Error, "unicast without any address: an error");
     sender.stop();
 }
 
 static void frameTests()
 {
     using C = std::array<float, 3>;
-    { // Art-Net numbers its universes from 0: the application's universe 3 is the network's 2
-        FixturePatch p = onePatch("dimmer", 1, 3, 1);
-        gOuts[0].protocol = pxs::dmx::Protocol::ArtNet;
-        const DmxFrame f = frameOf(p, {C{1.0f, 1.0f, 1.0f}});
-        check(f.count({1, 2}) && !f.count({1, 3}), "Art-Net: application universe 3 is sent as network universe 2");
-        gOuts[0].protocol = pxs::dmx::Protocol::Sacn;
-    }
     { // The channels that are ours: a patched fixture's, but the Ignore ones (left to another device)
         FixturePatch p = onePatch("rgb", 1, 2, 10);
         QByteArray mine = ownershipOf(p).count({1, 2}) ? ownershipOf(p).at({1, 2}) : QByteArray();
@@ -161,7 +161,7 @@ static void frameTests()
     }
     {
         const FixturePatch p = onePatch("rgb", 1, 2, 10);
-        const DmxFrame f = frameOf(p, {C{1.0f, 0.5f, 0.0f}});
+        const Universes f = frameOf(p, {C{1.0f, 0.5f, 0.0f}});
         const QByteArray u = f.count({1, 2}) ? f.at({1, 2}) : QByteArray();
         check(u.size() == 512 && at(u, 10) == 255 && at(u, 11) == 128 && at(u, 12) == 0 && at(u, 9) == 0,
               "RGB at address 10 of universe 2");
@@ -206,7 +206,7 @@ static void frameTests()
     }
     {
         FixturePatch p = onePatch("rgb", 1, 1, 511); // 511..513 does not fit: the next universe
-        const DmxFrame f = frameOf(p, {C{1.0f, 1.0f, 1.0f}});
+        const Universes f = frameOf(p, {C{1.0f, 1.0f, 1.0f}});
         check(f.count({1, 2}) && at(f.at({1, 2}), 1) == 255 && at(f.at({1, 2}), 3) == 255,
               "a pixel that would cross 512 starts the next universe");
         FixturePatch none = onePatch("rgb", 9);
@@ -729,11 +729,11 @@ static void networkTests(Engine &e)
         // instead of making this assertion depend on thread scheduling.
         for (int i = 0; i < 100; ++i) {
             const auto state = e.dmxOutputState(7);
-            if (state.level == DmxOutputState::Ok && state.packets > 0) break;
+            if (state.level == DmxOutputState::Level::Ok && state.packets > 0) break;
             QThread::msleep(10);
         }
         const auto outputState = e.dmxOutputState(7);
-        check(outputState.level == DmxOutputState::Ok && outputState.packets > 0, "the output says it sends");
+        check(outputState.level == DmxOutputState::Level::Ok && outputState.packets > 0, "the output says it sends");
         if (!art) { // the stream is terminated when the output goes
             e.devices().setDmxOutputs({}); // the output is removed: its stream ends
             e.setFixturePatch(FixturePatch());

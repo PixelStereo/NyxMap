@@ -215,8 +215,9 @@ QString valueLabel(Engine *e, quint64 layer, const QString &param, const QString
         }
         if (output.protocol == "osc") return QStringLiteral("OSC · %1 · %2").arg(output.destination, output.address);
         if (output.protocol == "dmx") {
-            const auto *entry = findOutput(e->dmxOutputs(), output.destination.toULongLong());
-            return QStringLiteral("DMX · %1 · %2/%3").arg(entry ? entry->name : QStringLiteral("(output gone)")).arg(output.number).arg(output.channel);
+            const auto outputs = e->dmxOutputs(); // held: the entry is in it
+            const auto *entry = findOutput(outputs, output.destination.toULongLong());
+            return QStringLiteral("DMX · %1 · %2/%3").arg(entry ? qs(entry->name) : QStringLiteral("(output gone)")).arg(output.number).arg(output.channel);
         }
         if (output.protocol == "midi") {
             QString name = QStringLiteral("(output gone)");

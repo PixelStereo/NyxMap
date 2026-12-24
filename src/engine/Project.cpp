@@ -74,14 +74,15 @@ void Engine::newProject()
     oscDevice.patches.push_back(pxs::devices::Patch{m_devices->addEndpoint(oscPort), Direction::Out, 1, 1, 1});
     m_devices->add(oscDevice);
     // A new project has an Art-Net and an sACN output, in the Ports; the devices keep them
-    DmxOutput artNet = DmxOutput::defaults(pxs::dmx::Protocol::ArtNet);
+    DmxOutput artNet;
     artNet.id = 1;
-    artNet.name = QStringLiteral("Art-Net 1");
-    artNet.sourceName = QStringLiteral("NyxMap");
-    DmxOutput sacn = DmxOutput::defaults(pxs::dmx::Protocol::Sacn);
+    artNet.name = "Art-Net 1";
+    artNet.sourceName = "NyxMap";
+    DmxOutput sacn;
+    sacn.protocol = pxs::dmx::Protocol::Sacn;
     sacn.id = 2;
-    sacn.name = QStringLiteral("sACN 1");
-    sacn.sourceName = QStringLiteral("NyxMap");
+    sacn.name = "sACN 1";
+    sacn.sourceName = "NyxMap";
     m_devices->setDmxOutputs({artNet, sacn});
     setFixturePatch(FixturePatch());
     ensureViewport(); // a new project shows its composition through one viewport

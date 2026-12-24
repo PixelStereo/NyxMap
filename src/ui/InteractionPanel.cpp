@@ -2057,7 +2057,7 @@ void InteractionPanel::fillOutputTargets(QMenu *menu, const QString &currentPath
     if (osc->isEmpty()) osc->addAction(QStringLiteral("Add an OSC sender in Settings"))->setEnabled(false);
     auto *dmx = menu->addMenu(QStringLiteral("DMX"));
     for (const auto &output : m_engine->dmxOutputs())
-        add(dmx, output.name, {QStringLiteral("dmx"), QString::number(output.id), {}, {}, 1, 1},
+        add(dmx, qs(output.name), {QStringLiteral("dmx"), QString::number(output.id), {}, {}, 1, 1},
             output.protocol == pxs::dmx::Protocol::Sacn ? 1 : 0);
     if (dmx->isEmpty()) dmx->addAction(QStringLiteral("Add a DMX output in Composition"))->setEnabled(false);
     auto *midi = menu->addMenu(QStringLiteral("MIDI"));
