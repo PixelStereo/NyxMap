@@ -98,19 +98,23 @@ int main(int argc, char **argv)
     auto *rename = panel.findChild<QLabel *>("filterName0");
     check(rename != nullptr, "a filter has a name label");
     if (rename) {
-        QTimer::singleShot(0, &panel, [] {
+        QTimer answer; // the dialog opens once the double click is over
+        QObject::connect(&answer, &QTimer::timeout, &panel, [&answer] {
             if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+                answer.stop();
                 dialog->setTextValue("Invert signal");
                 dialog->accept();
             }
         });
+        answer.start(5);
         QWidget *card = rename->parentWidget();
         while (card && card->objectName() != "filterCard") card = card->parentWidget();
         const QPoint at = rename->mapTo(card, rename->rect().center());
         QMouseEvent doubleClick(QEvent::MouseButtonDblClick, at, card->mapToGlobal(at),
                                 Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(card, &doubleClick);
-        settle();
+        settle(); // the dialog
+        settle(); // the card made again with its name
         const auto *label = panel.findChild<QLabel *>("filterName0");
         check(filters()[0].enabled && filters()[0].name == "Invert signal" && label && label->text().contains("Invert signal (Math)"),
               "renaming shows both purpose and type");

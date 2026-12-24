@@ -29,6 +29,7 @@
 #include "LayerTree.h"
 #include "Publish.h"
 #include "Publishing.h"
+#include <pxs/core/sequence/library.h>
 #include <pxs/DmxOut.h>
 #include <pxs/Devices.h>
 #include "EngineHosts.h"
@@ -543,15 +544,7 @@ public:
     // How the library is arranged: groups (nested), snapshots and presets, in order. Each kind keeps its own numbering: the
     // snapshots' order (their indexes) and the presets' are this tree's, depth first, each among its own kind. A snapshot node
     // has `snapshot` (its id), a preset node `preset` (its id: the two kinds count their ids apart), a group `group` (its id)
-    struct SnapshotNode {
-        quint64 snapshot = 0;
-        quint64 preset = 0;
-        quint64 group = 0;
-        QString name; // a group's
-        bool open = true;
-        std::vector<SnapshotNode> children;
-        bool operator==(const SnapshotNode &o) const;
-    };
+    using SnapshotNode = pxs::core::sequence::LibraryNode<QString>;
     // The library as it is arranged, and rearranged (dragged, grouped): a group without an id gets one; a member missing from
     // it goes at the end, one it does not have is dropped; the snapshots' and the presets' order follow
     std::vector<SnapshotNode> libraryTree() const;
