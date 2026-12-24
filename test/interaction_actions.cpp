@@ -299,7 +299,7 @@ int runInteractionActionTests(Engine &e, const QString &tmp)
     e.newProject();
     // By its name: its id is free again, and a device found on the network meanwhile moves the ids of the new show
     bool cleared = true;
-    for (const pxs::devices::Device *d : e.devices().devices()) cleared = cleared && d->name != device.name;
+    for (const pxs::devices::Device *d : e.devices().all()) cleared = cleared && d->name != device.name;
     check(cleared, "new show clears the manual device");
     check(e.loadProject(deviceProject, nullptr, &err), "load the device show");
     check(e.devices().find(deviceId) && send(0, -20), "reloaded target uses the same device ID and range");
