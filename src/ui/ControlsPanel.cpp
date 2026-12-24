@@ -129,9 +129,14 @@ protected:
             p.fillRect(QRectF(bar.left(), bar.top(), bar.width(), 3), QColor(41, 199, 224));
         }
     }
-    void mousePressEvent(QMouseEvent *e) override { m_down = true; set(e->position()); }
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        if (e->button() != Qt::LeftButton) return e->ignore();
+        m_down = true;
+        set(e->position());
+    }
     void mouseMoveEvent(QMouseEvent *e) override { if (m_down) set(e->position()); }
-    void mouseReleaseEvent(QMouseEvent *) override { m_down = false; }
+    void mouseReleaseEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton) m_down = false; }
 
 private:
     void set(QPointF at)
@@ -189,6 +194,7 @@ protected:
     }
     void mousePressEvent(QMouseEvent *e) override
     {
+        if (e->button() != Qt::LeftButton) return e->ignore();
         double best = 1e18;
         m_grab = -1;
         for (size_t i = 0; i < m_p.size(); ++i) {
@@ -202,7 +208,7 @@ protected:
         move(e->position());
     }
     void mouseMoveEvent(QMouseEvent *e) override { if (m_grab >= 0) move(e->position()); }
-    void mouseReleaseEvent(QMouseEvent *) override { m_grab = -1; }
+    void mouseReleaseEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton) m_grab = -1; }
 
 private:
     QPointF toWidget(const std::array<double, 2> &q) const
