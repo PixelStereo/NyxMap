@@ -196,7 +196,10 @@ Engine::Engine(QObject *parent)
             cid = QUuid::createUuid();
             s.setValue(QStringLiteral("dmx/cid"), cid.toString());
         }
-        m_dmx.setCid(cid);
+        const QByteArray bytes = cid.toRfc4122();
+        pxs::dmx::Sender::Cid id;
+        std::copy(bytes.cbegin(), bytes.cend(), id.begin());
+        m_dmx.setCid(id);
     }
     connect(this, &Engine::timecodeRoutingChanged, this, &Engine::updateTimecodeRouting);
     connect(this, &Engine::layersChanged, this, &Engine::updateTimecodeRouting); // a layer gone, or back (undo)

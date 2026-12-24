@@ -697,10 +697,10 @@ DmxFrame buildDmxOwnership(const FixturePatch &p, const std::vector<DmxOutput> &
         const std::optional<FixtureType> t = p.resolvedType(f);
         if (!out || !t) continue;
         for (const Placed &c : place(*t, f.universe, f.address)) {
-            QByteArray &u = owned[{out->id, out->wireUniverse(c.universe)}];
-            if (u.isEmpty()) u = QByteArray(512, '\0');
+            auto &u = owned[{out->id, c.universe}];
+            u.resize(512);
             if (c.channel.role == ChannelRole::Ignore) continue; // left to another device
-            for (int k = 0; k < c.channel.width() && c.address - 1 + k < 512; ++k) u[c.address - 1 + k] = 1;
+            for (int k = 0; k < c.channel.width() && c.address - 1 + k < 512; ++k) u[size_t(c.address - 1 + k)] = 1;
         }
     }
     return owned;
@@ -715,11 +715,11 @@ DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<DmxOutput> &outp
         const int pixels = pr.type.pixelCount();
         const float k = pr.k;
         for (const Placed &c : pr.placed) {
-            QByteArray &u = frame[{out->id, out->wireUniverse(c.universe)}];
-            if (u.isEmpty()) u = QByteArray(512, '\0');
+            auto &u = frame[{out->id, c.universe}];
+            u.resize(512);
             const size_t g = c.pixel < 0 ? size_t(pixels) : size_t(c.pixel);
             const Prepared::Mix &m = pr.mix[g];
-            const int a = c.address;
+            const auto a = size_t(c.address);
             float v = 0;
             switch (c.channel.role) {
             case ChannelRole::Dimmer: v = (c.pixel < 0 ? pr.anyColor : pr.hasColor[g]) ? k : m.luma * k; break;
@@ -733,14 +733,14 @@ DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<DmxOutput> &outp
             default: break;
             }
             if (c.channel.role == ChannelRole::Fixed) {
-                u[a - 1] = char(c.channel.value);
+                u[a - 1] = quint8(c.channel.value);
                 if (c.channel.fine) u[a] = 0;
             } else if (c.channel.fine) {
                 const int x = int(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f));
-                u[a - 1] = char(x >> 8);
-                u[a] = char(x & 0xff);
+                u[a - 1] = quint8(x >> 8);
+                u[a] = quint8(x & 0xff);
             } else {
-                u[a - 1] = char(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+                u[a - 1] = quint8(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
             }
         }
     });

@@ -314,7 +314,7 @@ void FixtureInspector::refresh()
     m_output->addItem(QStringLiteral("—"), QVariant::fromValue<quint64>(0));
     const std::vector<DmxOutput> outputs = m_engine->dmxOutputs();
     for (const DmxOutput &o : outputs)
-        m_output->addItem(o.name.isEmpty() ? QStringLiteral("Output %1").arg(o.id) : o.name, QVariant::fromValue(o.id));
+        m_output->addItem(o.name.empty() ? QStringLiteral("Output %1").arg(o.id) : qs(o.name), QVariant::fromValue(quint64(o.id)));
     m_output->setCurrentIndex(std::max(0, m_output->findData(QVariant::fromValue(f.output))));
     m_universe->setMinimum(1); // the application's universes, from 1 (the output's protocol numbers them when sent)
     m_universe->setValue(f.universe);

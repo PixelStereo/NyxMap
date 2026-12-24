@@ -144,7 +144,7 @@ QByteArray Engine::dmxUniverse(quint64 output, int universe) const
 {
     std::lock_guard<std::mutex> lk(m_dmxMutex);
     const auto it = m_dmxLast.find({output, universe});
-    return it != m_dmxLast.end() ? it->second : QByteArray();
+    return it != m_dmxLast.end() ? QByteArray(reinterpret_cast<const char *>(it->second.data()), qsizetype(it->second.size())) : QByteArray();
 }
 
 DmxOutputState Engine::dmxOutputState(quint64 output) const { return m_dmx.state(output); }
@@ -187,7 +187,7 @@ void Engine::preparePixelMapping()
         m_fixturePointsComp = m_compSize;
         m_fixturePoints = fixtureSamplePoints(m_fixtures, m_compSize);
         ++m_fixturePointsRevision;
-        m_dmx.follow(m_dmxOutputs);
+        m_dmx.setOutputs(m_dmxOutputs);
     }
 }
 
@@ -215,18 +215,17 @@ void Engine::stepPixelMapping()
                 const auto *output = findOutput(m_dmxOutputs, key.first);
                 if (!output || !output->enabled) continue;
                 auto &universe = frame[key];
-                if (universe.isEmpty()) universe = QByteArray(512, char(0));
+                universe.resize(512);
                 auto &mine = owned[key];
-                if (mine.isEmpty()) mine = QByteArray(512, char(0));
+                mine.resize(512);
                 for (const auto &[channel, value] : values) {
-                    universe[channel] = char(value);
-                    mine[channel] = 1; // a channel an action or an interaction sets: ours
+                    universe[size_t(channel)] = value;
+                    mine[size_t(channel)] = 1; // a channel an action or an interaction sets: ours
                 }
             }
         }
         if (deviceLevels) {
-            // A device is written in each of its patches: on the output it is patched on, in the application's universe. The
-            // output's own numbering (Art-Net from 0, sACN from 1) gives the network universe the frame is keyed by.
+            // A device is written in each of its patches: on the output it is patched on, in the application's universe
             DmxFrame levels, masks;
             for (const auto *values : {&m_timelineDeviceDmx, &m_deviceDmxActions, &m_deviceDmx}) {
                 for (const auto &[key, value] : *values) {
@@ -241,22 +240,21 @@ void Engine::stepPixelMapping()
                         const quint64 outputId = pxs::devices::Devices::outputOf(patch.endpoint);
                         const DmxOutput *out = findOutput(m_dmxOutputs, outputId);
                         if (!out || !out->enabled || patch.endpoint < pxs::devices::Devices::kDmxEndpointBase) continue;
-                        const DmxKey wire{outputId, out->wireUniverse(patch.universe)};
+                        const DmxKey key{outputId, patch.universe};
                         const auto [channel, width] = pxs::core::device::dmxChannels(device, patch, *address);
                         if (!channel) continue;
-                        auto &universe = levels.try_emplace(wire, 512, char(0)).first->second;
-                        auto &mask = masks.try_emplace(wire, 512, char(0)).first->second;
-                        if (pxs::core::device::writeDmx(device, patch, *address, unit,
-                                reinterpret_cast<std::uint8_t *>(universe.data()), std::size_t(universe.size())))
-                            for (int i = channel - 1; i < channel - 1 + width; ++i) mask[i] = 1;
+                        auto &universe = levels.try_emplace(key, 512).first->second;
+                        auto &mask = masks.try_emplace(key, 512).first->second;
+                        if (pxs::core::device::writeDmx(device, patch, *address, unit, universe.data(), universe.size()))
+                            for (int i = channel - 1; i < channel - 1 + width; ++i) mask[size_t(i)] = 1;
                     }
                 }
             }
             for (const auto &[key, values] : levels) {
-                auto &universe = frame.try_emplace(key, 512, char(0)).first->second;
-                auto &mine = owned.try_emplace(key, 512, char(0)).first->second;
+                auto &universe = frame.try_emplace(key, 512).first->second;
+                auto &mine = owned.try_emplace(key, 512).first->second;
                 const auto &mask = masks.at(key);
-                for (qsizetype channel = 0; channel < mask.size(); ++channel) {
+                for (size_t channel = 0; channel < mask.size(); ++channel) {
                     if (!mask.at(channel)) continue;
                     universe[channel] = values.at(channel);
                     mine[channel] = 1;
@@ -271,11 +269,10 @@ void Engine::stepPixelMapping()
                 const DmxOutput *out = findOutput(m_dmxOutputs, key.first);
                 if (!out || out->transmission != pxs::dmx::Transmission::Partial) continue;
                 const auto mine = owned.find(key);
-                int last = -1;
+                size_t used = 0;
                 if (mine != owned.end())
-                    for (int k = int(mine->second.size()) - 1; k >= 0; --k)
-                        if (mine->second[k]) { last = k; break; }
-                data.truncate(std::max(2, last + 1));
+                    for (used = mine->second.size(); used > 0 && !mine->second[used - 1];) --used;
+                data.resize(std::max<size_t>(2, used));
             }
             m_dmx.submit(std::move(toSend), owned);
             m_dmxLast = std::move(frame);

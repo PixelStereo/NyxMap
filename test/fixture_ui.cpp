@@ -36,13 +36,6 @@
 #include <cmath>
 #include <cstdio>
 
-// The wire universe a fixture's application universe is sent on, by its output (Art-Net numbers from 0)
-static int wireUniverseOf(Engine &engine, const Fixture &f)
-{
-    const DmxOutput *out = findOutput(engine.dmxOutputs(), f.output);
-    return out ? out->wireUniverse(f.universe) : f.universe;
-}
-
 static void wait(int ms) // events handled meanwhile (the panel's refresh timer)
 {
     QElapsedTimer t;
@@ -145,7 +138,7 @@ int main(int argc, char **argv)
             check(engine.dmxOutputs()[0].delivery == pxs::dmx::Delivery::Unicast && addresses->isVisibleTo(&outputs), "unicast: the IP addresses");
             addresses->setText("2.0.0.10, 2.0.0.11");
             emit addresses->editingFinished();
-            check(engine.dmxOutputs()[0].destinations == QStringList({"2.0.0.10", "2.0.0.11"}), "several IP addresses");
+            check(engine.dmxOutputs()[0].destinations == std::vector<std::string>({"2.0.0.10", "2.0.0.11"}), "several IP addresses");
             {
                 auto outs = engine.dmxOutputs();
                 outs[0].protocol = pxs::dmx::Protocol::Sacn; // a setting of the protocol: not an edit of the panel
@@ -371,8 +364,8 @@ int main(int argc, char **argv)
         FixturePatch alone = fp; // the other fixture starts on the channel added (a conflict): left out here
         alone.fixtures = {f};
         const DmxFrame frame = buildDmxFrame(alone, engine.dmxOutputs(), std::vector<std::array<float, 3>>(4096, {0.f, 0.f, 0.f}));
-        const auto universe = frame.find({f.output, wireUniverseOf(engine, f)});
-        check(universe != frame.end() && quint8(universe->second[f.address - 1 + before]) == 200, "sent as set, colours black");
+        const auto universe = frame.find({f.output, f.universe});
+        check(universe != frame.end() && universe->second[size_t(f.address - 1 + before)] == 200, "sent as set, colours black");
         check(Fixture::fromJson(f.toJson()).channels == f.channels, "kept in the project");
         bool stored = false;
         for (const QJsonValue &v : engine.captureFixtures())
@@ -399,8 +392,8 @@ int main(int argc, char **argv)
             one.fixtures = {*one.findFixture(id)};
             const Fixture &g = one.fixtures[0];
             const DmxFrame sent = buildDmxFrame(one, engine.dmxOutputs(), std::vector<std::array<float, 3>>(4096, {1.f, 1.f, 1.f}));
-            const auto u = sent.find({g.output, wireUniverseOf(engine, g)});
-            check(u != sent.end() && quint8(u->second[g.address - 1]) == 77, "its value is sent, the colours white");
+            const auto u = sent.find({g.output, g.universe});
+            check(u != sent.end() && u->second[size_t(g.address - 1)] == 77, "its value is sent, the colours white");
             undo.undo();
             wait(50);
             check(engine.fixturePatch().findFixture(id)->channels.empty(), "undone, it follows the pixel mapping again");

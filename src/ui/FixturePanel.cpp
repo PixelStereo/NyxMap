@@ -79,12 +79,12 @@ struct SendStatus {
 SendStatus sendStatus(Engine *engine, const DmxOutput *out)
 {
     if (!out) return {false, QStringLiteral("No output: nothing is sent")};
-    if (!out->enabled) return {false, QStringLiteral("%1 is switched off: nothing is sent").arg(out->name)};
+    if (!out->enabled) return {false, QStringLiteral("%1 is switched off: nothing is sent").arg(qs(out->name))};
     const DmxOutputState state = engine->dmxOutputState(out->id);
-    if (state.level == DmxOutputState::Error)
-        return {false, QStringLiteral("%1 cannot send: %2").arg(out->name, state.text)};
-    if (state.level == DmxOutputState::Off) return {false, QStringLiteral("%1 is not started: nothing is sent").arg(out->name)};
-    return {true, QStringLiteral("%1 — %2 packets sent").arg(out->name).arg(state.packets)};
+    if (state.level == DmxOutputState::Level::Error)
+        return {false, QStringLiteral("%1 cannot send: %2").arg(qs(out->name), qs(state.error))};
+    if (state.level == DmxOutputState::Level::Off) return {false, QStringLiteral("%1 is not started: nothing is sent").arg(qs(out->name))};
+    return {true, QStringLiteral("%1 — %2 packets sent").arg(qs(out->name)).arg(state.packets)};
 }
 
 // The next address free on an output, after every fixture already patched to it (the application's universes count from 1)

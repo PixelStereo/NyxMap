@@ -143,7 +143,7 @@ struct FixtureGroup {
 
 // A DMX output is pxs's: Art-Net or sACN, unicast or the protocol's group, the card, a port, a rate, the sACN priority and
 // source name, full or partial frames (pxs/DmxOut.h). The devices keep the outputs (pxs-qt's Devices, saved with the devices); the
-// fixtures address one by its id, and their universes are the application's (`wireUniverse` gives the protocol's)
+// fixtures address one by its id, and their universes are the application's, numbered from 1 (the sender numbers them for the protocol)
 using DmxOutput = pxs::dmx::Output;
 using DmxOutputState = pxs::dmx::OutputState;
 
@@ -179,8 +179,8 @@ std::array<QPointF, 4> fixtureCorners(const Fixture &f, QSize comp);
 
 // The universes the colours sampled at those points (same order, 0..1) make, by output id and universe; a pixel's
 // channels never straddle two universes: a pixel that would is moved to the start of the next one
-using DmxKey = std::pair<quint64, int>; // output, universe
-using DmxFrame = std::map<DmxKey, QByteArray>; // 512 bytes each
+using DmxFrame = pxs::dmx::Universes; // 512 bytes each
+using DmxKey = DmxFrame::key_type;     // output, universe (the application's)
 // The output with this id, of the outputs the devices keep (none: nullptr)
 const DmxOutput *findOutput(const std::vector<DmxOutput> &outputs, quint64 id);
 DmxFrame buildDmxFrame(const FixturePatch &p, const std::vector<DmxOutput> &outputs, const std::vector<std::array<float, 3>> &colors);
