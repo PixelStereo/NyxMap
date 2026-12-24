@@ -30,6 +30,7 @@
 #include <QHostAddress>
 #include <QHash>
 #include <QObject>
+#include <QUdpSocket>
 #include <mutex>
 #include <QSet>
 #include <QStringList>
@@ -41,7 +42,6 @@
 #include "Osc.h"
 
 class Engine;
-class QUdpSocket;
 
 class SequenceFeedback : public QObject, public pxs::core::ChangeFeed::Observer
 {
