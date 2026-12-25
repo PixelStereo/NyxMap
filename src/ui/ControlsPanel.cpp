@@ -273,6 +273,8 @@ void ControlsPanel::editControl(quint64 id)
     QPlainTextEdit *choices = nullptr;
     QDoubleSpinBox *longest = nullptr;
     QSpinBox *count = nullptr;
+    QCheckBox *home = nullptr;
+    SliderField *inertia = nullptr;
     if (current->kind == ShowControl::Kind::Multi || current->kind == ShowControl::Kind::Points) {
         const bool pts = current->kind == ShowControl::Kind::Points;
         count = new QSpinBox;
@@ -317,12 +319,35 @@ void ControlsPanel::editControl(quint64 id)
         longest->setToolTip(QStringLiteral("The longest attack, decay or release its curve can take"));
         form->addRow(QStringLiteral("Longest time"), longest);
     }
+    const bool returns = current->physics.home && current->physics.on();
+    const double wasInertia = returns ? std::round(100 * pxs::core::physics::inertiaOf(current->physics)) : 60;
+    if (current->kind == ShowControl::Kind::Pad) {
+        home = new QCheckBox(QStringLiteral("Goes back to its default"));
+        home->setObjectName(QStringLiteral("controlHome"));
+        home->setChecked(returns);
+        form->addRow(QStringLiteral("When let go"), home);
+        inertia = new SliderField;
+        inertia->setObjectName(QStringLiteral("controlInertia"));
+        inertia->setRange(0, 100);
+        inertia->setDecimals(0);
+        inertia->setSuffix(QStringLiteral(" %"));
+        inertia->setValue(wasInertia);
+        inertia->setEnabled(returns);
+        inertia->setToolTip(QStringLiteral("0 %: straight back · 100 %: it swings the longest before it rests"));
+        connect(home, &QCheckBox::toggled, inertia, &QWidget::setEnabled);
+        form->addRow(QStringLiteral("Inertia"), inertia);
+    }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) return;
     ShowControl change = *current;
+    if (home && (home->isChecked() != returns || (returns && inertia->value() != wasInertia))) { // else what the page tuned stays
+        change.physics = {};
+        change.physics.home = home->isChecked();
+        if (home->isChecked()) static_cast<pxs::core::physics::Settings &>(change.physics) = pxs::core::physics::swinging(inertia->value() / 100);
+    }
     change.name = ss(name->text().trimmed().isEmpty() ? qs(current->name) : name->text().trimmed());
     if (min) {
         change.min = min->value();
@@ -677,6 +702,8 @@ QWidget *ControlsPanel::makeRow(const ShowControl &c, const std::vector<const Sh
             axis->rounded = false;
             axis->defaultValue = std::clamp(c.def, axis->range.min, axis->range.max);
         }
+        pad->control().spring = c.physics.home && c.physics.on();
+        pad->control().swing = c.physics;
         pad->setToolTip(QStringLiteral("Drag: X across, Y upward · double-click: back to the default"));
         reflect(pad, c);
         field = pad;

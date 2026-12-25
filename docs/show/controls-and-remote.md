@@ -39,6 +39,9 @@ A **Multi-slider** is a row of sliders sharing one range: each is a parameter, `
 one message (a float each). On the remote page the bars are vertical or horizontal (**Widget**), and a finger swept across them sets
 each bar it crosses; the number of sliders and the range are set in its settings.
 
+A **2D Slider** may go back to its default when it is let go: **⚙ › Edit… › When let go**, with its **inertia** (0 %: straight back; 100 %: it swings
+the longest before it rests). The remote page has the same setting among its physics.
+
 A **Multi-point pad** is a square with several points, each an X and a Y: `control/<name>/p1/x`, `/p1/y`, `/p2/x`… (OSC takes
 x1, y1, x2, y2… in one message). On the remote page every finger takes the nearest free point, so several move at once. A point
 drives what you decide: **right-click a parameter › Control with › the pad › Point 2 X** (or Y) makes the parameter follow that

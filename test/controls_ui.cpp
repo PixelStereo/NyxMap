@@ -13,6 +13,10 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
+#include <QCheckBox>
+#include <QDialog>
+#include <QThread>
+#include <QTimer>
 #include <QToolButton>
 #include <QUndoStack>
 #include <algorithm>
@@ -182,6 +186,37 @@ int runControlsUiTests(Engine &engine)
         }
         if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) {
             for (auto *w : {pad, bars, points}) if (w) w->grab().save(QString::fromLocal8Bit(shots) + "/" + w->objectName() + ".png");
+        }
+        // Told to go back to its default when let go, a pad swings there; one undo takes the setting back
+        if (auto *row = pad ? pad->parentWidget() : nullptr) {
+            const ShowControl c = of(3);
+            const auto *gear = row->findChild<QToolButton *>();
+            QAction *edit = nullptr;
+            if (gear && gear->menu())
+                for (QAction *a : gear->menu()->actions()) if (a->text().startsWith("Edit")) edit = a;
+            check(edit, "a pad can be edited");
+            QTimer::singleShot(0, &panel, [&] {
+                auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                auto *home = dialog ? dialog->findChild<QCheckBox *>("controlHome") : nullptr;
+                auto *inertia = dialog ? dialog->findChild<SliderField *>("controlInertia") : nullptr;
+                check(home && inertia && !home->isChecked() && !inertia->isEnabled(), "a pad stays where it is let go at first");
+                if (home) home->setChecked(true);
+                if (inertia) inertia->setValue(50);
+                if (dialog) dialog->accept();
+            });
+            if (edit) edit->trigger();
+            pump();
+            check(now(c).physics.home && std::abs(pxs::core::physics::inertiaOf(now(c).physics) - 0.5) < 0.01, "the return and its inertia are kept");
+            pad = widget(c);
+            click(pad, QPointF(pad->width() - 1, pad->height() - 1));
+            check(now(c).value == c.max, "let go, it starts from where the hand was");
+            for (int i = 0; i < 400 && (now(c).value != c.def || now(c).value2 != c.def); ++i) {
+                QThread::msleep(10);
+                qApp->processEvents();
+            }
+            check(now(c).value == c.def && now(c).value2 == c.def, "and it comes back to its default");
+            undo.undo();
+            check(!now(c).physics.home && !now(c).physics.on(), "undone");
         }
         engine.setControlsJson(before);
         pump();
