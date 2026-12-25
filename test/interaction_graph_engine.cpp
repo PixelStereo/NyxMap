@@ -160,7 +160,7 @@ int main(int argc, char **argv)
           oscDecode(receiver.receiveDatagram().data(), messages) && messages.size() == 1 &&
           messages.front().address == "/mapping/out" && oscArguments(messages.front()).value(0).toFloat() == .5f,
           "a mapping writes its filtered value to an OSC target");
-    const auto universe = engine.dmxUniverse(dmx.id, 3); // the mapping names Art-Net's 2: the third of the application
+    const auto universe = engine.dmxUniverse(dmx.id, 2); // the universe the mapping names
     check(universe.size() == 512 && quint8(universe.at(8)) == 128, "a mapping writes to the selected DMX universe and channel");
     for (int i = 0; i < 100 && cc == -1; ++i) QThread::msleep(5);
     check(cc == 64, "a mapping sends MIDI CC to the selected output");

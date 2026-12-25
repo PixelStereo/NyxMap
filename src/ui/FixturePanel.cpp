@@ -87,10 +87,12 @@ SendStatus sendStatus(Engine *engine, const DmxOutput *out)
     return {true, QStringLiteral("%1 — %2 packets sent").arg(qs(out->name)).arg(state.packets)};
 }
 
-// The next address free on an output, after every fixture already patched to it (the application's universes count from 1)
-std::pair<int, int> nextFree(const FixturePatch &p, quint64 output, int channels)
+// The next address free on an output, after every fixture already patched to it, from the first universe of its protocol
+std::pair<int, int> nextFree(const FixturePatch &p, const Engine *engine, quint64 output, int channels)
 {
-    int universe = 1, address = 1;
+    int universe = 0, address = 1;
+    for (const DmxOutput &o : engine->dmxOutputs())
+        if (o.id == output && o.sacn()) universe = 1;
     bool any = false;
     for (const Fixture &f : p.fixtures) {
         const std::optional<FixtureType> t = p.resolvedType(f);
@@ -787,7 +789,7 @@ quint64 FixturePanel::addFixture(const QString &typeId)
         Fixture f;
         f.type = typeId;
         f.output = output;
-        std::tie(f.universe, f.address) = nextFree(p, f.output, t->channelCount());
+        std::tie(f.universe, f.address) = nextFree(p, m_engine, f.output, t->channelCount());
         f.name = QStringLiteral("%1 %2").arg(t->name).arg(p.fixtures.size() + 1);
         // Square cells, a third of the composition wide at most
         const double cw = std::max(1, comp.width()), ch = std::max(1, comp.height());
@@ -849,7 +851,7 @@ int FixturePanel::addLineFixtures(quint64 layer, const QString &typeId, int pixe
             f.lineLayer = layer;
             f.lineIndex = i;
             const std::optional<FixtureType> r = p.resolvedType(f);
-            std::tie(f.universe, f.address) = nextFree(p, f.output, r ? r->channelCount() : t->channelCount());
+            std::tie(f.universe, f.address) = nextFree(p, m_engine, f.output, r ? r->channelCount() : t->channelCount());
             f.name = QStringLiteral("%1 · line %2").arg(layerName).arg(i + 1);
             f.id = last = ++next;
             p.fixtures.push_back(f);
@@ -889,7 +891,7 @@ void FixturePanel::duplicateFixtures()
             copy.solo = false;
             copy.center += QPointF(0, f.size.height() * 1.5); // just under it
             if (const std::optional<FixtureType> t = p.resolvedType(f))
-                std::tie(copy.universe, copy.address) = nextFree(p, f.output, t->channelCount());
+                std::tie(copy.universe, copy.address) = nextFree(p, m_engine, f.output, t->channelCount());
             p.fixtures.push_back(copy);
         }
     });

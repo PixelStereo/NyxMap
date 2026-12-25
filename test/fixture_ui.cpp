@@ -90,9 +90,9 @@ int main(int argc, char **argv)
     FixturePatch p = engine.fixturePatch();
     check(p.fixtures.size() == 2 && engine.dmxOutputs().size() == 2, "two fixtures, on the outputs the project has (no output made for them)");
     if (p.fixtures.size() != 2) return 1;
-    check(p.fixtures[0].universe == 1 && p.fixtures[0].address == 1 && p.fixtures[1].address == 4 &&
+    check(p.fixtures[0].universe == 0 && p.fixtures[0].address == 1 && p.fixtures[1].address == 4 &&
               p.fixtures[1].output == engine.dmxOutputs()[0].id,
-          "each new fixture at the next free address, from the application's universe 1");
+          "each new fixture at the next free address, from Art-Net's universe 0");
     undo.undo();
     check(engine.fixturePatch().fixtures.size() == 1, "adding a fixture is undone");
     undo.redo();
@@ -156,7 +156,7 @@ int main(int argc, char **argv)
     auto *table = panel.findChild<QTableWidget *>("fixturesTable");
     check(table && table->rowCount() == 2 && table->columnCount() == 6, "the list: on, lock, solo, name, DMX, intensity");
     if (!table || table->rowCount() != 2) return 1;
-    check(table->item(0, 4) && table->item(0, 4)->text() == "1 · 1-3", "the list shows the DMX address");
+    check(table->item(0, 4) && table->item(0, 4)->text() == "0 · 1-3", "the list shows the DMX address");
 
     // --- The inspector: the place, the grid of pixels, the address
     panel.selectFixture(first);
@@ -170,7 +170,7 @@ int main(int argc, char **argv)
     check(p.resolvedType(p.fixtures[0])->pixelCount() == 4 && std::abs(p.fixtures[0].size.width() - width) < 1e-9,
           "an RGB fixture given 4 pixels across keeps its size: its pixels get smaller");
     wait(100);
-    check(table->item(0, 4)->text() == "1 · 1-12", "its address spans its pixels");
+    check(table->item(0, 4)->text() == "0 · 1-12", "its address spans its pixels");
     emit panel.fixtureSelected(p.fixtures[1].id);
     inspector.setFixture(p.fixtures[1].id);
     inspector.findChild<QSpinBox *>("fixtureAddress")->setValue(4); // still free? no: the first now ends at 12

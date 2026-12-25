@@ -447,7 +447,7 @@ void FixturePatch::normalize()
         if (f.group && std::none_of(groups.begin(), groups.end(), [&](const FixtureGroup &g) { return g.id == f.group; })) f.group = 0;
     giveIds(fixtures);
     for (Fixture &f : fixtures) {
-        f.universe = std::clamp(f.universe, 1, 63999);
+        f.universe = std::clamp(f.universe, 0, 63999); // the protocol's number: the output says which the range is
         f.cols = std::clamp(f.cols, 1, 1024);
         f.rows = std::clamp(f.rows, 1, 1024);
         f.address = std::clamp(f.address, 1, 512);

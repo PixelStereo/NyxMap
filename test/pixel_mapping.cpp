@@ -238,7 +238,7 @@ static void fixtureGridTests()
 {
     using C = std::array<float, 3>;
     FixturePatch p = onePatch("rgb", 1, 1, 1);
-    check(Fixture().universe == 1, "a new fixture starts at the application's universe 1");
+    check(Fixture().universe == 0, "a new fixture starts at Art-Net's universe 0");
     p.fixtures[0].cols = 4;
     p.fixtures[0].rows = 2;
     p.fixtures[0].snake = true;
@@ -305,7 +305,7 @@ static void fixtureGridTests()
     FixturePatch sacn = onePatch("rgb", 1, 0, 1);
     gOuts[0].protocol = pxs::dmx::Protocol::Sacn;
     sacn.normalize();
-    check(sacn.fixtures[0].universe == 1, "an sACN output's fixtures start at universe 1");
+    check(sacn.fixtures[0].universe == 0, "a universe is kept as written: the output says which the protocol has");
 }
 
 // --- Zip and GDTF
@@ -669,7 +669,7 @@ static void networkTests(Engine &e)
         Fixture f;
         f.type = "dimmer";
         f.output = 7;
-        f.universe = art ? 4 : 3; // the application's: Art-Net sends it as network universe 3
+        f.universe = 3; // as it goes out, on either protocol
         f.address = 1;
         p.fixtures.push_back(f);
         e.setFixturePatch(p);
@@ -696,8 +696,8 @@ static void networkTests(Engine &e)
         pxs::devices::Device device;
         device.kind = pxs::devices::Kind::Dmx;
         device.name = "Registered fixture";
-        // Patched on the output, on the network universe 3 (Art-Net counts its universes from 0, so 4 in the application's numbering)
-        device.patches = {pxs::devices::Patch{pxs::devices::Devices::dmxEndpointOf(o.id), pxs::devices::Direction::Out, art ? 4 : 3, 4, 1}};
+        // Patched on the output, on universe 3
+        device.patches = {pxs::devices::Patch{pxs::devices::Devices::dmxEndpointOf(o.id), pxs::devices::Direction::Out, 3, 4, 1}};
         pxs::devices::Address level;
         level.path = "/level";
         level.fine = true;

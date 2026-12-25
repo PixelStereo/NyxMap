@@ -335,7 +335,7 @@ bool Engine::writeInteractionOutput(const QString &path, double value, bool acti
         if (output.channel >= 1 && output.channel <= 512 &&
             output.number >= (sacn ? 1 : 0) && output.number <= (sacn ? 63999 : 32767)) {
             auto &values = action ? m_actionDmx : m_interactionDmx;
-            values[{id, sacn ? output.number : output.number + 1}][output.channel - 1] = quint8(std::lround(std::clamp(value, 0.0, 1.0) * 255));
+            values[{id, output.number}][output.channel - 1] = quint8(std::lround(std::clamp(value, 0.0, 1.0) * 255));
         }
     } else if (output.channel >= 1 && output.channel <= 16 && output.number >= 0 && output.number <= 127) {
         const auto id = output.destination.toULongLong();
