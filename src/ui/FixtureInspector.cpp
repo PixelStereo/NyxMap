@@ -217,7 +217,12 @@ FixtureInspector::FixtureInspector(Engine *engine, QUndoStack *undo, QWidget *pa
     });
     connect(m_output, &QComboBox::currentIndexChanged, this, [this] {
         const quint64 out = m_output->currentData().toULongLong();
-        edit(QStringLiteral("Fixture Output"), {}, [&](Fixture &f, const FixturePatch &) { f.output = out; });
+        const std::vector<DmxOutput> outputs = m_engine->dmxOutputs();
+        const bool sacn = std::any_of(outputs.begin(), outputs.end(), [&](const DmxOutput &o) { return o.id == out && o.sacn(); });
+        edit(QStringLiteral("Fixture Output"), {}, [&](Fixture &f, const FixturePatch &) {
+            f.output = out;
+            if (sacn) f.universe = std::max(f.universe, 1); // sACN has no universe 0
+        });
     });
     connect(m_universe, &QSpinBox::valueChanged, this, [this](int u) {
         edit(QStringLiteral("Fixture Universe"), QStringLiteral("universe"), [&](Fixture &f, const FixturePatch &) { f.universe = u; });
@@ -316,7 +321,9 @@ void FixtureInspector::refresh()
     for (const DmxOutput &o : outputs)
         m_output->addItem(o.name.empty() ? QStringLiteral("Output %1").arg(o.id) : qs(o.name), QVariant::fromValue(quint64(o.id)));
     m_output->setCurrentIndex(std::max(0, m_output->findData(QVariant::fromValue(f.output))));
-    m_universe->setMinimum(1); // the application's universes, from 1 (the output's protocol numbers them when sent)
+    const bool sacn = std::any_of(outputs.begin(), outputs.end(), [&](const DmxOutput &o) { return o.id == f.output && o.sacn(); });
+    // The protocol's own numbers. A 0 left on an output since turned to sACN is shown as it is
+    m_universe->setRange(sacn && f.universe > 0 ? 1 : 0, sacn ? 63999 : 32767);
     m_universe->setValue(f.universe);
     m_address->setValue(f.address);
     m_dmx->setText(fixtureview::address(p, f));

@@ -470,10 +470,11 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
         midi.mutedText = tr("Nothing is sent to MIDI devices and none is heard; the Timecode generators still send their MTC. "
                             "The ports stay declared.");
         deviceManager->addPage(std::move(midi));
-        // The DMX page without a sender. Its two inputs (Art-Net, sACN) are the machine's, not the project's: kept in the settings, and off
+        // The DMX page without a sender (the engine sends: it says what, for the Output view). Its two inputs (Art-Net, sACN) are the machine's, not the project's: kept in the settings, and off
         // until they are switched on
         auto dmx = pages::dmx(*m_deviceContext);
         auto *dmxPage = static_cast<pxs::devicemanager::DmxPage *>(dmx.widget);
+        dmxPage->sent = [this](quint64 output, int universe) { return m_engine->dmxUniverse(output, universe); };
         {
             QList<pxs::devicemanager::DmxInput> inputs{pxs::devicemanager::DmxInput::fromJson({}, false), pxs::devicemanager::DmxInput::fromJson({}, true)};
             for (auto &in : inputs) in.enabled = false;

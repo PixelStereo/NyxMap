@@ -265,7 +265,7 @@ void Engine::stepPixelMapping()
             }
         }
         if (deviceLevels) {
-            // A device is written in each of its patches: on the output it is patched on, in the application's universe
+            // A device is written in each of its patches: on the output it is patched on, in its universe
             DmxFrame levels, masks;
             for (const auto *values : {&m_timelineDeviceDmx, &m_deviceDmxActions, &m_deviceDmx}) {
                 for (const auto &[key, value] : *values) {
