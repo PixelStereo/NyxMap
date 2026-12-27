@@ -4,6 +4,7 @@
 // Fit / Snap / Test card on the right.
 #include "Engine.h"
 #include "InspectorWidgets.h"
+#include <pxs/devicemanager/IconRail.h>
 #include "LayerInspector.h"
 #include "MappingView.h"
 #include "PreviewWorkspace.h"
@@ -284,8 +285,14 @@ int main(int argc, char **argv)
         inspector.show();
         pump();
         auto *tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
-        auto *rail = qobject_cast<IconRail *>(inspector.railWidget());
+        auto *rail = inspector.rail();
         check(tabs && rail && tabs->tabBar()->isHidden(), "a rail of icons picks the page (the tab bar is hidden)");
+        // The entry of a page on the rail, which shows the pages that can be used only
+        auto entry = [&](int tab) {
+            int e = 0;
+            for (int t = 0; tabs && t < tab; ++t) e += tabs->isTabVisible(t) && tabs->isTabEnabled(t);
+            return e;
+        };
         auto *pageSwitch = inspector.findChild<Switch *>("inspectorPageSwitch");
         auto *title = inspector.findChild<QLabel *>("inspectorPageTitle");
         auto tabNamed = [&](const QString &name) {
@@ -296,7 +303,7 @@ int main(int argc, char **argv)
         const int colorTab = tabNamed("Color"), fxTab = tabNamed("FX"), spatialTab = tabNamed("Spatial");
         check(colorTab >= 0 && fxTab >= 0 && spatialTab >= 0 && pageSwitch && title, "Color, FX and Spatial pages, a page title with a switch");
         if (tabs && rail && pageSwitch && title && colorTab >= 0 && fxTab >= 0 && spatialTab >= 0) {
-            emit rail->picked(colorTab);
+            rail->setCurrent(entry(colorTab));
             pump();
             check(tabs->currentIndex() == colorTab && title->text() == "Color" && pageSwitch->isVisible() && pageSwitch->isChecked(),
                   "a click on its icon shows the page, its title and its switch, on");
@@ -308,12 +315,12 @@ int main(int argc, char **argv)
             check(engine.layer(engine.indexOfId(id))->color.enabled, "one undo turns it on again");
             tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
             const int shown = tabs ? tabs->currentIndex() : -1;
-            emit rail->switchRequested(tabNamed("FX"));
+            rail->switchRequested(entry(tabNamed("FX")));
             pump();
             tabs = inspector.findChild<QTabWidget *>("layerCategoryTabs");
             check(!engine.layer(engine.indexOfId(id))->effectsEnabled, "⌥-click on the FX icon switches the FX off");
             check(tabs && tabs->currentIndex() == shown, "… and the page shown stays");
-            emit rail->switchRequested(tabNamed("Spatial"));
+            rail->switchRequested(entry(tabNamed("Spatial")));
             pump();
             const Layer *l = engine.layer(engine.indexOfId(id));
             check(!l->spatialEnabled && engine.effectiveMapping(*l).isIdentity(), "Spatial off: drawn full frame");
@@ -367,15 +374,15 @@ int main(int argc, char **argv)
             if (carriers) std::printf("  %d widgets with a style sheet, the first: %s\n", carriers, qPrintable(first));
             check(carriers == 0, "no widget of the inspector carries a style sheet of its own");
         }
-        // A reset label shows its hover through its state, and keeps its role's colour when the pointer leaves
+        // A reset label is underlined under the pointer, and keeps its role's colour when the pointer leaves
         ResetLabel label(QStringLiteral("Opacity"), [] {});
         theme::setRole(&label, "secondary");
         QEvent enter(QEvent::Enter);
         QApplication::sendEvent(&label, &enter);
-        check(label.property("state").toString() == QLatin1String("hover") && label.styleSheet().isEmpty(), "a reset label shows its hover by state");
+        check(label.font().underline() && label.styleSheet().isEmpty(), "a reset label is underlined under the pointer");
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(&label, &leave);
-        check(!label.property("state").isValid() && label.property("role").toString() == QLatin1String("secondary"), "and the role stays when the pointer leaves");
+        check(!label.font().underline() && label.property("role").toString() == QLatin1String("secondary"), "and the role stays when the pointer leaves");
     }
     if (const QByteArray shots = qgetenv("NYXMAP_TEST_SHOTS"); !shots.isEmpty()) { // the zoom bar over a view, for a look
         QWidget view;

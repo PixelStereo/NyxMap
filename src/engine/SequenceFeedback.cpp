@@ -1,4 +1,5 @@
 #include "SequenceFeedback.h"
+#include <pxs/TimeText.h>
 #include "Engine.h"
 
 #include <QHostInfo>
@@ -119,15 +120,6 @@ void SequenceFeedback::tick()
     updateTimer();
 }
 
-static QString clockText(double t)
-{
-    if (!std::isfinite(t)) return QStringLiteral("∞");
-    t = std::max(0.0, t);
-    if (t < 60) return QString::number(t, 'f', 1);
-    const int m = int(t / 60);
-    return QStringLiteral("%1:%2").arg(m).arg(t - m * 60, 4, 'f', 1, QLatin1Char('0'));
-}
-
 static QString continueWord(Sequencer::Continue c)
 {
     return c == Sequencer::Continue::AutoFollow ? QStringLiteral("auto") : QStringLiteral("wait");
@@ -246,9 +238,9 @@ std::vector<osc::Message> SequenceFeedback::stateFor(Engine *engine, bool modifi
         const double progress = phase.isEmpty() ? 0.0 : std::isfinite(end) ? frac(elapsed, end) : 0.0;
         str(base + QStringLiteral("/phase"), phase);
         f(base + QStringLiteral("/elapsed"), elapsed);
-        str(base + QStringLiteral("/elapsed_text"), phase.isEmpty() ? QString() : clockText(elapsed));
+        str(base + QStringLiteral("/elapsed_text"), phase.isEmpty() ? QString() : pxs::secondsText(elapsed));
         f(base + QStringLiteral("/remaining"), remaining);
-        str(base + QStringLiteral("/remaining_text"), phase.isEmpty() ? QString() : clockText(remaining < 0 ? INFINITY : remaining));
+        str(base + QStringLiteral("/remaining_text"), phase.isEmpty() ? QString() : pxs::secondsText(remaining < 0 ? INFINITY : remaining));
         f(base + QStringLiteral("/progress"), progress);
         i(base + QStringLiteral("/percent"), int(std::lround(progress * 100)));
         f(base + QStringLiteral("/phase_progress"), phaseProgress);

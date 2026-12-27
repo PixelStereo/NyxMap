@@ -105,7 +105,6 @@ add_library(nyxmap_engine STATIC
   src/engine/Osc.cpp
   src/engine/OscShowControl.cpp
   src/engine/ShowDesk.cpp
-  src/engine/EventLog.cpp
   src/engine/FrameTiming.cpp
   src/engine/SequenceFeedback.cpp
   src/engine/StoredContent.cpp
@@ -190,7 +189,7 @@ qt_add_shaders(nyxmap_engine "nyxmap_shaders"
         src/engine/shaders/scenelit_noglow.frag src/engine/shaders/sceneglowdown.frag src/engine/shaders/sceneglowup.frag
         src/engine/shaders/scenebackground.frag src/engine/shaders/scenesky.vert src/engine/shaders/scenesky.frag
         src/engine/shaders/scenesky_noglow.frag src/engine/shaders/scenefog.frag src/engine/shaders/scenefogblur.frag)
-target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::app pxs-core::oscquery pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::timecode pxs-av::ndi pxs-av::omt)
+target_link_libraries(nyxmap_engine PUBLIC Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::ShaderToolsPrivate Qt6::Network ffmpeg pxs::faust pxs::app pxs-core::oscquery pxs::params pxs::tree pxs::controls pxs::dmxout pxs::interaction pxs::sequence pxs::midi pxs::devices pxs::eventlog pxs::timecode pxs-av::ndi pxs-av::omt)
 if(WIN32)
   target_link_libraries(nyxmap_engine PRIVATE psapi pdh) # resource usage (ProcessMemory.cpp)
 endif()
@@ -311,8 +310,6 @@ include(cmake/TouchEngine.cmake)
 # The interface, shared by the application and its UI tests: compiled once (nyxmap_ui), not once per test
 set(UI_SOURCES
   src/ui/MainWindow.cpp
-  src/ui/LogPanel.cpp
-  src/ui/LogModel.cpp
   src/ui/AppConsole.cpp
   src/ui/StatusLine.cpp
   src/ui/ConsolePanel.cpp
@@ -602,7 +599,7 @@ endif()
 # ---------------------------------------------------------------------------
 option(NYXMAP_TESTS "Build the engine tests" ON)
 if(NYXMAP_TESTS)
-  add_executable(nyxmap_tests EXCLUDE_FROM_ALL test/engine_test.cpp test/text_writing.cpp test/operator_state.cpp test/video_test.cpp test/cue_capture.cpp test/cue_lifecycle.cpp test/default_devices.cpp test/show_hold.cpp test/scene3d.cpp test/path3d.cpp test/instance3d.cpp test/output_color.cpp test/golden_render.cpp test/timeline_repeat.cpp test/timeline_events.cpp test/media_playhead.cpp test/show_actions.cpp test/interaction_actions.cpp test/interaction_filters.cpp test/color_animation.cpp test/xy_controls.cpp test/show_control.cpp test/preview_sources.cpp test/recall_delay.cpp test/step_fade.cpp test/recall_integrity.cpp test/emergency_stop.cpp test/psd_layers.cpp test/live_inputs.cpp test/clock_generators.cpp test/file_sources.cpp test/tox.cpp src/ui/Commands.cpp src/ui/LogModel.cpp)
+  add_executable(nyxmap_tests EXCLUDE_FROM_ALL test/engine_test.cpp test/text_writing.cpp test/operator_state.cpp test/video_test.cpp test/cue_capture.cpp test/cue_lifecycle.cpp test/default_devices.cpp test/show_hold.cpp test/scene3d.cpp test/path3d.cpp test/instance3d.cpp test/output_color.cpp test/golden_render.cpp test/timeline_repeat.cpp test/timeline_events.cpp test/media_playhead.cpp test/show_actions.cpp test/interaction_actions.cpp test/interaction_filters.cpp test/color_animation.cpp test/xy_controls.cpp test/show_control.cpp test/preview_sources.cpp test/recall_delay.cpp test/step_fade.cpp test/recall_integrity.cpp test/emergency_stop.cpp test/psd_layers.cpp test/live_inputs.cpp test/clock_generators.cpp test/file_sources.cpp test/tox.cpp src/ui/Commands.cpp)
   target_include_directories(nyxmap_tests PRIVATE src/ui)
   target_link_libraries(nyxmap_tests PRIVATE nyxmap_engine)
   target_compile_options(nyxmap_tests PRIVATE ${NYXMAP_WARNINGS})
@@ -662,10 +659,10 @@ if(NYXMAP_TESTS)
   nyxmap_test_main(nyxmap_engine_tests snapshot_timelines test/snapshot_timelines.cpp)
   nyxmap_test_main(nyxmap_engine_tests decoder_alpha test/decoder_alpha.cpp)
   nyxmap_test_main(nyxmap_engine_tests publishing_concurrency test/publishing_concurrency.cpp)
-  nyxmap_test_main(nyxmap_engine_tests interaction_graph test/interaction_graph.cpp)
   nyxmap_test_main(nyxmap_engine_tests cue_dispatch test/cue_dispatch.cpp)
   nyxmap_test_program(nyxmap_engine_tests)
   target_link_libraries(nyxmap_engine_tests PRIVATE nyxmap_engine Qt6::Widgets)
+  target_include_directories(nyxmap_engine_tests PRIVATE third_party/pxs-qt/test) # BrowserClient.h
 
   # With the interface
   nyxmap_test_main(nyxmap_ui_tests interaction_graph_engine test/interaction_graph_engine.cpp)

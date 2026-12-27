@@ -56,7 +56,7 @@ class ViewportOutputPanel;
 // (the transport stays available). A click on a parameter's name resets it; a right-click animates it.
 class MaskPanel;
 class MattePanel;
-class IconRail;
+namespace pxs::devicemanager { class IconRail; }
 class Switch;
 
 class LayerInspector : public QWidget
@@ -129,7 +129,9 @@ private:
     QWidget *m_strip = nullptr;                      // made again with the rest, as m_head
     // The categories: a rail of icons (the tab bar, hidden, keeps the names: m_subTab, presets, tests), and above the
     // page shown its title with its on / off switch, and a note when it is off
-    IconRail *m_rail = nullptr;
+    pxs::devicemanager::IconRail *m_rail = nullptr;
+    std::vector<int> m_railTabs; // the tab of each of its entries
+    void showOnRail(int tab);     // marks it, without answering as a click does
     class QHBoxLayout *m_bodyRow = nullptr; // the rail, then m_content (when the window does not take the rail)
     QPointer<QWidget> m_pageHead;
     QPointer<QLabel> m_pageTitle, m_offNote;
@@ -200,7 +202,7 @@ private:
 public:
     QWidget *pinnedHeader() const { return m_pinned; } // laid out by the window above the inspector's scroll area
     // The categories' rail: laid out by the window left of the inspector's scroll area (it stays when a page scrolls)
-    QWidget *railWidget() const;
+    pxs::devicemanager::IconRail *rail() const { return m_rail; }
 private:
 
     QPointer<QWidget> m_fxDetail;

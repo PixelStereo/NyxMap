@@ -802,7 +802,7 @@ void TimelineWindow::pollList()
 }
 
 
-bool TimelineEditor::samplePlayback(Engine::AnimationPlayback *a) const { return m_engine->sampleAnimation(m_id, 0, {}, a); }
+bool TimelineEditor::fetchPlayback(Engine::AnimationPlayback *a) const { return m_engine->sampleAnimation(m_id, 0, {}, a); }
 
 
 void TimelineWindow::selectTimeline(quint64 id) {

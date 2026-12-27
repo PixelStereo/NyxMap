@@ -12,6 +12,9 @@
 #include "MaskPanel.h"
 #include "MattePanel.h"
 #include "InspectorWidgets.h"
+#include <pxs/devicemanager/IconRail.h>
+#include <algorithm>
+#include <utility>
 #include <pxs/Midi.h>
 #include "ParamAnimPanel.h"
 #include "ParamPanel.h"
@@ -503,14 +506,17 @@ LayerInspector::LayerInspector(Engine *engine, QUndoStack *undo, QWidget *parent
     m_bodyRow = new QHBoxLayout;
     m_bodyRow->setContentsMargins(0, 0, 0, 0);
     m_bodyRow->setSpacing(8);
-    m_rail = new IconRail;
+    m_rail = new pxs::devicemanager::IconRail;
+    m_rail->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum); // all its entries: it scrolls rather than shrink
     m_bodyRow->addWidget(m_rail, 0, Qt::AlignTop); // the main window lays it left of its scroll area
     m_layout->addLayout(m_bodyRow, 1);
-    connect(m_rail, &IconRail::picked, this, [this](int tab) {
+    const auto tabOf = [this](int entry) { return entry >= 0 && entry < int(m_railTabs.size()) ? m_railTabs[size_t(entry)] : -1; };
+    m_rail->picked = [this, tabOf](int entry) {
+        const int tab = tabOf(entry);
         if (m_tabs && tab >= 0 && tab < m_tabs->count()) m_tabs->setCurrentIndex(tab);
-    });
-    connect(m_rail, &IconRail::switchRequested, this, &LayerInspector::switchCategory);
-    connect(m_rail, &IconRail::menuRequested, this, &LayerInspector::categoryMenu);
+    };
+    m_rail->switchRequested = [this, tabOf](int entry) { switchCategory(tabOf(entry)); };
+    m_rail->menuRequested = [this, tabOf](int entry, const QPoint &at) { categoryMenu(tabOf(entry), at); };
     buildPicker();
     m_multiNote = new QLabel;
     m_multiNote->setObjectName(QStringLiteral("multiSelectionNote"));
@@ -1180,7 +1186,7 @@ void LayerInspector::rebuild()
     tabs->setCurrentIndex(current);
     connect(tabs, &QTabWidget::currentChanged, this, [this, tabs](int i) {
         if (tabs->isTabEnabled(i)) m_subTab = tabs->tabText(i).section(' ', 0, 0);
-        if (m_rail) m_rail->setCurrentTab(i);
+        showOnRail(i);
         refreshPageHead();
     });
     if (about) v->addWidget(separator()); // above the tabs
@@ -1286,7 +1292,6 @@ void LayerInspector::addEjectAction(QMenu &menu)
     eject->setEnabled(m_ejectable && !m_locked);
 }
 
-QWidget *LayerInspector::railWidget() const { return m_rail; }
 
 // The menus that pick a layer (track matte, a section's mask, a source): each layer with its small picture, as the
 // layer list shows it (none yet: a dark swatch); "None" with an empty dashed one
@@ -1365,32 +1370,47 @@ void LayerInspector::switchCategory(int tab)
     QMetaObject::invokeMethod(this, &LayerInspector::rebuild, Qt::QueuedConnection);
 }
 
+void LayerInspector::showOnRail(int tab)
+{
+    const auto at = std::find(m_railTabs.begin(), m_railTabs.end(), tab);
+    if (at == m_railTabs.end()) return;
+    const auto picked = std::exchange(m_rail->picked, {});
+    m_rail->setCurrent(int(at - m_railTabs.begin()));
+    m_rail->picked = picked;
+}
+
 void LayerInspector::refreshRail(bool items)
 {
     if (!m_rail) return;
     if (!m_tabs) {
-        if (items) m_rail->setItems({});
+        if (items) {
+            m_railTabs.clear();
+            m_rail->setItems({});
+        }
         return;
     }
     if (items) {
-        std::vector<IconRail::Item> list;
+        std::vector<pxs::devicemanager::IconRail::Item> list;
+        m_railTabs.clear();
         for (int t = 0; t < m_tabs->count(); ++t) {
             if (!m_tabs->isTabVisible(t) || !m_tabs->isTabEnabled(t)) continue;
-            IconRail::Item it;
-            it.tab = t;
-            it.name = categoryOfTab(m_tabs, t);
-            const QString text = m_tabs->tabText(t);
-            if (const int open = text.indexOf('('); open > 0) it.badge = text.mid(open + 1).section(')', 0, 0).toInt();
-            bool has = false;
-            it.off = !categoryOn(it.name, &has);
-            it.switchable = has;
-            list.push_back(it);
+            const QString category = categoryOfTab(m_tabs, t);
+            bool switchable = false;
+            categoryOn(category, &switchable);
+            list.push_back({category == QLatin1String("Audio FX") ? QStringLiteral("Audio") : category,
+                            [category](QPainter &p, const QRectF &box) { paintCategoryIcon(p, category, box); }, switchable, {}, {}});
+            m_railTabs.push_back(t);
         }
-        m_rail->setItems(list);
-    } else {
-        for (int t = 0; t < m_tabs->count(); ++t) m_rail->setOff(t, !categoryOn(categoryOfTab(m_tabs, t)));
+        m_rail->setItems(std::move(list));
     }
-    m_rail->setCurrentTab(m_tabs->currentIndex());
+    for (int e = 0; e < int(m_railTabs.size()); ++e) {
+        const int t = m_railTabs[size_t(e)];
+        m_rail->setOff(e, !categoryOn(categoryOfTab(m_tabs, t)));
+        const QString text = m_tabs->tabText(t);
+        const int open = int(text.indexOf('('));
+        m_rail->setBadge(e, open > 0 ? text.mid(open + 1).section(')', 0, 0).toInt() : 0);
+    }
+    showOnRail(m_tabs->currentIndex());
 }
 
 // Above the page: its name, its switch, its menu; a note when it is off (its fields dimmed, still editable)

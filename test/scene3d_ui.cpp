@@ -311,7 +311,7 @@ int runScene3dUiTests(Engine &engine)
         // A click on its name puts its default back, one undo step
         emit yaw->valueEdited(120);
         auto *form = qobject_cast<QFormLayout *>(yaw->parentWidget()->layout());
-        auto *name = form ? qobject_cast<ResetLabel *>(form->labelForField(yaw)) : nullptr;
+        auto *name = form ? dynamic_cast<ResetLabel *>(form->labelForField(yaw)) : nullptr;
         check(name != nullptr, "the yaw's name is a reset label");
         if (name) {
             QMouseEvent press(QEvent::MouseButtonPress, QPointF(2, 2), name->mapToGlobal(QPointF(2, 2)), Qt::LeftButton, Qt::LeftButton, {});

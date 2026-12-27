@@ -165,23 +165,6 @@ private:
     QToolButton *m_magnet, *m_autoSelect;
 };
 
-// Parameter name: a click puts the parameter back to its default value.
-class ResetLabel : public QLabel
-{
-    Q_OBJECT
-public:
-    ResetLabel(const QString &text, std::function<void()> reset, QWidget *parent = nullptr);
-    void setReset(std::function<void()> reset) { m_reset = std::move(reset); } // when it needs what is built after it
-
-protected:
-    void mousePressEvent(QMouseEvent *e) override;
-    void enterEvent(QEnterEvent *e) override;
-    void leaveEvent(QEvent *e) override;
-
-private:
-    std::function<void()> m_reset;
-};
-
 // Transport and play-mode icons, drawn (no symbol font needed), as the padlock is.
 enum class TransportIcon { PlayBack, Pause, PlayForward, ToStart, StepBack, StepForward, MarkIn, MarkOut };
 QIcon transportIcon(TransportIcon kind);

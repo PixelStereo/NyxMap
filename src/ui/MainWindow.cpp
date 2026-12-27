@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include <pxs/devicemanager/IconRail.h>
 #include "ConsolePanel.h"
 #include "StatusLine.h"
 #include "AdaptiveSplitter.h"
@@ -29,7 +30,6 @@
 #include "PreviewWorkspace.h"
 #include "CompositionPanel.h" // CompositionPanel
 #include "MediaBin.h"
-#include "LogPanel.h"
 #include "SnapshotPanel.h"
 #include "StepInspector.h"
 #include <pxs/LibraryRail.h>
@@ -275,7 +275,7 @@ static QLayout *inspectorBody(LayerInspector *inspector, const QString &name)
 
     // Keep the categories separate from the parameters, with their own scroll
     // only when the sequencer leaves too little room for all their buttons.
-    QWidget *rail = inspector->railWidget();
+    QWidget *rail = inspector->rail();
     auto *railScroll = workspacePane(rail, QStringLiteral("inspectorRailScroll"));
     railScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     railScroll->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
@@ -590,14 +590,17 @@ MainWindow::MainWindow(Engine *engine, QWidget *parent) : QMainWindow(parent), m
     m_seqWindow->setWindowFlags(Qt::Widget);
     // Sequences live in the bottom workspace, full width (see below)
     auto *sequencePage = workspacePane(m_seqWindow, QStringLiteral("sequenceEditorScroll"));
-    m_logs = new LogPanel;
+    // The Logs tab is the Device Manager's Log page: the show's events (EventLog, written by the engine) and what the devices send and hear
+    const auto log = pxs::devicemanager::pages::log(*m_deviceContext);
+    m_logs = log.widget;
+    m_logs->setProperty("hearsMidi", true); // the engine writes every MIDI message itself: not again from the devices
+    static_cast<pxs::devicemanager::LogPage *>(m_logs)->showKeyboard();
     m_leftTabs->addTab(m_logs, QStringLiteral("Logs"));
-    // The Logs panel reads the events' ring (EventLog) a few times a second: no signal per message
     m_leftTabs->setTabToolTip(0, QStringLiteral("Media Bin (Shift+1)"));
     m_leftTabs->setTabToolTip(1, QStringLiteral("Layers (Shift+2)"));
     m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_fixtures), QStringLiteral("Fixtures: the DMX lights of the pixel mapping (Shift+3)"));
     m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_interactions), QStringLiteral("Interactions: keys, MIDI, OSC and values of the show driving others (Shift+4)"));
-    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_logs), QStringLiteral("Event log: OSC, MIDI and keyboard"));
+    m_leftTabs->setTabToolTip(m_leftTabs->indexOf(m_logs), QStringLiteral("Event log: OSC, MIDI, DMX, timecode and keyboard"));
     connect(m_interactions, &InteractionPanel::edited, this, &MainWindow::markDirty);
     connect(m_interactions, &InteractionPanel::showRequested, this, [this] { m_leftTabs->setCurrentWidget(m_interactions); });
     m_leftTabs->tabBar()->setChangeCurrentOnDrag(true);

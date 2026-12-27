@@ -7,6 +7,7 @@
 #include "Commands.h"
 #include "Naming.h"
 #include "SequencePanel.h"
+#include <pxs/TimeText.h>
 #include "FittedTableHeader.h"
 #include "Engine.h"
 #include "SnapshotPanel.h"
@@ -128,18 +129,8 @@ static const QColor kLive(76, 217, 100);  // a snapshot running
 static const QColor kPreWait(224, 180, 58);  // waiting before the snapshot
 static const QColor kPostWait(86, 156, 230); // waiting before the next step's GO
 
-// Seconds as the cue list shows them: 2.5 · 1:05.0
 using pxs::sequenceview::timecodeText;
 using pxs::sequenceview::parseTimecode;
-
-static QString seconds(double t)
-{
-    if (!std::isfinite(t)) return QStringLiteral("∞");
-    t = std::max(0.0, t);
-    if (t < 60) return QString::number(t, 'f', 1);
-    const int m = int(t / 60);
-    return QStringLiteral("%1:%2").arg(m).arg(t - m * 60, 4, 'f', 1, QLatin1Char('0'));
-}
 
 static QString continueName(Sequencer::Continue c)
 {
@@ -643,7 +634,7 @@ private:
                 fill.setAlphaF(0.8f);
                 p->fillRect(QRectF(r.left(), r.top(), r.width() * parts[k].frac, r.height()), fill);
             }
-            const QString number = endless && k == 1 ? QStringLiteral("∞") : seconds(parts[k].value);
+            const QString number = endless && k == 1 ? QStringLiteral("∞") : pxs::secondsText(parts[k].value);
             if (fm.horizontalAdvance(number) + 4 <= r.width()) {
                 p->setPen(Qt::white);
                 p->drawText(r, Qt::AlignCenter, number);
@@ -651,10 +642,10 @@ private:
         }
         QFont f = opt.font;
         QColor ink = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-        QString text = endless ? QStringLiteral("∞") : seconds(known);
+        QString text = endless ? QStringLiteral("∞") : pxs::secondsText(known);
         if (gone >= 0 && (gone < known || endless)) { // on its way: the time gone by, counting up
             f.setBold(true);
-            text = seconds(gone);
+            text = pxs::secondsText(gone);
             if (!selected) ink = Qt::white;
         } else if (total <= 0) {
             text = QStringLiteral("—");
@@ -1461,7 +1452,7 @@ void SequenceWindow::openTimeEditor(int row, bool post)
     const double defaultFade = stepDefaultFade(m_engine, st);
     const double storedLength = st.preset ? m_engine->presetDuration(st.preset) : st.snapshot ? m_engine->snapshotDuration(st.snapshot) : -1;
     auto *editor = new StepTimeEditor(this, s.beats ? QStringLiteral(" beats") : QStringLiteral(" s"), st.preWait,
-                                      QStringLiteral("%1 s").arg(seconds(length)), st.postWait,
+                                      QStringLiteral("%1 s").arg(pxs::secondsText(length)), st.postWait,
                                       actionOfRow(row) >= 0 || st.next != Sequencer::Continue::Wait,
                                       defaultFade, storedLength, st.fade, [this, cur, row, defaultFade](double pre, double postWait, StepFade fade) {
         Sequencer::Sequence edited = m_engine->sequencer().sequence(cur);
@@ -1955,8 +1946,8 @@ void SequenceWindow::refresh()
         time->setFlags(kRowFlags);
         const QString unitName = s.beats ? QStringLiteral(" beats") : QStringLiteral(" s");
         const QString times = QStringLiteral("Pre-wait %1%4 · Action %2 s · Post-wait %3")
-                                  .arg(seconds(st.preWait), std::isfinite(length) && !endless ? seconds(length) : QStringLiteral("∞"),
-                                       child < 0 && st.next == Sequencer::Continue::Wait ? QStringLiteral("not used") : seconds(st.postWait) + unitName, unitName);
+                                  .arg(pxs::secondsText(st.preWait), std::isfinite(length) && !endless ? pxs::secondsText(length) : QStringLiteral("∞"),
+                                       child < 0 && st.next == Sequencer::Continue::Wait ? QStringLiteral("not used") : pxs::secondsText(st.postWait) + unitName, unitName);
         time->setToolTip(times);
         time->setData(Qt::AccessibleTextRole, times);
         m_steps->setItem(row, ColTime, time);
@@ -2001,7 +1992,7 @@ void SequenceWindow::refresh()
             fade->setFlags(kRowFlags); // a timeline, a sequence, a group: no fade of its own
             if (st.timeline && ai >= 0) { // its action, and how long it plays
                 fade->setData(kFadeModeRole, actionName(st));
-                if (st.action == pxtime::Action::Play) fade->setData(kFadeTextRole, endless || !std::isfinite(length) ? QStringLiteral("∞") : QStringLiteral("%1 s").arg(seconds(length)));
+                if (st.action == pxtime::Action::Play) fade->setData(kFadeTextRole, endless || !std::isfinite(length) ? QStringLiteral("∞") : QStringLiteral("%1 s").arg(pxs::secondsText(length)));
             }
         }
         m_steps->setItem(row, ColFade, fade);
