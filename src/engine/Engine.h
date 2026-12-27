@@ -624,18 +624,7 @@ public:
     // UI telemetry deliberately excludes tracks/keyframes; a busy engine leaves the last UI sample in place.
     // What the timeline editor is asked: the targets of a track, their values and ranges
     pxanim::Host *animationHost() const { return &m_animationHost; }
-    struct AnimationPlayback { // where a timeline is, for the editor
-        quint64 id = 0;
-        QString name;
-        pxtime::State state = pxtime::State::Stopped;
-        pxtime::Loop loop = pxtime::Loop::Once;
-        double position = 0, duration = 0, clock = 0, played = 0, speed = 1, length = 0;
-        bool backwards = false;
-        int tracks = 0, pass = 1;
-        std::vector<double> captured;
-        std::vector<std::array<double, 3>> capturedRgb;
-        std::vector<std::array<double, 2>> capturedXy;
-    };
+    using AnimationPlayback = pxs::timeline::AnimationPlayback; // where a timeline is, for the editor (Anim.h)
     bool sampleAnimations(std::vector<AnimationPlayback> *out) const;
     bool sampleAnimation(quint64 timeline, quint64 layer, const QString &param, AnimationPlayback *out) const;
     int animationCount() const;

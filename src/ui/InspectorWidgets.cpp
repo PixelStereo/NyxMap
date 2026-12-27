@@ -8,13 +8,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QToolButton>
-#include <QVBoxLayout>
 
 #include <cmath>
-
-namespace {
-const QColor kOff(0xff, 0x6b, 0x5b); // a category switched off: its stroke
-}
 
 // ---------------------------------------------------------------------------
 // Switch
@@ -117,143 +112,8 @@ int SegmentedControl::findData(const QVariant &data) const
     return -1;
 }
 
-// ---------------------------------------------------------------------------
-// IconRail
-// ---------------------------------------------------------------------------
-
-// One category: its icon over its name, its count, struck through when switched off
-class IconRail::Button : public QToolButton
-{
-public:
-    Item item;
-    bool current = false;
-    explicit Button(QWidget *parent = nullptr) : QToolButton(parent)
-    {
-        setCursor(Qt::PointingHandCursor);
-        setFixedSize(52, 50);
-        setFocusPolicy(Qt::TabFocus);
-        setAttribute(Qt::WA_Hover);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const bool hover = underMouse();
-        if (current || hover) p.fillRect(rect(), current ? QColor(0x26, 0x26, 0x2d) : QColor(0x20, 0x20, 0x26));
-        if (current) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(theme::accent());
-            p.drawRoundedRect(QRectF(0, 8, 2.5, height() - 16), 1.2, 1.2);
-        }
-        QColor ink = current || hover ? QColor(0xec, 0xec, 0xf0) : QColor(0x9a, 0x9a, 0xa2);
-        if (item.off) ink = QColor(0x6f, 0x6f, 0x79);
-        p.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        const QRectF icon((width() - 18) / 2.0, 7, 18, 18);
-        IconRail::paintIcon(p, item.name, icon);
-        QFont f = font();
-        f.setPixelSize(9);
-        f.setStrikeOut(item.off);
-        p.setFont(f);
-        p.setPen(ink);
-        const QString label = item.name == QLatin1String("Audio FX") ? QStringLiteral("Audio") : item.name;
-        p.drawText(QRectF(0, 29, width(), 14), Qt::AlignHCenter | Qt::AlignVCenter, label);
-        if (item.off) { // struck through, cut out of the rail's ground so it reads over the icon
-            const QPointF a(icon.left() - 4, icon.bottom() + 3), b(icon.right() + 4, icon.top() - 3);
-            p.setPen(QPen(QColor(0x18, 0x18, 0x1d), 4.5, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(a, b);
-            p.setPen(QPen(kOff, 1.8, Qt::SolidLine, Qt::RoundCap));
-            p.drawLine(a, b);
-        }
-        if (item.badge > 0) {
-            const QString t = QString::number(item.badge);
-            QFont bf = font();
-            bf.setPixelSize(9);
-            p.setFont(bf);
-            const double w = std::max(14.0, QFontMetricsF(bf).horizontalAdvance(t) + 6);
-            const QRectF badge(width() - 8 - w, 4, w, 14);
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0x34, 0x34, 0x3b));
-            p.drawRoundedRect(badge, 7, 7);
-            p.setPen(QColor(0xec, 0xec, 0xf0));
-            p.drawText(badge, Qt::AlignCenter, t);
-        }
-        if (hasFocus()) {
-            p.setPen(QPen(theme::accent(), 1));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(QRectF(rect()).adjusted(2.5, 2.5, -2.5, -2.5), 4, 4);
-        }
-    }
-};
-
-IconRail::IconRail(QWidget *parent) : QWidget(parent)
-{
-    setObjectName(QStringLiteral("inspectorRail"));
-    setAttribute(Qt::WA_StyledBackground);
-    setFixedWidth(53);
-    m_layout = new QVBoxLayout(this);
-    m_layout->setContentsMargins(0, 4, 1, 4);
-    m_layout->setSpacing(0);
-    m_layout->addStretch();
-}
-
-void IconRail::setItems(const std::vector<Item> &items)
-{
-    for (Button *b : m_buttons) b->deleteLater();
-    m_buttons.clear();
-    for (const Item &it : items) {
-        auto *b = new Button;
-        b->item = it;
-        b->setAccessibleName(it.name + (it.off ? QStringLiteral(" (off)") : QString()));
-        b->setToolTip(it.switchable ? QStringLiteral("%1%2\n⌥-click (Alt): switch it %3 without leaving this page")
-                                          .arg(it.name, it.off ? QStringLiteral(" — off") : QString(),
-                                               it.off ? QStringLiteral("on") : QStringLiteral("off"))
-                                    : it.name);
-        b->setContextMenuPolicy(Qt::CustomContextMenu);
-        const int tab = it.tab;
-        connect(b, &QToolButton::clicked, this, [this, b, tab] {
-            const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers();
-            if (b->item.switchable && (mods & (Qt::AltModifier | Qt::MetaModifier))) emit switchRequested(tab);
-            else emit picked(tab);
-        });
-        connect(b, &QWidget::customContextMenuRequested, this,
-                [this, b, tab](const QPoint &at) { emit menuRequested(tab, b->mapToGlobal(at)); });
-        m_layout->insertWidget(m_layout->count() - 1, b);
-        m_buttons.push_back(b);
-    }
-    setCurrentTab(m_current);
-}
-
-void IconRail::setCurrentTab(int tab)
-{
-    m_current = tab;
-    for (Button *b : m_buttons) {
-        const bool c = b->item.tab == tab;
-        if (b->current != c) {
-            b->current = c;
-            b->update();
-        }
-        b->setAccessibleDescription(c ? QStringLiteral("current") : QString());
-    }
-}
-
-void IconRail::setOff(int tab, bool off)
-{
-    for (Button *b : m_buttons)
-        if (b->item.tab == tab && b->item.off != off) {
-            b->item.off = off;
-            b->setAccessibleName(b->item.name + (off ? QStringLiteral(" (off)") : QString()));
-            b->setToolTip(QStringLiteral("%1%2\n⌥-click (Alt): switch it %3 without leaving this page")
-                              .arg(b->item.name, off ? QStringLiteral(" — off") : QString(),
-                                   off ? QStringLiteral("on") : QStringLiteral("off")));
-            b->update();
-        }
-}
-
 // A category's icon, stroked with the painter's pen in `box` (18 × 18 units)
-void IconRail::paintIcon(QPainter &p, const QString &category, const QRectF &box)
+void paintCategoryIcon(QPainter &p, const QString &category, const QRectF &box)
 {
     p.save();
     p.translate(box.topLeft());

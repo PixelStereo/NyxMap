@@ -16,6 +16,9 @@
 namespace pxanim = pxs::core::animation; // timelines: Track, Player, Sink, Mode
 namespace pxtime = pxs::core::timeline;  // their keys and transport: Key, Wave, Loop, State, Action
 
+namespace pxs::devicemanager { class EventLog; }
+using pxs::devicemanager::EventLog; // what the Logs tab shows, written from any thread
+
 using pxs::core::animation::Animation;
 using pxs::core::timecode::TcRate;
 using pxs::core::timecode::TcReading;

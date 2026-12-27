@@ -77,13 +77,12 @@ QListWidget[state="off"] { color:@muted; }
 /* A card of the animations */
 #animCard { background:@alternate; border:1px solid @light; border-radius:4px; }
 
-/* A row of exclusive choices, and the rail of the inspector's pages */
+/* A row of exclusive choices */
 #segmented { background:@dark; border:1px solid @midlight; border-radius:6px; }
 #segmented QToolButton { border:0; border-radius:4px; padding:1px 6px; color:@muted; background:transparent; }
 #segmented QToolButton:hover { color:@text; }
 #segmented QToolButton:checked { background:@fill; color:@onFill; }
 #segmented QToolButton:disabled { color:@light; }
-#inspectorRail { background:@base; border-right:1px solid @midlight; }
 
 /* Buttons that only show a state: lit with the accent when on */
 QToolButton[role="toggle"]:checked, QPushButton[role="toggle"]:checked { background:@fill; color:@onFill; }
@@ -132,8 +131,8 @@ QWidget[role="pages"] QGroupBox[foldBox="true"]::title { left:16px; } /* room fo
 QWidget[role="pages"] QGroupBox[title=""] { margin-top:4px; border-top:0; padding-top:0; }
 QWidget[role="pages"] QGroupBox[role="flat"] { margin-top:4px; border-top:0; padding-top:0; }
 QWidget[role="pages"] QTabWidget::pane { border:0; top:0; }
-QLabel[resetLabel="true"][state="hover"], QWidget[role="pages"] QLabel[resetLabel="true"][state="hover"] { color:@focus; text-decoration:underline; }
 QWidget[role="pages"] QLabel[resetLabel="true"] { color:@muted; }
+QLabel[resetLabel="true"]:hover:enabled, QWidget[role="pages"] QLabel[resetLabel="true"]:hover:enabled { color:@focus; }
 )");
 }
 

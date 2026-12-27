@@ -3,9 +3,8 @@
 #include <pxs/core/interaction/graph.h>
 #include <pxs/core/interaction/runner.h>
 #include "Commands.h"
-#include "EventLog.h"
+#include <pxs/devicemanager/EventLog.h>
 #include "FrameTiming.h"
-#include "LogModel.h"
 #include "DeckLink.h"
 #include "Engine.h"
 #include "EngineInternal.h"
@@ -1709,75 +1708,9 @@ void main(){ gl_FragColor = vec4(IMG_NORM_PIXEL(fft, vec2(%1, .5)).r, IMG_SIZE(w
         e.sequencer().setTimeScale(scale);
         e.setFadesManual(wasManual);
     }
-    // 4c. The Logs panel's events (audit P1): bounded in lines and in cost, whatever the traffic
+    // 4c. The Logs tab's events (the ring and its rows are pxs-qt's, tested there): OSC in is recorded where it is received
     {
-        const qint64 t0 = 1000000;
-        // A fader sending its value: a line for each message, with its value, in order
-        EventLog fader(200, 500);
-        for (int k = 0; k < 100; ++k) fader.append(EventLog::OscIn, QStringLiteral("/fader/1  %1").arg(k), t0 + k);
-        std::vector<EventLog::Entry> l = fader.entries();
-        CHECK(l.size() == 100 && fader.counters().received == 100 && fader.counters().discarded == 0);
-        bool each = true;
-        for (size_t k = 0; k < l.size(); ++k)
-            each = each && l[k].message == QStringLiteral("/fader/1  %1").arg(k) && l[k].time == t0 + qint64(k) &&
-                   l[k].seq == l[0].seq + k;
-        CHECK(each);
-        // The very same message at the same time: a line each too, on every channel
-        fader.clear();
-        for (int c = 0; c < EventLog::ChannelCount; ++c)
-            for (int k = 0; k < 2; ++k) fader.append(c, "/same = 1", t0);
-        l = fader.entries();
-        CHECK(l.size() == 2 * EventLog::ChannelCount);
-        for (size_t k = 0; k < l.size(); ++k) CHECK(l[k].channel == int(k / 2) && l[k].message == "/same = 1");
-        // Few lines, few a second: the bounds below
-        EventLog log(8, 5); // 8 lines, 5 new lines a second
-        log.append(EventLog::OscIn, "/fader/1  99", t0 + 99);
-        log.append(EventLog::OscIn, "/fader/2  1", t0 + 200);
-        log.append(EventLog::MidiIn, "/fader/2  1", t0 + 201);
-        log.append(EventLog::OscIn, "/fader/1  5", t0 + 1300);
-        CHECK(log.entries().size() == 4);
-        // The rate: beyond 5 new lines in a second, counted, not kept
-        for (int k = 0; k < 20; ++k) log.append(EventLog::OscOut, QStringLiteral("/out/%1").arg(k), t0 + 1400);
-        CHECK(log.counters().discarded == 16 && log.entries().size() == 8); // 4 + the 4 left of this second's 5
-        // The ring: the oldest lines leave it, in order
-        for (int k = 0; k < 5; ++k) log.append(EventLog::OscOut, QStringLiteral("/later/%1").arg(k), t0 + 2500);
-        l = log.entries();
-        CHECK(l.size() == 8 && log.counters().overwritten == 5 && l.back().message == "/later/4");
-        for (size_t k = 1; k < l.size(); ++k) CHECK(l[k].seq == l[k - 1].seq + 1);
-        // A hidden channel: not recorded
-        log.setWanted(EventLog::Keyboard, false);
-        const quint64 g = log.generation();
-        log.append(EventLog::Keyboard, "Key Space = 1", t0 + 3000);
-        CHECK(!log.wants(EventLog::Keyboard) && log.generation() == g);
-        // The panel's rows follow the ring by sequence number: added, removed, cleared
-        LogModel model;
-        CHECK(model.update(log.entries()) && model.rowCount() == 8);
-        int inserted = 0, removed = 0, changed = 0, resets = 0;
-        QObject::connect(&model, &QAbstractItemModel::rowsInserted, [&](const QModelIndex &, int a, int b) { inserted += b - a + 1; });
-        QObject::connect(&model, &QAbstractItemModel::rowsRemoved, [&](const QModelIndex &, int a, int b) { removed += b - a + 1; });
-        QObject::connect(&model, &QAbstractItemModel::dataChanged, [&] { ++changed; });
-        QObject::connect(&model, &QAbstractItemModel::modelReset, [&] { ++resets; });
-        log.append(EventLog::OscOut, "/later/4", t0 + 3600); // the last line's message again: a row of its own
-        CHECK(model.update(log.entries()) && inserted == 1 && removed == 1 && model.rowCount() == 8);
-        for (int row : {6, 7}) CHECK(model.data(model.index(row, 2), Qt::DisplayRole).toString() == "/later/4");
-        log.append(EventLog::OscIn, "/new/1", t0 + 4000);
-        log.append(EventLog::OscIn, "/new/2", t0 + 4000);
-        CHECK(model.update(log.entries()) && inserted == 3 && removed == 3 && changed == 0 && resets == 0 && model.rowCount() == 8);
-        CHECK(model.data(model.index(7, 2), Qt::DisplayRole).toString() == "/new/2");
-        log.clear();
-        model.update(log.entries());
-        CHECK(model.rowCount() == 0 && resets == 0); // all removed from the start
-        // Any thread at once: nothing lost from the counts, the ring never beyond its size
-        EventLog shared(64, 1000000);
-        std::vector<std::thread> writers;
-        for (int w = 0; w < 4; ++w)
-            writers.emplace_back([&shared, w] {
-                for (int k = 0; k < 5000; ++k) shared.append(EventLog::OscIn, QStringLiteral("/w%1/%2").arg(w).arg(k % 7));
-            });
-        for (std::thread &t : writers) t.join();
-        const EventLog::Counters c = shared.counters();
-        CHECK(c.received == 20000 && shared.entries().size() <= 64 && c.received == c.discarded + c.overwritten + shared.entries().size());
-        // OSC in: recorded where it is received, and not at all when its channel is hidden
+        // and not at all when its channel is hidden
         EventLog &app = EventLog::instance();
         app.clear();
         OscServer srv(&e);

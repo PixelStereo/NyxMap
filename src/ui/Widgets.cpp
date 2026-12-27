@@ -277,40 +277,6 @@ void SwatchLabel::setSwatch(const QColor &c)
 void SwatchLabel::paintEvent(QPaintEvent *) { paintSwatch(this, m_color, QString(), false, false); }
 
 // ---------------------------------------------------------------------------
-// ResetLabel
-// ---------------------------------------------------------------------------
-
-ResetLabel::ResetLabel(const QString &text, std::function<void()> reset, QWidget *parent)
-    : QLabel(text, parent), m_reset(std::move(reset))
-{
-    setCursor(Qt::PointingHandCursor);
-    setToolTip(QStringLiteral("Click to reset \"%1\" to its default value").arg(text));
-    setProperty("resetLabel", true);
-}
-
-void ResetLabel::mousePressEvent(QMouseEvent *e)
-{
-    if (e->button() == Qt::LeftButton && isEnabled() && m_reset) {
-        m_reset();
-        e->accept();
-        return;
-    }
-    QLabel::mousePressEvent(e);
-}
-
-void ResetLabel::enterEvent(QEnterEvent *e)
-{
-    if (isEnabled()) theme::setState(this, "hover");
-    QLabel::enterEvent(e);
-}
-
-void ResetLabel::leaveEvent(QEvent *e)
-{
-    theme::setState(this, nullptr);
-    QLabel::leaveEvent(e);
-}
-
-// ---------------------------------------------------------------------------
 // RoiEditor
 // ---------------------------------------------------------------------------
 
@@ -786,7 +752,7 @@ void lockInputs(QWidget *root, bool locked)
         if (parentAllowed) continue;
         if (qobject_cast<QAbstractButton *>(w) || qobject_cast<QAbstractSlider *>(w) || qobject_cast<QAbstractSpinBox *>(w) ||
             qobject_cast<QComboBox *>(w) || qobject_cast<QLineEdit *>(w) || qobject_cast<RoiEditor *>(w) ||
-            qobject_cast<ResetLabel *>(w) || w->property("lockable").toBool())
+            dynamic_cast<ResetLabel *>(w) || w->property("lockable").toBool())
             w->setEnabled(false);
     }
 }

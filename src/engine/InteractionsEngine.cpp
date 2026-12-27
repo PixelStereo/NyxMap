@@ -4,7 +4,7 @@
 
 #include "InteractionOutput.h"
 #include <pxs/Midi.h>
-#include "EventLog.h"
+#include <pxs/devicemanager/EventLog.h>
 #include <pxs/core/osc/codec.h>
 #include "SequenceFeedback.h"
 #include <QHostInfo>

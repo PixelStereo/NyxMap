@@ -46,16 +46,6 @@ protected:
     {
         return track.name.empty() ? trackDestinationName(m_engine, track) : qs(track.name);
     }
-    // Where the engine says it is, as the editor shows it
-    virtual bool samplePlayback(Engine::AnimationPlayback *a) const = 0;
-    bool fetchPlayback(pxs::timeline::AnimationPlayback *out) const final
-    {
-        Engine::AnimationPlayback p;
-        if (!samplePlayback(&p)) return false;
-        *out = {p.id,       p.name,  p.state,     p.loop,  p.position, p.duration, p.clock,       p.played,
-                p.speed,    p.length, p.backwards, p.tracks, p.pass,   p.captured, p.capturedRgb, p.capturedXy};
-        return true;
-    }
     Engine *m_engine;
 };
 

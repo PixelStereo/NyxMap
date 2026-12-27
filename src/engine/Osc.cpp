@@ -1,6 +1,6 @@
 #include "Osc.h"
 #include <pxs/ChangeFeed.h>
-#include "EventLog.h"
+#include <pxs/devicemanager/EventLog.h>
 #include "EngineInternal.h"
 #include "Engine.h"
 
@@ -1499,7 +1499,7 @@ void OscServer::observe(const osc::Message &message)
 {
     const QString address = qs(message.address), types = qs(message.types);
     const QVariantList values = oscArguments(message);
-    // The Logs panel: written into its ring here (any thread, bounded), formatted only when it is shown
+    // The Logs tab: written into its ring here (any thread, bounded), formatted only when it is shown
     if (EventLog::instance().wants(EventLog::OscIn)) {
         QStringList args;
         for (const QVariant &arg : values) args << arg.toString();

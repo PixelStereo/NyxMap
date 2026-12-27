@@ -776,4 +776,4 @@ void ParamAnimPanel::reveal(const QString &param)
 }
 
 
-bool ParamAnimEditor::samplePlayback(Engine::AnimationPlayback *a) const { return m_engine->sampleAnimation(0, m_layer, m_param, a); }
+bool ParamAnimEditor::fetchPlayback(Engine::AnimationPlayback *a) const { return m_engine->sampleAnimation(0, m_layer, m_param, a); }

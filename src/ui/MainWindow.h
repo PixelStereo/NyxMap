@@ -15,7 +15,6 @@ class MappingView;
 class LayerInspector;
 class LayerTable;
 class MediaBin;
-class LogPanel;
 class StatusLine;
 class ConsolePanel;
 class QDockWidget;
@@ -181,7 +180,7 @@ private:
     quint64 m_selectedViewport = 0;
     LayerTable *m_layerTable = nullptr;
     MediaBin *m_bin = nullptr;
-    LogPanel *m_logs = nullptr;
+    QWidget *m_logs = nullptr;
     StatusLine *m_status = nullptr;     // the status bar: one line, and the alert button
     QDockWidget *m_consoleDock = nullptr; // the Console, below
     CompositionPanel *m_composition = nullptr;
